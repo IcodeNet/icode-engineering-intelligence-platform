@@ -1,4 +1,4 @@
-"""The bootstrap review reads its secret patterns from the base policy, so it scans for the same 13 shapes as the Review Host."""
+"""The bootstrap review reads its secret patterns from the base policy, so it scans for the same shapes as the Review Host (every pattern in the base policy)."""
 import importlib.util
 import json
 import os
@@ -54,7 +54,7 @@ class BootstrapSecretPatterns(unittest.TestCase):
         loaded = bootstrap.load_secret_patterns()
 
         self.assertEqual([(p["regex"], p["id"]) for p in policy_patterns()], loaded)
-        self.assertEqual(13, len(loaded))
+        self.assertEqual(len(policy_patterns()), len(loaded))
 
     def test_every_loaded_expression_compiles(self):
         for regex, label in bootstrap.load_secret_patterns():
@@ -181,7 +181,7 @@ class BootstrapPolicyParser(unittest.TestCase):
 
     def test_the_line_reader_equals_pyyaml_on_the_base_policy(self):
         patterns, entries, _ = bootstrap.read_secret_policy_lines(POLICY.read_text().splitlines())
-        self.assertEqual(13, entries)
+        self.assertEqual(len(policy_patterns()), entries)
         self.assertEqual(
             [(p["regex"], p["id"], p.get("severity", "Blocker")) for p in policy_patterns()], patterns
         )
@@ -189,11 +189,11 @@ class BootstrapPolicyParser(unittest.TestCase):
     def test_read_secret_policy_has_no_problem_for_the_base_policy(self):
         patterns, problem = bootstrap.read_secret_policy()
         self.assertIsNone(problem)
-        self.assertEqual(13, len(patterns))
+        self.assertEqual(len(policy_patterns()), len(patterns))
 
 
 class BootstrapWithoutPyYaml(unittest.TestCase):
-    def test_the_line_reader_alone_gives_the_same_13_patterns(self):
+    def test_the_line_reader_alone_gives_the_same_patterns(self):
         with mock.patch.dict(sys.modules, {"yaml": None}):
             patterns, problem = bootstrap.read_secret_policy()
         self.assertIsNone(problem)
