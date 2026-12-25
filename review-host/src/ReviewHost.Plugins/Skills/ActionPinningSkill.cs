@@ -44,9 +44,9 @@ public sealed class ActionPinningSkill : IReviewSkill
         @"^\s*(?:-\s+)?uses\s*:\s*(?<q>[""']?)(?<ref>[A-Za-z0-9_.\-/@:+]+)\k<q>\s*(?:#.*)?$",
         RegexOptions.CultureInvariant, MatchTimeout);
 
-    // A block scalar opener: a key (optionally a list item) whose value is | or > with an optional chomping sign or indentation digit.
+    // A block scalar opener: any key, plain or in single or double quotes (optionally a list item), whose value is | or > with an optional chomping sign or indentation digit.
     private static readonly Regex BlockOpener = new(
-        @"^\s*(?:-\s+)?(?<key>[A-Za-z0-9_.\-]+)\s*:\s*[|>][1-9+\-]{0,2}\s*(?:#.*)?$",
+        @"^\s*(?:-\s+)?(?<key>""[^""]{0,200}""|'[^']{0,200}'|[A-Za-z0-9_.\-]+)\s*:\s*[|>][1-9+\-]{0,2}\s*(?:#.*)?$",
         RegexOptions.CultureInvariant, MatchTimeout);
 
     private static readonly Regex FullSha = new("^[0-9a-f]{40}$", RegexOptions.CultureInvariant, MatchTimeout);
@@ -54,6 +54,24 @@ public sealed class ActionPinningSkill : IReviewSkill
 
     public string Name => RuleName;
     public string Version => "1.0";
+
+    /// <summary>The Analysis limits area of a note about the lockfile.</summary>
+    public const string LockfileArea = RuleName + ".Lockfile";
+
+    /// <summary>The note written when the pull request changes the lockfile and the base version cannot be used.</summary>
+    public const string LockfileChangedNote = "The lockfile is changed in this pull request, so it is not trusted; every workflow is checked.";
+
+    /// <summary>The note written when the pull request changes the lockfile and the version on the base commit is used instead.</summary>
+    public const string LockfileFromBaseNote = "The lockfile is changed in this pull request, so it is not trusted; the version on the base commit was used instead.";
+
+    private readonly Func<ReviewContext, IBaseCommitReader?> _baseReaderFactory;
+
+    /// <summary>A skill that reads a lockfile changed by the pull request at the base commit (<see cref="ReviewContext.BaseSha"/>) with git.</summary>
+    public ActionPinningSkill() : this(null) { }
+
+    /// <summary>A skill whose base commit reader comes from <paramref name="baseReaderFactory"/> (tests); null reads the checkout with git.</summary>
+    internal ActionPinningSkill(Func<ReviewContext, IBaseCommitReader?>? baseReaderFactory) =>
+        _baseReaderFactory = baseReaderFactory ?? (context => new GitBaseCommitReader(context.RepoRoot, context.BaseSha));
 
     public bool IsApplicable(ReviewContext context) => !string.IsNullOrEmpty(context.PolicyPath);
 
@@ -66,7 +84,7 @@ public sealed class ActionPinningSkill : IReviewSkill
             return [];
 
         var repoRoot = context.RepoRoot.TrimEnd(Path.DirectorySeparatorChar, '/');
-        var locked = config.HonourLockfile ? LockedWorkflows(repoRoot, context.Limits) : new HashSet<string>(StringComparer.Ordinal);
+        var locked = config.HonourLockfile ? TrustedLockedWorkflows(context, repoRoot) : new HashSet<string>(StringComparer.Ordinal);
         var allowed = new HashSet<string>(config.AllowedOwners.Select(o => o.Trim()).Where(o => o.Length > 0), StringComparer.OrdinalIgnoreCase);
         return ToFindings(LinesInScope(context, repoRoot), locked, allowed, config.Severity, context.Limits);
     }
@@ -181,6 +199,39 @@ public sealed class ActionPinningSkill : IReviewSkill
         reference.Contains("/.github/workflows/", StringComparison.Ordinal);
 
     /// <summary>
+    /// The workflow files the lockfile covers, from a lockfile the pull request cannot have changed. A pull request that adds, changes or
+    /// renames the lockfile could name its own new workflow in it and so hide that workflow's unpinned references, so then the lockfile
+    /// in the checkout is not used: the version on the base commit is read instead, and when that cannot be read (no base commit, no
+    /// lockfile on the base, or one that cannot be parsed) nothing is skipped. Either way one Analysis limits entry says so.
+    /// </summary>
+    private IReadOnlySet<string> TrustedLockedWorkflows(ReviewContext context, string repoRoot)
+    {
+        if (!LockfileChangedInPullRequest(context))
+            return LockedWorkflows(repoRoot, context.Limits);
+        var fromBase = _baseReaderFactory(context)?.Read(LockfilePath);
+        if (fromBase is { Status: BaseFileStatus.Read, Content: { } text } && ParseLockfileWorkflows(text) is { } names)
+        {
+            context.Limits.Record(LockfileArea, AnalysisLimitKinds.Skip, LockfileFromBaseNote);
+            return names;
+        }
+        context.Limits.Record(LockfileArea, AnalysisLimitKinds.Skip, LockfileChangedNote);
+        return new HashSet<string>(StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// True when the pull request adds, changes or renames the lockfile: it is among the pull request's paths, the changed files or the files
+    /// of the diff, all read before <c>paths.exclude</c>, so excluding the lockfile does not hide a change to it.
+    /// </summary>
+    public static bool LockfileChangedInPullRequest(ReviewContext context)
+    {
+        static bool IsLockfile(string path) => string.Equals(path.Replace('\\', '/').TrimStart('/'), LockfilePath, StringComparison.Ordinal);
+        if ((context.PullRequestPaths ?? []).Any(IsLockfile) || context.AllChangedFiles.Any(IsLockfile))
+            return true;
+        var diff = context.UnifiedDiffBeforeExclusion ?? context.UnifiedDiff;
+        return !string.IsNullOrEmpty(diff) && UnifiedDiffLines.ParseAddedLines(diff).Files.Any(IsLockfile);
+    }
+
+    /// <summary>
     /// The workflow files that the Actions lockfile (<see cref="LockfilePath"/>) names in its <c>workflows</c> section, as paths from the
     /// repository root. Empty when there is no lockfile. When the lockfile exists but cannot be read (not a regular file, too large, not
     /// well-formed YAML, too complex, or without a <c>workflows</c> map), the set is empty, so every workflow file is checked, and one
@@ -195,7 +246,7 @@ public sealed class ActionPinningSkill : IReviewSkill
         var workflows = read.Status == SafeReadStatus.Ok ? ParseLockfileWorkflows(read.Text) : null;
         if (workflows != null)
             return workflows;
-        limits.Record(RuleName + ".Lockfile", AnalysisLimitKinds.Skip,
+        limits.Record(LockfileArea, AnalysisLimitKinds.Skip,
             $"The Actions lockfile ({LockfilePath}) could not be read, so it was not used and every workflow file was checked.");
         return none;
     }

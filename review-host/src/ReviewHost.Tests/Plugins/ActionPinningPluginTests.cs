@@ -303,6 +303,78 @@ public class ActionPinningPluginTests : IDisposable
         Assert.Empty(new ActionPinningPlugin().Run(Context(Policy(Enabled), diff, repo)));
     }
 
+    [Theory]
+    [InlineData("      - 'run': |")]
+    [InlineData("      - \"run\": >-")]
+    [InlineData("        script: |+")]
+    public void LinesOfABlockWithAQuotedOrOtherKey_AreNotRead(string opener)
+    {
+        var diff = NewFileDiff(".github/workflows/ci.yml", "jobs:", "  build:", "    steps:", opener, "          uses: acme-tools/setup@v4", "      - uses: acme-tools/after@v4");
+        Assert.Equal(6, Assert.Single(new ActionPinningPlugin().Run(Context(Policy(Enabled), diff))).Line);
+    }
+
+    private sealed class FakeBaseReader(BaseFileResult result) : IBaseCommitReader
+    {
+        public BaseFileResult Read(string path) => result;
+    }
+
+    // A lockfile the pull request adds names its own new workflow, release.yml, to hide that workflow's unpinned action.
+    private const string LockfileNamingRelease = "version: 'v0.0.3'\nworkflows:\n  .github/workflows/release.yml:\n    - acme-tools/checkout@v4\n";
+
+    [Fact]
+    public void LockfileAddedInThePullRequest_IsNotTrusted_AndNothingIsSkipped()
+    {
+        var repo = RepoWithLockfile(LockfileNamingRelease);
+        var diff = NewFileDiff(".github/workflows/actions.lock", LockfileNamingRelease.TrimEnd('\n').Split('\n'))
+            + NewFileDiff(".github/workflows/release.yml", "      - uses: acme-tools/checkout@v4");
+        var ctx = Context(Policy(Enabled), diff, repo);
+        Assert.True(ActionPinningSkill.LockfileChangedInPullRequest(ctx));
+        var finding = Assert.Single(new ActionPinningPlugin().Run(ctx));
+        Assert.Equal(".github/workflows/release.yml", finding.File);
+        var note = Assert.Single(ctx.Limits.Snapshot());
+        Assert.Equal(ActionPinningSkill.LockfileArea, note.Area);
+        Assert.Equal(AnalysisLimitKinds.Skip, note.Kind);
+        Assert.Equal(ActionPinningSkill.LockfileChangedNote, note.Detail);
+    }
+
+    [Fact]
+    public void LockfileChangedInThePullRequest_HiddenByPathsExclude_IsStillNotTrusted()
+    {
+        var repo = RepoWithLockfile(LockfileNamingRelease);
+        var diff = NewFileDiff(".github/workflows/release.yml", "      - uses: acme-tools/checkout@v4");
+        var ctx = Context(Policy(Enabled), diff, repo) with
+        {
+            ChangedFilesBeforeExclusion = [".github/workflows/actions.lock", ".github/workflows/release.yml"],
+        };
+        Assert.Single(new ActionPinningPlugin().Run(ctx));
+        Assert.Equal(ActionPinningSkill.LockfileChangedNote, Assert.Single(ctx.Limits.Snapshot()).Detail);
+    }
+
+    [Fact]
+    public void LockfileChangedInThePullRequest_UsesTheVersionOnTheBaseCommit()
+    {
+        var repo = RepoWithLockfile(LockfileNamingRelease);
+        var diff = NewFileDiff(".github/workflows/actions.lock", "workflows: {}")
+            + NewFileDiff(".github/workflows/ci.yml", "      - uses: acme-tools/setup@v4")
+            + NewFileDiff(".github/workflows/release.yml", "      - uses: acme-tools/checkout@v4");
+        var ctx = Context(Policy(Enabled), diff, repo);
+        var skill = new ActionPinningSkill(_ => new FakeBaseReader(new BaseFileResult(BaseFileStatus.Read, LockfileNamingCi)));
+        Assert.Equal(".github/workflows/release.yml", Assert.Single(skill.Evaluate(ctx)).File);
+        Assert.Equal(ActionPinningSkill.LockfileFromBaseNote, Assert.Single(ctx.Limits.Snapshot()).Detail);
+    }
+
+    [Fact]
+    public void LockfileUnchangedInThePullRequest_IsUsedFromTheCheckout_WithNoNote()
+    {
+        var repo = RepoWithLockfile(LockfileNamingCi);
+        var diff = NewFileDiff(".github/workflows/ci.yml", "      - uses: acme-tools/setup@v4");
+        var ctx = Context(Policy(Enabled), diff, repo);
+        Assert.False(ActionPinningSkill.LockfileChangedInPullRequest(ctx));
+        var skill = new ActionPinningSkill(_ => throw new InvalidOperationException("the base must not be read for an unchanged lockfile"));
+        Assert.Empty(skill.Evaluate(ctx));
+        Assert.Empty(ctx.Limits.Snapshot());
+    }
+
     [Fact]
     public void WithoutADiff_TheChangedFilesAreReadWhole()
     {
