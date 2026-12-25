@@ -1,6 +1,6 @@
 # Competitor review, December 2026
 
-This page compares what EIP does with what comparable code review, code quality and code security tools offer at the end of December 2026, and proposes which missing features EIP should add first. It is a planning page: every feature in the ranked list below is a **plan**, not something EIP does.
+This page compares what EIP (the Engineering Intelligence Platform, the code review tool in this repository) does with what comparable code review, code quality and code security tools offer at the end of December 2026, and proposes which missing features EIP should add first. It is a planning page: every feature in the ranked list below is a **plan**, not something EIP does.
 
 How the page was written:
 
@@ -19,7 +19,7 @@ Read from the code, the features fall into five groups:
 1. **Deterministic checks on the pull request**, each a plugin under `review-host/src/ReviewHost.Plugins`: architecture boundaries (by text or by resolved imports in C#, TypeScript, JavaScript, Python and Java), a secret scan with 13 named credential shapes, custom regular-expression rules with optional fix patches, test expectations per stack, cross-repository boundaries, work-item linkage, incident correlation, and PR risk on 14 dimensions (size, cyclomatic and cognitive complexity per function, nesting depth, blast radius, hotspot churn, ownership spread, interface changes and others).
 2. **Pre-merge checks and gating**: title, description (including the sections of the pull request template), linked work item, linked issue state and changes in scope, each `off`, `warning` or `error`; a merge risk level from Minimal to Critical; a gate that is advisory or blocking; baselines so that only new findings gate; suppressions with expiry; `/eip dismiss`, `/eip accept`, `/eip explain`, `/eip override` and `/eip recheck`; one GitHub check run per pre-merge check.
 3. **Advisory AI review and fixes**: AI review through Azure OpenAI, OpenAI, Anthropic, an OpenAI-compatible server or Ollama, with secret redaction, provider and model allow-lists, a cost stop and an evaluation harness; `/eip fix` posts AI-proposed patches as suggestions after EIP's own checks. AI findings never gate.
-4. **Report and evidence**: one sticky comment with a walkthrough, a call view diagram, related pull requests, "since last review", a prompt block for coding agents and review details; `findings.json`, `report.md`, SARIF for Code Scanning, `routing.json` from CODEOWNERS, `run-summary.json` and `dashboard-record.json`; of these, `findings.json`, `routing.json`, `run-summary.json` and `dashboard-record.json` have published JSON Schemas, SARIF follows the SARIF 2.1.0 standard, and `report.md` is for people and has no schema ([Artefact schemas](artefact-schemas.md)); SARIF ingest of other scanners.
+4. **Report and evidence**: one sticky comment with a walkthrough, a call view diagram, related pull requests, "since last review", a prompt block for coding agents and review details; `findings.json`, `report.md`, SARIF (Static Analysis Results Interchange Format, the file format GitHub Code Scanning reads) for Code Scanning, `routing.json` from CODEOWNERS, `run-summary.json` and `dashboard-record.json`; of these, `findings.json`, `routing.json`, `run-summary.json` and `dashboard-record.json` have published JSON Schemas, SARIF follows the SARIF 2.1.0 standard, and `report.md` is for people and has no schema ([Artefact schemas](artefact-schemas.md)); SARIF ingest of other scanners.
 5. **Fleet and reporting**: a weekly repo health issue, a living dashboard issue with a controls issue, delivery metrics, a trend report and a static fleet view across repositories; a composite action that runs a prebuilt, checksum- and provenance-verified Review Host; organisation policy with locked keys and a rollout script.
 
 Everything runs inside the adopter's own GitHub Actions job, so no paid review service is required. Running costs still depend on the adopter's set-up: GitHub Actions minutes for the review job, and Azure usage in the adopter's own subscription if they turn on AI review, persistence or work-item context ([What it costs](why-eip.md#what-it-costs)).
@@ -43,14 +43,14 @@ Legend: **Yes** = described in the linked source; **Part** = partly; **n/f** = n
 | Complexity and hotspots | Yes | n/f | Yes [C1] | n/f | n/f | n/f | n/f | n/f | n/f | n/f | |
 | Code health decline compared with the base | No | n/f | Yes [C2] | n/f | n/f | n/f | n/f | n/f | n/f | n/f | |
 | Files that usually change together | Part (related PRs) | n/f | Yes [C2] | n/f | n/f | n/f | n/f | n/f | n/f | n/f | |
-| PR title, description, linked issue and scope checks | Yes | n/f | n/f | n/f | n/f | n/f | n/f | n/f | n/f | Yes [R2] | |
+| Pull request (PR) title, description, linked issue and scope checks | Yes | n/f | n/f | n/f | n/f | n/f | n/f | n/f | n/f | Yes [R2] | |
 | Custom checks written in plain English | No | n/f | n/f | n/f | n/f | n/f | n/f | n/f | Part [Q1] | Yes [R1, R2] | |
 | Custom pattern rules | Yes (regex) | n/f | n/f | Yes [M1] | Yes, rule extensions [K1] | n/f | n/f | n/f | n/f | n/f | |
 | Learns from accepted and dismissed findings | Part (decisions, outcomes) | n/f | n/f | Yes, memories [M1] | n/f | n/f | n/f | n/f | Yes, rule deactivation [Q1] | Yes, learnings [R1] | Bugbot [B1] |
-| Server for coding agents (MCP) | No (prompt block only) | Yes [S1] | Yes [C1] | Yes [M1] | Yes [K1] | n/f | Yes [D1] | Yes [Y1] | n/f | Yes [R1] | |
+| Server for coding agents (MCP: Model Context Protocol, an open standard that lets coding agents call a tool's server) | No (prompt block only) | Yes [S1] | Yes [C1] | Yes [M1] | Yes [K1] | n/f | Yes [D1] | Yes [Y1] | n/f | Yes [R1] | |
 | Inventory of AI use in the code | No | n/f | n/f | n/f | Yes, AI-BOM (AI bill of materials: a list of the AI models and services a project uses) [K1] | n/f | n/f | Yes [Y1] | n/f | n/f | |
 | Findings and acceptance analytics | Yes (fleet view, outcomes) | n/f | n/f | Yes [M1] | n/f | n/f | n/f | n/f | Yes [Q1] | n/f | |
-| Runs in the adopter's CI with no paid review service | Yes | n/f | Part, local MCP [C1] | n/f | n/f | n/f | n/f | n/f | n/f | n/f | |
+| Runs in the adopter's CI (continuous integration, the automatic build and test run) with no paid review service | Yes | n/f | Part, local MCP [C1] | n/f | n/f | n/f | n/f | n/f | n/f | n/f | |
 
 ### Sources
 
@@ -61,14 +61,14 @@ All read in December 2026:
 - [C1] CodeScene MCP and CodeHealth MCP (local server, Code Health review, hotspots, refactoring business case), © 2026: <https://codescene.io/docs/developer-tools/mcp/codescene-mcp-server.html>
 - [C2] CodeScene pull request delta analysis (gates for code health decline, hotspot goals and low health in new code; a warning for files that usually change together; a recommended review level): <https://codescene.io/docs/guides/pr-integration/integrate-codescene-with-pull-requests.html>. The page carries no date; it is the current version.
 - [M1] Semgrep, what shipped in November 2026 (agentic platform, supply chain scanning of lockfile changes, unpinned Python dependencies, reachability, AI triage, memories, secrets across repositories, MCP server, dashboard): <https://semgrep.dev/blog/2026/what-shipped-november-2026/>
-- [M2] Semgrep, SHA pinning for GitHub Actions across an organisation, August 2026: <https://semgrep.dev/blog/2026/sha-pinning-for-github-actions-org-wide>
+- [M2] Semgrep, SHA pinning (pinning each action to its exact commit id) for GitHub Actions across an organisation, August 2026: <https://semgrep.dev/blog/2026/sha-pinning-for-github-actions-org-wide>
 - [K1] Snyk, what's new (Code PR checks, Agent Fix in pull requests, Remediation Agent, rule extensions, AI-BOM, Studio MCP server, Secrets), 2025 to 2026: <https://docs.snyk.io/whats-new>
 - [G1] GitHub Code Quality, about code quality (CodeQL findings on pull requests with one-click fixes, AI findings on recent changes, rulesets that block on thresholds, coverage from Cobertura reports in public preview), © 2026: <https://docs.github.com/en/code-security/concepts/about-code-quality>
 - [G2] GitHub Actions policy supports blocking and SHA pinning, 15 August 2025: <https://github.blog/changelog/2025-08-15-github-actions-policy-now-supports-blocking-and-sha-pinning-actions/>
 - [G3] GitHub dependency review action (fail on severity, allowed and denied licences), © 2026: <https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/manage-your-dependency-security/configure-dependency-review-action>
 - [G4] GitHub changelog, GitHub Actions workflow lockfiles are generally available, 28 October 2026 (a lockfile that records the commits of actions and their dependencies, so a workflow runs the locked commits even if a reference moves; a "Require lockfile" policy): <https://github.blog/changelog/2026-10-28-github-actions-workflow-lockfiles-are-generally-available>
 - [D1] DeepSource changelog (AI review engine, software composition analysis (SCA: checking the third-party packages a project uses) with reachability for Java, agentic secrets detection, MCP server with coverage and report card tools), 2025 to 2026: <https://www.deepsource.com/changelog>
-- [Y1] Codacy, what shipped from January 2025 to August 2026 (AI Reviewer, AI Risk Hub, AI Inventory, malicious package and licence scanning, Guardrails in the IDE over MCP): <https://www.codacy.com/shipped-since-you-left>
+- [Y1] Codacy, what shipped from January 2025 to August 2026 (AI Reviewer, AI Risk Hub, AI Inventory, malicious package and licence scanning, Guardrails in the IDE (the code editor) over MCP): <https://www.codacy.com/shipped-since-you-left>
 - [Q1] Qodo 3.1, October 2026 (automatic deactivation of rules that teams ignore, analytics of findings and acceptance): <https://qodo.ai/blog/latest-updates-to-qodo-october-2026>
 - [R1] CodeRabbit changelog, August to December 2026 (pre-merge checks as Markdown files, learnings, autofix, hosted MCP server, triage): <https://docs.coderabbit.ai/changelog>
 - [R2] CodeRabbit pre-merge checks, March 2026 (title, description, linked issue and scope checks; custom checks in plain English; warning or error mode): <https://coderabbit.ai/blog/pre-merge-checks-built-in-and-custom-pr-enforced>
@@ -93,7 +93,7 @@ Ranked by value to a buyer for the effort, favouring features that run offline i
 
 ### 2. Coverage of changed lines (M)
 
-- **What it is.** Read a coverage report that the caller's own test job produced (Cobertura XML or LCOV) and report the share of added or changed lines that the tests run, with a threshold that can gate.
+- **What it is.** Read a coverage report that the caller's own test job produced (Cobertura XML or LCOV, two common coverage file formats) and report the share of added or changed lines that the tests run, with a threshold that can gate.
 - **Who has it.** SonarQube's default gate asks for 80% on new code [S2]; GitHub Code Quality reads Cobertura reports [G1]; DeepSource exposes coverage through its MCP server [D1].
 - **Why a buyer cares.** "Did the change come with tests that run it?" is the question managers ask most. EIP's test expectation check only sees whether a test file changed.
 - **How it fits.** A new input that points at the report outside the checkout (as `baseline-path` does), a parser per format with size limits, a finding per file under the threshold and a `Coverage` record in `run-summary.json` (a minor schema version).
@@ -109,7 +109,7 @@ Ranked by value to a buyer for the effort, favouring features that run offline i
 
 ### 4. Inventory of AI use in the change (S)
 
-- **What it is.** An Info finding when a pull request adds a call to an AI provider's SDK, a model name, or an MCP server configuration file, so reviewers and governance see new AI use.
+- **What it is.** An Info finding when a pull request adds a call to an AI provider's SDK (software development kit, the code library for its service), a model name, or an MCP server configuration file, so reviewers and governance see new AI use.
 - **Who has it.** Codacy AI Inventory [Y1]; Snyk AI-BOM [K1].
 - **Why a buyer cares.** Organisations now have to answer "where do we use AI, and with which provider?" for their own governance and for regulators.
 - **How it fits.** A built-in pattern pack, like the secret patterns, over added lines and file names; Info severity, so it never gates.
@@ -151,7 +151,7 @@ Ranked by value to a buyer for the effort, favouring features that run offline i
 
 - **What it is.** From the git history, find files that nearly always change with a changed file, and warn when the pull request leaves them out.
 - **Who has it.** CodeScene's absent change pattern warning [C2].
-- **Why a buyer cares.** Forgotten partner changes (a test fixture, a migration, a client of an API) are a frequent cause of failed releases.
+- **Why a buyer cares.** Forgotten partner changes (a test fixture, a migration, a client of an API, the interface one program offers another) are a frequent cause of failed releases.
 - **How it fits.** EIP already reads local history for hotspots and related pull requests; this adds a co-change count with a threshold.
 - **Risk.** Medium. Needs enough history in the checkout (fetch depth).
 
