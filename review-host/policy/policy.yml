@@ -91,6 +91,38 @@ secretScan:
       description: "Anthropic API key: sk-ant- and 40 to 200 letters, digits, hyphens or underscores, not inside a longer word."
       severity: Blocker
       regex: "(?<![A-Za-z0-9_-])sk-ant-[A-Za-z0-9_-]{40,200}"
+    - id: gitlab-pat
+      description: "GitLab personal, project, group or impersonation access token: glpat- and 20 to 300 letters, digits, hyphens or underscores (20 for the older shape, more for the newer routable shape)."
+      severity: Blocker
+      regex: "glpat-[A-Za-z0-9_-]{20,300}"
+    - id: slack-webhook-url
+      description: "Slack incoming webhook address, which lets anyone post to a channel: hooks.slack.com/services/, a workspace id (T and 8 to 12 upper-case letters or digits), a webhook id (B and 8 to 12) and a 24-character secret."
+      severity: Blocker
+      regex: "hooks[.]slack[.]com/services/T[A-Z0-9]{8,12}/B[A-Z0-9]{8,12}/[A-Za-z0-9]{24}"
+    - id: pypi-token
+      description: "PyPI upload token: pypi- and the fixed start of a token issued by pypi.org (AgEIcHlwaS5vcmc), then at least 110 URL-safe base64 characters, so at least 130 characters in all."
+      severity: Blocker
+      regex: "pypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{110,1000}"
+    - id: huggingface-token
+      description: "Hugging Face user access token: hf_ and 34 letters, not inside a longer word."
+      severity: Blocker
+      regex: "(?<![A-Za-z0-9_])hf_[A-Za-z]{34}(?![A-Za-z0-9_])"
+    - id: dotenvx-private-key
+      description: "dotenvx private key, which decrypts an encrypted .env file: a DOTENV_PRIVATE_KEY variable (optionally with an environment suffix such as _PRODUCTION) set to 64 hexadecimal characters, with or without the DOTENV-PRIVATE-KEY- prefix of the newer shape."
+      severity: Blocker
+      regex: "DOTENV_PRIVATE_KEY[A-Z0-9_]{0,64}[\"']?[ \\t]{0,8}[=:][ \\t]{0,8}[\"']?(DOTENV-PRIVATE-KEY-[0-9]{1,3}-[A-Z0-9]{1,16}-)?[0-9a-fA-F]{64}"
+    - id: dotenv-vault-key
+      description: "dotenv-vault decryption key (DOTENV_KEY), which decrypts a .env.vault file: dotenv://:key_ and 64 hexadecimal characters, then @."
+      severity: Blocker
+      regex: "dotenv://:key_[0-9a-fA-F]{64}@"
+    - id: sendgrid-api-key
+      description: "SendGrid (Twilio) API key, 69 characters in all: SG., 22 URL-safe base64 characters, a dot and 43 more."
+      severity: Blocker
+      regex: "SG[.][A-Za-z0-9_-]{22}[.][A-Za-z0-9_-]{43}"
+    - id: digitalocean-token
+      description: "DigitalOcean personal access token (dop_v1_), OAuth access token (doo_v1_) or OAuth refresh token (dor_v1_): the prefix and 64 lower-case hexadecimal characters."
+      severity: Blocker
+      regex: "do[por]_v1_[a-f0-9]{64}"
 
 # Action pinning. Off by default. A uses: reference on an added line of a workflow (.github/workflows/*.yml) or composite action (action.yml) file
 # must name a full 40-character commit SHA, because a tag or branch can be moved to other code. Local actions (./...) are not checked,

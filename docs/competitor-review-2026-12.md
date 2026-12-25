@@ -16,7 +16,7 @@ How the page was written:
 
 Read from the code, the features fall into five groups:
 
-1. **Deterministic checks on the pull request**, each a plugin under `review-host/src/ReviewHost.Plugins`: architecture boundaries (by text or by resolved imports in C#, TypeScript, JavaScript, Python and Java), a secret scan with 13 named credential shapes, custom regular-expression rules with optional fix patches, test expectations per stack, cross-repository boundaries, work-item linkage, incident correlation, and PR risk on 14 dimensions (size, cyclomatic and cognitive complexity per function, nesting depth, blast radius, hotspot churn, ownership spread, interface changes and others).
+1. **Deterministic checks on the pull request**, each a plugin under `review-host/src/ReviewHost.Plugins`: architecture boundaries (by text or by resolved imports in C#, TypeScript, JavaScript, Python and Java), a secret scan with 21 named credential shapes, custom regular-expression rules with optional fix patches, test expectations per stack, cross-repository boundaries, work-item linkage, incident correlation, and PR risk on 14 dimensions (size, cyclomatic and cognitive complexity per function, nesting depth, blast radius, hotspot churn, ownership spread, interface changes and others).
 2. **Pre-merge checks and gating**: title, description (including the sections of the pull request template), linked work item, linked issue state and changes in scope, each `off`, `warning` or `error`; a merge risk level from Minimal to Critical; a gate that is advisory or blocking; baselines so that only new findings gate; suppressions with expiry; `/eip dismiss`, `/eip accept`, `/eip explain`, `/eip override` and `/eip recheck`; one GitHub check run per pre-merge check.
 3. **Advisory AI review and fixes**: AI review through Azure OpenAI, OpenAI, Anthropic, an OpenAI-compatible server or Ollama, with secret redaction, provider and model allow-lists, a cost stop and an evaluation harness; `/eip fix` posts AI-proposed patches as suggestions after EIP's own checks. AI findings never gate.
 4. **Report and evidence**: one sticky comment with a walkthrough, a call view diagram, related pull requests, "since last review", a prompt block for coding agents and review details; `findings.json`, `report.md`, SARIF (Static Analysis Results Interchange Format, the file format GitHub Code Scanning reads) for Code Scanning, `routing.json` from CODEOWNERS, `run-summary.json` and `dashboard-record.json`; of these, `findings.json`, `routing.json`, `run-summary.json` and `dashboard-record.json` have published JSON Schemas, SARIF follows the SARIF 2.1.0 standard, and `report.md` is for people and has no schema ([Artefact schemas](artefact-schemas.md)); SARIF ingest of other scanners.
@@ -33,7 +33,7 @@ Legend: **Yes** = described in the linked source; **Part** = partly; **n/f** = n
 | Feature | EIP | SonarQube | CodeScene | Semgrep | Snyk | GitHub (Code Quality, Actions) | DeepSource | Codacy | Qodo | CodeRabbit | Others (2026) |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | Pass or fail gate on the pull request | Yes | Yes [S2] | Yes [C2] | n/f | Yes [K1] | Yes [G1] | n/f | n/f | n/f | Yes [R2] | |
-| Secret detection | Yes (13 shapes) | Yes, 450+ patterns [S1] | n/f | Yes [M1] | Yes [K1] | n/f | Yes [D1] | Part [Y1] | n/f | n/f | |
+| Secret detection | Yes (21 shapes) | Yes, 450+ patterns [S1] | n/f | Yes [M1] | Yes [K1] | n/f | Yes [D1] | Part [Y1] | n/f | n/f | |
 | AI review of the pull request | Yes, advisory | n/f | n/f | Yes [M1] | n/f | Yes, AI findings [G1] | Yes [D1] | Yes [Y1] | Yes [Q1] | Yes [R1] | Bugbot [B1], Amp [A1] |
 | AI-proposed fixes | Yes (`/eip fix`) | Yes, AI CodeFix [S1] | n/f | Yes [M1] | Yes, Agent Fix [K1] | Yes [G1] | Yes [D1] | n/f | n/f | Yes [R1] | |
 | Coverage of new or changed code | No | Yes, 80% on new code [S2] | n/f | n/f | n/f | Yes, Cobertura [G1] | Part [D1] | n/f | n/f | n/f | |
@@ -117,6 +117,7 @@ Ranked by value to a buyer for the effort, favouring features that run offline i
 
 ### 5. Secret pattern pack refresh (S)
 
+- **Delivered** in pull request #292: eight new credential shapes, taking the pack from 13 to 21.
 - **What it is.** Add credential shapes that the current pack lacks, for example newer token formats of popular developer platforms and encrypted environment file keys.
 - **Who has it.** SonarQube lists 450+ patterns and added new shapes in 2026.6 [S1]; Semgrep and Snyk ship secret products [M1, K1].
 - **Why a buyer cares.** A missed secret is the most expensive finding to miss.

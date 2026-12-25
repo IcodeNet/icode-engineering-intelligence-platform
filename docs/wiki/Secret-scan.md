@@ -1,6 +1,6 @@
 # Secret scan
 
-The `SecretScan` check matches regular expressions against the lines that a pull request adds. Each pattern is a fixed prefix with a length and a character set, so a match is the shape of a provider credential and not a guess from randomness. The base policy ships 13 named patterns. A dedicated secret scanner, run through [`ingest`](Ingest-scanner-results.md), is the recommended control; the built-in scan is a fast first check that needs no extra job.
+The `SecretScan` check matches regular expressions against the lines that a pull request adds. Each pattern is a fixed prefix with a length and a character set, so a match is the shape of a provider credential and not a guess from randomness. The base policy ships 21 named patterns. A dedicated secret scanner, run through [`ingest`](Ingest-scanner-results.md), is the recommended control; the built-in scan is a fast first check that needs no extra job.
 
 ## What a finding holds
 
@@ -29,10 +29,33 @@ The `SecretScan` check matches regular expressions against the lines that a pull
 | `azure-storage-account-key` | A storage account key in a connection string: `AccountKey=` and 86 base64 characters followed by `==` | `Blocker` |
 | `openai-api-key` | An OpenAI API key: `sk-` and 32 to 64 letters or digits, or `sk-proj-`, `sk-svcacct-` (service account) or `sk-admin-` (admin) and 40 to 200 letters, digits, hyphens or underscores, not inside a longer word | `Blocker` |
 | `anthropic-api-key` | An Anthropic API key: `sk-ant-` and 40 to 200 letters, digits, hyphens or underscores, not inside a longer word | `Blocker` |
+| `gitlab-pat` | A GitLab personal, project, group or impersonation access token: `glpat-` and 20 to 300 letters, digits, hyphens or underscores. The older shape has 20 characters after the prefix; the newer routable shape, which carries routing data and a checksum, is longer | `Blocker` |
+| `slack-webhook-url` | A Slack incoming webhook address, which lets anyone who has it post to a channel: `hooks.slack.com/services/`, a workspace id (`T` and 8 to 12 upper-case letters or digits), a webhook id (`B` and 8 to 12) and a 24-character secret | `Blocker` |
+| `pypi-token` | A PyPI upload token: `pypi-`, then `AgEIcHlwaS5vcmc` (the fixed start of every token that pypi.org issues: it is the encoded name `pypi.org`), then at least 110 URL-safe base64 characters, so at least 130 characters in all | `Blocker` |
+| `huggingface-token` | A Hugging Face user access token: `hf_` and 34 letters, not inside a longer word, so a name such as `hf_hub_download` is not matched | `Blocker` |
+| `dotenvx-private-key` | A dotenvx private key, which decrypts an encrypted `.env` file: a `DOTENV_PRIVATE_KEY` variable, optionally with an environment suffix such as `_PRODUCTION`, set with `=` or `:` to 64 hexadecimal characters, with or without the `DOTENV-PRIVATE-KEY-` prefix of the newer shape | `Blocker` |
+| `dotenv-vault-key` | A dotenv-vault decryption key (`DOTENV_KEY`), which decrypts a `.env.vault` file: `dotenv://:key_`, 64 hexadecimal characters and `@` | `Blocker` |
+| `sendgrid-api-key` | A SendGrid (Twilio) API key, 69 characters in all: `SG.`, 22 URL-safe base64 characters, a dot and 43 more | `Blocker` |
+| `digitalocean-token` | A DigitalOcean personal access token (`dop_v1_`), OAuth access token (`doo_v1_`) or OAuth refresh token (`dor_v1_`): the prefix and 64 lower-case hexadecimal characters | `Blocker` |
 
 `jwt` is `Minor` because many tokens in a repository are short-lived or belong to a test. The other patterns are `Blocker`, the default of `secretScan.severity`. The definitions, with a description for each, are in [`review-host/policy/policy.yml`](../../review-host/policy/policy.yml).
 
 Every quantifier in the built-in patterns has a fixed or bounded length, and none is nested, so a pattern cannot backtrack catastrophically. The `jwt` pattern starts only where `eyJ` does not follow a base64url character, so a line that repeats `eyJ` a million times is scanned in a few milliseconds, not in time that grows with the square of its length. Each pattern is built once per run with a one-second match timeout.
+
+### Where the shapes come from
+
+Each prefix is the one the provider documents. Where the provider gives a prefix but no length, the length is the one that dedicated secret scanners use for the same provider.
+
+| Id | Source |
+|----|--------|
+| `gitlab-pat` | GitLab: [token overview](https://docs.gitlab.com/security/tokens/) (prefixes) and [routable tokens](https://handbook.gitlab.com/handbook/engineering/architecture/design-documents/cells/routable_tokens/) (the longer shape, at most 333 characters with a prefix) |
+| `slack-webhook-url` | Slack: [sending messages using incoming webhooks](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/), which says the address contains a secret |
+| `pypi-token` | PyPI: [token scanning](https://warehouse.pypa.io/development/token-scanning.html) (the `pypi-` prefix, a serialised macaroon, at least 130 characters) |
+| `huggingface-token` | Hugging Face: [user access tokens](https://huggingface.co/docs/hub/security-tokens) (the `hf_` prefix) |
+| `dotenvx-private-key` | dotenvx: [the .env.keys file](https://dotenvx.com/docs/env-keys-file/) and [private keys](https://dotenvx.com/docs/learn/private-keys/introduction) (the variable names and 64 hexadecimal characters) |
+| `dotenv-vault-key` | The `dotenv` package for Node.js reads the last 64 hexadecimal characters of the key as the decryption key; the [dotenv-vault README](https://www.npmjs.com/package/dotenv-vault) shows the `dotenv://:key_...@` form |
+| `sendgrid-api-key` | SendGrid: [API key size](https://support.sendgrid.com/hc/en-us/articles/44146758703387-Can-I-Use-a-Reduced-Shorter-API-Key-Size-in-SendGrid) (always 69 characters) |
+| `digitalocean-token` | DigitalOcean: [API token format](https://docs.digitalocean.com/notes/2022/api-token-format/) (the three prefixes) |
 
 ### When a pattern times out
 
@@ -43,7 +66,7 @@ A pattern that runs past its match timeout is skipped for that line, and a secre
 - **No entropy detection.** A secret with no known prefix, such as a database password, a signing key in a variable or a random token from an in-house service, is not found. Add a pattern for a prefix that you control, or use a dedicated scanner.
 - **No validity checks.** A match is the shape of a credential. EIP does not call the provider, so it cannot tell a live key from a revoked or a made-up one, and a documentation example in the right shape is reported (see [Documented examples](#documented-examples)).
 - **Shapes change.** A provider can change a prefix or a length. A token in a new format is not found until a pattern describes it.
-- **Not covered.** The pack has no pattern for a Slack incoming webhook URL, a Slack web client token (`xoxc-` or `xoxd-`) or a provider that is not in the table. Add a pattern for a shape you use, or use a dedicated scanner.
+- **Not covered.** The pack has no pattern for a Slack web client token (`xoxc-` or `xoxd-`), a Slack workflow webhook (`hooks.slack.com/workflows/`), a GitLab token other than `glpat-` (for example a deploy token, `gldt-`), a GitLab instance that sets its own personal access token prefix, or a provider that is not in the table. Add a pattern for a shape you use, or use a dedicated scanner.
 - **Added lines only.** A secret that is already in the history is not found, and the scan does not read the history.
 - **A pattern is a regular expression on one line.** A secret split over several lines, except the private key header, is not found. An encoded or encrypted secret is not found.
 
@@ -53,6 +76,7 @@ Providers publish example credentials in their documentation, and projects commi
 
 - The AWS documentation example access key id, which is `AKIA` followed by `IOSFODNN7EXAMPLE` (20 characters in all), is reported as `SecretScan-aws-access-key`, a `Blocker`.
 - The Azurite development storage account key, the key the Azure Storage emulator documents for `devstoreaccount1`, is reported as `SecretScan-azure-storage-account-key`, a `Blocker`, when it appears in a connection string as `AccountKey=` and the 88 characters of the key.
+- The Slack documentation example incoming webhook address, whose workspace id is `T` and eight zeros, whose webhook id is `B` and eight zeros and whose secret is 24 upper-case `X` characters, is reported as `SecretScan-slack-webhook-url`, a `Blocker`.
 
 These names are written in parts on purpose: this page holds no credential-shaped value, so that it passes the scan itself and secret push protection.
 
@@ -91,7 +115,7 @@ A path that is excluded or suppressed is not scanned for a real secret either. K
 
 ## Change the patterns
 
-The `secretScan` section of a repository policy replaces the base section as a whole. A policy that omits the section uses the 13 built-in patterns. A policy that sets `secretScan` lists every pattern it wants, so copy the list from the base policy and add your own. An invalid custom regular expression fails the `SecretScan` plugin on every run in which the section is enabled: the patterns are built before any file is read, so the run reports a `Major` `PluginFailure` finding and the secret scan does not run, even for a pull request with no scannable lines. Fix or remove the pattern.
+The `secretScan` section of a repository policy replaces the base section as a whole. A policy that omits the section uses the 21 built-in patterns. A policy that sets `secretScan` lists every pattern it wants, so copy the list from the base policy and add your own. An invalid custom regular expression fails the `SecretScan` plugin on every run in which the section is enabled: the patterns are built before any file is read, so the run reports a `Major` `PluginFailure` finding and the secret scan does not run, even for a pull request with no scannable lines. Fix or remove the pattern.
 
 Each pattern has these keys:
 
