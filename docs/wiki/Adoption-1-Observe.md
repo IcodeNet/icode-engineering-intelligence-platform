@@ -54,7 +54,7 @@ Replace the example paths (`src/ui`, `src/server/db`, `src`, `tests`) with yours
 What each section does:
 
 - `gate.advisoryOnly: true` means the gate always passes. Findings are still reported.
-- `secretScan` is not in this policy, so the 13 built-in patterns apply to added lines. Add the section only to change the list, and then list every pattern: a `secretScan` section without `patterns` finds nothing. See [Secret scan](Secret-scan.md).
+- `secretScan` is not in this policy, so the 21 built-in patterns apply to added lines. Add the section only to change the list, and then list every pattern: a `secretScan` section without `patterns` finds nothing. See [Secret scan](Secret-scan.md).
 - `architecture` flags a changed file under `fromPrefix` whose content contains the text `toPrefix`, or, with `matchMode: imports`, an added import that names `toPrefix`. Start with one or two rules.
 - `testExpectation` raises a `Minor` finding when a change under a watched path has no matching test file change.
 - `prRisk` scores the pull request on 14 deterministic dimensions and adds a risk label.

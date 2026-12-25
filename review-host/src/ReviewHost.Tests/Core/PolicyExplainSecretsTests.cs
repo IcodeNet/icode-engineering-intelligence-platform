@@ -121,8 +121,12 @@ public sealed class PolicyExplainSecretsTests : IDisposable
         Assert.Empty(PolicyValidator.Validate(path));
         var root = new DeserializerBuilder().Build().Deserialize<Dictionary<string, object>>(plain);
         var patterns = (List<object>)((Dictionary<object, object>)root["secretScan"])["patterns"];
-        Assert.Equal(13, patterns.Count);
+        var basePatterns = PolicyLoader.LoadSecretScan(basePolicy).Patterns;
+        Assert.Equal(basePatterns.Count, patterns.Count);
         Assert.Equal("(AKIA|ASIA)[0-9A-Z]{16}", ((Dictionary<object, object>)patterns[0])["regex"]);
+        // The dotenvx pattern holds a double quote, a single quote and \t, so it shows that YAML escapes survive the rendering.
+        Assert.Equal(basePatterns.Single(p => p.Id == "dotenvx-private-key").Regex,
+            PolicyLoader.LoadSecretScan(path).Patterns.Single(p => p.Id == "dotenvx-private-key").Regex);
         Assert.Equal(PolicyLoader.LoadPaths(basePolicy).Exclude, PolicyLoader.LoadPaths(path).Exclude);
         var baseAi = PolicyLoader.LoadAIConfig(basePolicy);
         var renderedAi = PolicyLoader.LoadAIConfig(path);
