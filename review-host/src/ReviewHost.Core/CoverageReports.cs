@@ -420,7 +420,12 @@ public static class CoverageReportFinder
             return null;
         try
         {
-            using var stream = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var stream = SafeFileReader.OpenForRead(full, out var opened);
+            if (stream == null)
+            {
+                status = opened;
+                return null;
+            }
             using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
             var buffer = new char[8192];
             var text = new StringBuilder();

@@ -18,7 +18,7 @@ public enum SafeReadStatus
     OutsideRepository,
     /// <summary>The path, or one of its parent directories, is a symbolic link or reparse point.</summary>
     SymbolicLink,
-    /// <summary>The path is a directory or a device, not a regular file.</summary>
+    /// <summary>The path is not a regular file: a directory, a named pipe (FIFO), a socket or a character or block device.</summary>
     NotRegularFile,
     /// <summary>The file is larger than <see cref="SafeReadLimits.MaxFileBytes"/>.</summary>
     TooLarge
