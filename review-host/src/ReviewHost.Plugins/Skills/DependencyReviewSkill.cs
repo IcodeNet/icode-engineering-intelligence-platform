@@ -67,8 +67,11 @@ public sealed class DependencyReviewSkill : IReviewSkill
 
     public bool IsApplicable(ReviewContext context) => !string.IsNullOrEmpty(context.PolicyPath);
 
-    /// <summary>How a package differs between the base commit and the pull request.</summary>
-    internal enum ChangeKind { Added, Removed, Upgraded, Downgraded, Changed }
+    /// <summary>
+    /// How a package differs between the base commit and the pull request. <see cref="LicenceChanged"/> is a package whose versions are the same on
+    /// both sides but whose licences differ, so a licence swapped in place is listed and checked like a new version.
+    /// </summary>
+    internal enum ChangeKind { Added, Removed, Upgraded, Downgraded, Changed, LicenceChanged }
 
     /// <summary>
     /// One package name in a lockfile. A name can appear more than once (for example nested npm copies), so <see cref="Versions"/> holds every version
@@ -208,6 +211,10 @@ public sealed class DependencyReviewSkill : IReviewSkill
                 break;
             case BaseFileStatus.BaseUnavailable when newFiles.Contains(path):
                 break;
+            case BaseFileStatus.Refused:
+                baseKnown = false;
+                Note(context, AnalysisLimitKinds.Skip, $"The base version of '{shown}' was not read, because EIP does not read a file at this path from git ({Show(baseRead.RefusalReason ?? "the path is not safe to read")}), so the changes could not be listed; every package in the pull request's version was checked against the lists.");
+                break;
             case BaseFileStatus.TooLarge:
                 baseKnown = false;
                 Note(context, AnalysisLimitKinds.Skip, $"The base version of '{shown}' is over the {MaxLockfileBytes / (1024 * 1024)} MiB size cap, so the changes could not be listed; every package in the pull request's version was checked against the lists.");
@@ -263,6 +270,11 @@ public sealed class DependencyReviewSkill : IReviewSkill
                     packageFindings.Add(PackageFinding(DeniedLicenceId, config.Severity, "Governance", path, package,
                         $"The package '{Show(package.Name)}' ({ShowVersions(package)}) has the licence '{Show(licence)}', which the policy denies (dependencyReview.deniedLicences).",
                         "Remove the package or use one under an allowed licence; if the use is approved, record the decision and suppress this finding."));
+                    break;
+                case LicenceVerdict.NotAllowed when LicencePolicy.IsUnlicensed(licence):
+                    packageFindings.Add(PackageFinding(LicenceNotAllowedId, config.Severity, "Governance", path, package,
+                        $"The package '{Show(package.Name)}' ({ShowVersions(package)}) gives '{LicencePolicy.Unlicensed}', npm's word for a package whose owner grants no licence to use it, so it is not allowed unless the allowed licence list of the policy (dependencyReview.allowedLicences) names {LicencePolicy.Unlicensed}.",
+                        $"Check that the package is your own or that you have written permission to use it; if so, add {LicencePolicy.Unlicensed} to dependencyReview.allowedLicences or suppress this finding."));
                     break;
                 case LicenceVerdict.NotAllowed:
                     packageFindings.Add(PackageFinding(LicenceNotAllowedId, config.Severity, "Governance", path, package,
@@ -349,6 +361,8 @@ public sealed class DependencyReviewSkill : IReviewSkill
                 changes.Add(new PackageChange(ChangeKind.Added, null, after));
             else if (!before.Versions.SetEquals(after.Versions))
                 changes.Add(new PackageChange(Direction(before, after), before, after));
+            else if (!SameLicences(before, after))
+                changes.Add(new PackageChange(ChangeKind.LicenceChanged, before, after));
         }
         foreach (var (key, before) in baseline)
         {
@@ -357,6 +371,10 @@ public sealed class DependencyReviewSkill : IReviewSkill
         }
         return changes.OrderBy(c => c.Kind).ThenBy(c => c.Current.Name, StringComparer.Ordinal).ToList();
     }
+
+    /// <summary>True when both sides give the same licences, and either both or neither have a copy that gives none.</summary>
+    internal static bool SameLicences(PackageState before, PackageState after) =>
+        before.AnyCopyWithoutLicence == after.AnyCopyWithoutLicence && before.Licences.SetEquals(after.Licences);
 
     /// <summary>Upgraded or downgraded when each side holds one version and their release numbers (the dotted numbers before any <c>-</c> or <c>+</c>) differ; changed otherwise.</summary>
     internal static ChangeKind Direction(PackageState before, PackageState after)
@@ -402,12 +420,13 @@ public sealed class DependencyReviewSkill : IReviewSkill
             var group = changes.Where(c => c.Kind == kind).ToList();
             if (group.Count == 0)
                 continue;
-            var word = kind.ToString().ToLowerInvariant();
+            var word = kind == ChangeKind.LicenceChanged ? "licence changed" : kind.ToString().ToLowerInvariant();
             groups.Add($"{group.Count} {word}");
             var listed = group.Take(MaxListedPerGroup).Select(c => kind switch
             {
                 ChangeKind.Added => $"{Show(c.Head!.Name)} {ShowVersions(c.Head)}",
                 ChangeKind.Removed => $"{Show(c.Base!.Name)} {ShowVersions(c.Base)}",
+                ChangeKind.LicenceChanged => $"{Show(c.Head!.Name)} {ShowVersions(c.Head)} from {ShowLicences(c.Base!)} to {ShowLicences(c.Head)}",
                 _ => $"{Show(c.Head!.Name)} {ShowVersions(c.Base!)} to {ShowVersions(c.Head)}",
             });
             var more = group.Count > MaxListedPerGroup ? $" and {group.Count - MaxListedPerGroup} more" : "";
@@ -460,6 +479,15 @@ public sealed class DependencyReviewSkill : IReviewSkill
     private static string Show(string? text) => PolicyLoader.SanitiseForMessage(text);
 
     private static string ShowVersions(PackageState package) => string.Join(" and ", package.Versions.Select(Show));
+
+    // The licences of every copy, or "no licence" for a copy that gives none, for the licence changed group.
+    private static string ShowLicences(PackageState package)
+    {
+        var names = package.Licences.Select(Show).ToList();
+        if (package.AnyCopyWithoutLicence)
+            names.Add("no licence");
+        return string.Join(" and ", names);
+    }
 
     private static string Capitalise(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 
