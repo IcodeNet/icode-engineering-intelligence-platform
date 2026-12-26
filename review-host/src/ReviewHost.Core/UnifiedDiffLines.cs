@@ -51,101 +51,159 @@ public static class UnifiedDiffLines
 
     public static AddedLines ParseAddedLines(string? diff)
     {
-        var result = new AddedLines();
         if (string.IsNullOrEmpty(diff))
-            return result;
-
-        string? file = null;
-        var oldRemaining = 0;
-        var newRemaining = 0;
-        var newLine = 0;
-        // Whether the last hunk line read belongs to the new side (an added or a context line), which a "\ No newline" marker then describes.
-        var lastOnNewSide = false;
-
+            return new AddedLines();
+        var reader = new AddedLinesReader();
         foreach (var raw in diff.Split('\n'))
+            reader.Read(raw);
+        return reader.End();
+    }
+
+    private static bool IsSectionStart(string raw) =>
+        raw.StartsWith("diff --git ", StringComparison.Ordinal)
+        || raw.StartsWith("diff --cc ", StringComparison.Ordinal)
+        || raw.StartsWith("diff --combined ", StringComparison.Ordinal);
+
+    /// <summary>The line counts left in the current hunk, from its header; while either is above zero, a line is a hunk line.</summary>
+    private sealed class HunkCounter
+    {
+        private int _old;
+
+        public int New { get; private set; }
+        public bool Open => _old > 0 || New > 0;
+
+        public void Close()
         {
-            if ((oldRemaining > 0 || newRemaining > 0)
-                && (raw.StartsWith("diff --git ", StringComparison.Ordinal) || HunkHeader.IsMatch(raw)))
-            {
-                // The counts promised more lines than the hunk holds, so a header sits where a content line should be.
-                if (file != null)
-                    result.UnparsedFiles.Add(file);
-                oldRemaining = 0;
-                newRemaining = 0;
-            }
-
-            // The marker follows the last line of a side, usually after the hunk counts are spent, so it is read before the hunk lines.
-            if (raw.StartsWith('\\'))
-            {
-                if (file != null && lastOnNewSide && newLine > 0)
-                    result.NoFinalNewline[file] = newLine - 1;
-                continue;
-            }
-
-            if (oldRemaining > 0 || newRemaining > 0)
-            {
-                if (raw.StartsWith('+'))
-                {
-                    if (file != null)
-                        Add(result, file, newLine, raw[1..].TrimEnd('\r'));
-                    newLine++;
-                    newRemaining--;
-                    lastOnNewSide = true;
-                }
-                else if (raw.StartsWith('-'))
-                {
-                    oldRemaining--;
-                    lastOnNewSide = false;
-                }
-                else
-                {
-                    newLine++;
-                    newRemaining--;
-                    oldRemaining--;
-                    lastOnNewSide = true;
-                }
-                continue;
-            }
-
-            if (raw.StartsWith("diff --git ", StringComparison.Ordinal)
-                || raw.StartsWith("diff --cc ", StringComparison.Ordinal)
-                || raw.StartsWith("diff --combined ", StringComparison.Ordinal))
-            {
-                file = null;
-                lastOnNewSide = false;
-            }
-            else if (raw.StartsWith("+++ ", StringComparison.Ordinal))
-            {
-                file = ParseFileHeader(raw[4..]);
-                if (file != null)
-                    result.Files.Add(file);
-            }
-            else if (raw.StartsWith("rename to ", StringComparison.Ordinal))
-            {
-                // A pure rename has no +++ header; its new path still counts as a file of the diff (file-level findings only, it has no hunk).
-                if (RenamePath(raw["rename to ".Length..]) is { } renamed)
-                    result.Files.Add(renamed);
-            }
-            else if (HunkHeader.Match(raw) is { Success: true } m)
-            {
-                oldRemaining = m.Groups[1].Success ? int.Parse(m.Groups[1].Value) : 1;
-                newLine = int.Parse(m.Groups[2].Value);
-                newRemaining = m.Groups[3].Success ? int.Parse(m.Groups[3].Value) : 1;
-                lastOnNewSide = false;
-                if (file != null && newRemaining > 0)
-                    AddHunk(result, file, newLine, newLine + newRemaining - 1);
-            }
-            else if (file != null && (raw.StartsWith("@@@", StringComparison.Ordinal) || raw.StartsWith('+')))
-            {
-                // A combined-diff hunk, or an added line outside any hunk.
-                result.UnparsedFiles.Add(file);
-            }
+            _old = 0;
+            New = 0;
         }
 
-        // A diff cut off inside a hunk
-        if ((oldRemaining > 0 || newRemaining > 0) && file != null)
-            result.UnparsedFiles.Add(file);
-        return result;
+        /// <summary>Starts a hunk from its header and returns its first new-file line number.</summary>
+        public int Start(Match header)
+        {
+            _old = header.Groups[1].Success ? int.Parse(header.Groups[1].Value) : 1;
+            New = header.Groups[3].Success ? int.Parse(header.Groups[3].Value) : 1;
+            return int.Parse(header.Groups[2].Value);
+        }
+
+        /// <summary>Counts one hunk line, and returns true when it is on the new side (an added or a context line).</summary>
+        public bool Count(string raw)
+        {
+            if (raw.StartsWith('-'))
+            {
+                _old--;
+                return false;
+            }
+            New--;
+            if (!raw.StartsWith('+'))
+                _old--;
+            return true;
+        }
+
+        /// <summary>True when the counts promised more lines than the hunk holds, so a header sits where a content line should be.</summary>
+        public bool Interrupted(string raw) =>
+            Open && (raw.StartsWith("diff --git ", StringComparison.Ordinal) || HunkHeader.IsMatch(raw));
+    }
+
+    /// <summary>Reads a diff one line at a time for <see cref="ParseAddedLines"/>.</summary>
+    private sealed class AddedLinesReader
+    {
+        private readonly HunkCounter _hunk = new();
+        private readonly AddedLines _result = new();
+        private string? _file;
+        private int _newLine;
+        // Whether the last hunk line read belongs to the new side (an added or a context line), which a "\ No newline" marker then describes.
+        private bool _lastOnNewSide;
+
+        public void Read(string raw)
+        {
+            if (_hunk.Interrupted(raw))
+            {
+                MarkUnparsed();
+                _hunk.Close();
+            }
+            // The marker follows the last line of a side, usually after the hunk counts are spent, so it is read before the hunk lines.
+            if (raw.StartsWith('\\'))
+                ReadNoNewlineMarker();
+            else if (_hunk.Open)
+                ReadHunkLine(raw);
+            else
+                ReadHeader(raw);
+        }
+
+        /// <summary>The result, with a diff cut off inside a hunk marked as not followed.</summary>
+        public AddedLines End()
+        {
+            if (_hunk.Open)
+                MarkUnparsed();
+            return _result;
+        }
+
+        private void MarkUnparsed()
+        {
+            if (_file != null)
+                _result.UnparsedFiles.Add(_file);
+        }
+
+        private void ReadNoNewlineMarker()
+        {
+            if (_file != null && _lastOnNewSide && _newLine > 0)
+                _result.NoFinalNewline[_file] = _newLine - 1;
+        }
+
+        private void ReadHunkLine(string raw)
+        {
+            _lastOnNewSide = _hunk.Count(raw);
+            if (!_lastOnNewSide)
+                return;
+            if (_file != null && raw.StartsWith('+'))
+                Add(_result, _file, _newLine, raw[1..].TrimEnd('\r'));
+            _newLine++;
+        }
+
+        private void ReadHeader(string raw)
+        {
+            if (IsSectionStart(raw))
+            {
+                _file = null;
+                _lastOnNewSide = false;
+                return;
+            }
+            if (raw.StartsWith("+++ ", StringComparison.Ordinal))
+            {
+                _file = ParseFileHeader(raw[4..]);
+                AddFile(_file);
+                return;
+            }
+            // A pure rename has no +++ header; its new path still counts as a file of the diff (file-level findings only, it has no hunk).
+            if (raw.StartsWith("rename to ", StringComparison.Ordinal))
+            {
+                AddFile(RenamePath(raw["rename to ".Length..]));
+                return;
+            }
+            if (HunkHeader.Match(raw) is { Success: true } m)
+            {
+                StartHunk(m);
+                return;
+            }
+            // A combined-diff hunk, or an added line outside any hunk.
+            if (_file != null && (raw.StartsWith("@@@", StringComparison.Ordinal) || raw.StartsWith('+')))
+                _result.UnparsedFiles.Add(_file);
+        }
+
+        private void AddFile(string? file)
+        {
+            if (file != null)
+                _result.Files.Add(file);
+        }
+
+        private void StartHunk(Match header)
+        {
+            _newLine = _hunk.Start(header);
+            _lastOnNewSide = false;
+            if (_file != null && _hunk.New > 0)
+                AddHunk(_result, _file, _newLine, _newLine + _hunk.New - 1);
+        }
     }
 
     /// <summary>One file section of a unified diff, from its first header line to the line before the next section.</summary>
@@ -179,84 +237,24 @@ public static class UnifiedDiffLines
         if (endsWithNewline)
             lines.RemoveAt(lines.Count - 1);
 
-        var sections = new List<FileSection>();
-        FileSection? current = null;
-        var oldRemaining = 0;
-        var newRemaining = 0;
-
-        FileSection Begin(int index)
-        {
-            var created = new FileSection(index);
-            sections.Add(created);
-            return created;
-        }
-
+        var reader = new SectionReader();
         for (var i = 0; i < lines.Count; i++)
-        {
-            var raw = lines[i];
-            if ((oldRemaining > 0 || newRemaining > 0)
-                && (raw.StartsWith("diff --git ", StringComparison.Ordinal) || HunkHeader.IsMatch(raw)))
-            {
-                oldRemaining = 0;
-                newRemaining = 0;
-            }
+            reader.Read(i, lines[i]);
 
-            if (raw.StartsWith('\\'))
-                continue;
-
-            if (oldRemaining > 0 || newRemaining > 0)
-            {
-                if (raw.StartsWith('+'))
-                    newRemaining--;
-                else if (raw.StartsWith('-'))
-                    oldRemaining--;
-                else
-                {
-                    newRemaining--;
-                    oldRemaining--;
-                }
-                continue;
-            }
-
-            if (raw.StartsWith("diff --git ", StringComparison.Ordinal)
-                || raw.StartsWith("diff --cc ", StringComparison.Ordinal)
-                || raw.StartsWith("diff --combined ", StringComparison.Ordinal))
-            {
-                current = Begin(i);
-                var rest = raw[(raw.IndexOf(' ', 5) + 1)..];
-                if (raw.StartsWith("diff --git ", StringComparison.Ordinal))
-                    current.GitHeaderPath = GitHeaderNewPath(rest);
-            }
-            else if (raw.StartsWith("--- ", StringComparison.Ordinal))
-            {
-                if (current == null || current.HasNewHeader)
-                    current = Begin(i);
-                current.OldPath = ParseFileHeader(raw[4..], "a/");
-            }
-            else if (raw.StartsWith("+++ ", StringComparison.Ordinal))
-            {
-                if (current == null || current.HasNewHeader)
-                    current = Begin(i);
-                current.HasNewHeader = true;
-                current.NewPath = ParseFileHeader(raw[4..]);
-            }
-            else if (raw.StartsWith("rename to ", StringComparison.Ordinal))
-            {
-                current ??= Begin(i);
-                if (RenamePath(raw["rename to ".Length..]) is { } renamed)
-                    current.NewPath = renamed;
-            }
-            else if (HunkHeader.Match(raw) is { Success: true } m)
-            {
-                oldRemaining = m.Groups[1].Success ? int.Parse(m.Groups[1].Value) : 1;
-                newRemaining = m.Groups[3].Success ? int.Parse(m.Groups[3].Value) : 1;
-            }
-        }
-
+        var sections = reader.Sections;
         var dropped = sections.Where(section => section.Path is { } path && isExcluded(path)).ToHashSet();
         if (dropped.Count == 0)
             return diff;
 
+        var kept = Keep(lines, sections, dropped);
+        if (kept.All(string.IsNullOrWhiteSpace))
+            return null;
+        return string.Join('\n', kept) + (endsWithNewline ? "\n" : "");
+    }
+
+    // The lines before the first section, then every section that is not dropped.
+    private static List<string> Keep(List<string> lines, List<FileSection> sections, HashSet<FileSection> dropped)
+    {
         var kept = new List<string>();
         kept.AddRange(lines.Take(sections[0].Start));
         for (var n = 0; n < sections.Count; n++)
@@ -266,10 +264,86 @@ public static class UnifiedDiffLines
             var end = n + 1 < sections.Count ? sections[n + 1].Start : lines.Count;
             kept.AddRange(lines.Skip(sections[n].Start).Take(end - sections[n].Start));
         }
+        return kept;
+    }
 
-        if (kept.All(string.IsNullOrWhiteSpace))
-            return null;
-        return string.Join('\n', kept) + (endsWithNewline ? "\n" : "");
+    /// <summary>Reads a diff one line at a time for <see cref="RemoveFiles"/>, splitting it into file sections.</summary>
+    private sealed class SectionReader
+    {
+        private readonly HunkCounter _hunk = new();
+        private FileSection? _current;
+
+        public List<FileSection> Sections { get; } = [];
+
+        public void Read(int index, string raw)
+        {
+            if (_hunk.Interrupted(raw))
+                _hunk.Close();
+            if (raw.StartsWith('\\'))
+                return;
+            if (_hunk.Open)
+                _hunk.Count(raw);
+            else
+                ReadHeader(index, raw);
+        }
+
+        private void ReadHeader(int index, string raw)
+        {
+            if (IsSectionStart(raw))
+            {
+                StartSection(index, raw);
+                return;
+            }
+            if (raw.StartsWith("--- ", StringComparison.Ordinal))
+            {
+                ForFileHeader(index).OldPath = ParseFileHeader(raw[4..], "a/");
+                return;
+            }
+            if (raw.StartsWith("+++ ", StringComparison.Ordinal))
+            {
+                ReadNewHeader(index, raw);
+                return;
+            }
+            if (raw.StartsWith("rename to ", StringComparison.Ordinal))
+            {
+                ReadRename(index, raw);
+                return;
+            }
+            if (HunkHeader.Match(raw) is { Success: true } m)
+                _hunk.Start(m);
+        }
+
+        private void StartSection(int index, string raw)
+        {
+            _current = Begin(index);
+            if (raw.StartsWith("diff --git ", StringComparison.Ordinal))
+                _current.GitHeaderPath = GitHeaderNewPath(raw["diff --git ".Length..]);
+        }
+
+        private void ReadNewHeader(int index, string raw)
+        {
+            var section = ForFileHeader(index);
+            section.HasNewHeader = true;
+            section.NewPath = ParseFileHeader(raw[4..]);
+        }
+
+        private void ReadRename(int index, string raw)
+        {
+            var section = _current ??= Begin(index);
+            if (RenamePath(raw["rename to ".Length..]) is { } renamed)
+                section.NewPath = renamed;
+        }
+
+        // A --- or +++ header starts a section when there is none yet or the current one already has its +++ header.
+        private FileSection ForFileHeader(int index) =>
+            _current == null || _current.HasNewHeader ? _current = Begin(index) : _current;
+
+        private FileSection Begin(int index)
+        {
+            var created = new FileSection(index);
+            Sections.Add(created);
+            return created;
+        }
     }
 
     private static void AddHunk(AddedLines result, string file, int start, int end)

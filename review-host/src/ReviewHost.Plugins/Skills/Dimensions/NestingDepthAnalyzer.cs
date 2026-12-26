@@ -1,6 +1,5 @@
 using System.Text.RegularExpressions;
 using ReviewHost.Contracts;
-using ReviewHost.Core;
 using ReviewHost.Skills.AstMetrics;
 using static ReviewHost.Skills.Dimensions.DiffAnalysisHelpers;
 
@@ -126,7 +125,8 @@ public sealed class NestingDepthAnalyzer : IDimensionAnalyzer
         {
             if (line.StartsWith("+++ "))
             {
-                currentFile = GitQuotedPath.HeaderPath(line[4..], "b/") ?? "";
+                var path = line.Length > 4 ? line[4..].Trim() : "";
+                currentFile = path.StartsWith("a/") || path.StartsWith("b/") ? path[2..] : path;
                 currentDepth = 0;
                 continue;
             }

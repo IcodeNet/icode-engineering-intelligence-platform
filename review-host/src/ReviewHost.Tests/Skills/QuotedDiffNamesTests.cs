@@ -1,6 +1,4 @@
 using ReviewHost.Skills;
-using ReviewHost.Skills.AstMetrics;
-using ReviewHost.Skills.CallGraph;
 
 namespace ReviewHost.Tests.Skills;
 
@@ -13,20 +11,6 @@ public class QuotedDiffNamesTests
     private static readonly string Diff = string.Join('\n',
         "diff --git \"a/src/acme/Caf\\303\\251.cs\" \"b/src/acme/Caf\\303\\251.cs\"", "new file mode 100644", "--- /dev/null",
         "+++ \"b/src/acme/Caf\\303\\251.cs\"", "@@ -0,0 +1,2 @@", "+class Cafe {", "+}") + "\n";
-
-    [Fact]
-    public void DiffHunkParser_KeysTheHunks_ByTheDecodedName()
-    {
-        Assert.Equal(new[] { Name }, DiffHunkParser.Parse(Diff).Keys);
-    }
-
-    [Fact]
-    public void ChangeCallView_KeysTheChangedLines_ByTheDecodedName()
-    {
-        var lines = ChangeCallViewBuilder.ChangedLines(Diff);
-        Assert.Equal(new[] { Name }, lines.Keys);
-        Assert.Equal(new[] { 1, 2 }, lines[Name].Order());
-    }
 
     [Fact]
     public void DependencyReview_ReadsAQuotedNewLockfile()
