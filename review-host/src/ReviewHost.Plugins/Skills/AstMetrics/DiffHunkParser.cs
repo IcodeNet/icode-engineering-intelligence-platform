@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using ReviewHost.Core;
 
 namespace ReviewHost.Skills.AstMetrics;
 
@@ -27,8 +28,7 @@ internal static class DiffHunkParser
         {
             if (line.StartsWith("+++ "))
             {
-                var path = line.Length > 4 ? line[4..].Trim() : "";
-                currentFile = path.StartsWith("b/") ? path[2..] : path;
+                currentFile = GitQuotedPath.HeaderPath(line[4..], "b/") ?? "";
                 continue;
             }
 

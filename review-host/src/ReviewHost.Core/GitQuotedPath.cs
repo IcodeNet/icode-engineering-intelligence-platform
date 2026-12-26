@@ -2,58 +2,76 @@ using System.Text;
 
 namespace ReviewHost.Core;
 
-/// <summary>Paths that git writes in C-quoted form in diff headers and file lists.</summary>
+/// <summary>Paths that git writes in C-quoted form in diff headers and file lists, and the paths of the header lines of a diff.</summary>
+/// <remarks>
+/// Git writes a path in double quotes when it holds a control character, a double quote, a backslash or (with <c>core.quotePath</c> on, the default)
+/// a byte above 0x7F. Inside the quotes, <c>\"</c> and <c>\\</c> stand for themselves, <c>\a \b \t \n \v \f \r</c> for the C control characters and
+/// <c>\NNN</c> (three octal digits, <c>\000</c> to <c>\377</c>) for one byte; the bytes of a name are UTF-8. A space, even at the end of a name, is not quoted.
+/// </remarks>
 public static class GitQuotedPath
 {
+    // Strict UTF-8 with the replacement character: an invalid byte sequence becomes U+FFFD and decoding never throws.
+    private static readonly Encoding Utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
+
     /// <summary>
-    /// A path as git writes it in a header: a path in double quotes is C-quoted, with <c>\"</c>, <c>\\</c>, <c>\t</c>, <c>\n</c> and the other C escapes and
-    /// three-digit octal escapes for the bytes of a UTF-8 name. Such a path is unquoted; any other text is returned as it is. Bytes that are not valid UTF-8 become
-    /// the replacement character.
+    /// A path as git writes it in a header: a path in double quotes is C-quoted and is decoded; any other text is returned as it is.
+    /// Fallbacks, which never throw: an escape that git does not write (a backslash before any other character, before fewer than three octal digits,
+    /// or before an octal value above <c>\377</c>) is kept as written, backslash included; a lone backslash before the closing quote is kept; and a byte
+    /// sequence that is not valid UTF-8 becomes the replacement character U+FFFD, once per invalid sequence.
     /// </summary>
     public static string Unquote(string text)
     {
         if (text.Length < 2 || text[0] != '"' || text[^1] != '"')
             return text;
         var bytes = new List<byte>(text.Length);
-        for (var i = 1; i < text.Length - 1; i++)
+        var end = text.Length - 1;
+        var i = 1;
+        while (i < end)
         {
-            var c = text[i];
-            if (c != '\\' || i + 1 >= text.Length - 1)
-            {
-                bytes.AddRange(Encoding.UTF8.GetBytes(c.ToString()));
-                continue;
-            }
-            i += ReadEscape(text, i + 1, bytes);
+            var slash = text.IndexOf('\\', i, end - i);
+            var stop = slash < 0 ? end : slash;
+            if (stop > i)
+                bytes.AddRange(Utf8.GetBytes(text, i, stop - i));
+            if (slash < 0)
+                break;
+            i = slash + 1 + ReadEscape(text, slash + 1, end, bytes);
         }
-        return Encoding.UTF8.GetString(bytes.ToArray());
+        return Utf8.GetString(bytes.ToArray());
     }
 
-    // Appends the byte of the escape that starts at text[start] (after the backslash) and returns the characters it used.
-    private static int ReadEscape(string text, int start, List<byte> bytes)
+    // Appends the bytes of the escape that starts at text[start] (after the backslash) and returns the characters it used after the backslash.
+    private static int ReadEscape(string text, int start, int end, List<byte> bytes)
     {
-        if (start + 2 < text.Length - 1 && IsOctal(text[start]) && IsOctal(text[start + 1]) && IsOctal(text[start + 2]))
+        if (start + 2 < end && text[start] is >= '0' and <= '3' && IsOctal(text[start + 1]) && IsOctal(text[start + 2]))
         {
-            bytes.Add((byte)(((text[start] - '0') * 64 + (text[start + 1] - '0') * 8 + (text[start + 2] - '0')) & 0xFF));
+            bytes.Add((byte)((text[start] - '0') * 64 + (text[start + 1] - '0') * 8 + (text[start + 2] - '0')));
             return 3;
         }
-        var c = text[start];
-        var b = c switch
+        var b = start < end ? Escaped(text[start]) : -1;
+        if (b >= 0)
         {
-            'a' => (byte)7,
-            'b' => (byte)8,
-            't' => (byte)9,
-            'n' => (byte)10,
-            'v' => (byte)11,
-            'f' => (byte)12,
-            'r' => (byte)13,
-            _ => (byte)0
-        };
-        if (b != 0)
-            bytes.Add(b);
-        else
-            bytes.AddRange(Encoding.UTF8.GetBytes(c.ToString()));
-        return 1;
+            bytes.Add((byte)b);
+            return 1;
+        }
+        // Not an escape git writes: the backslash stays, and the character after it is read as ordinary text.
+        bytes.Add((byte)'\\');
+        return 0;
     }
+
+    // The byte a one-character C escape stands for, or -1.
+    private static int Escaped(char c) => c switch
+    {
+        '"' => '"',
+        '\\' => '\\',
+        'a' => 7,
+        'b' => 8,
+        't' => 9,
+        'n' => 10,
+        'v' => 11,
+        'f' => 12,
+        'r' => 13,
+        _ => -1,
+    };
 
     private static bool IsOctal(char c) => c is >= '0' and <= '7';
 
@@ -69,4 +87,100 @@ public static class GitQuotedPath
         }
         return -1;
     }
+
+    /// <summary>
+    /// The path of a <c>---</c> or <c>+++</c> header, given the text after <c>"--- "</c> or <c>"+++ "</c>, decoded and without <paramref name="prefix"/>
+    /// (<c>a/</c> or <c>b/</c>), or null for <c>/dev/null</c> or an empty header. A trailing carriage return goes. Git ends a name that holds a space
+    /// with a tab, and other tools put a timestamp after a tab, so an unquoted path ends at the first tab and keeps its spaces, a trailing space
+    /// included; without a tab the text is trimmed. A quoted path ends at its closing quote. Backslashes and a leading <c>./</c> are left to the caller.
+    /// </summary>
+    public static string? HeaderPath(string header, string prefix)
+    {
+        var text = header.TrimEnd('\r');
+        if (text.StartsWith('"') && QuotedEnd(text, 0) is var close and > 0)
+            text = Unquote(text[..(close + 1)]);
+        else
+        {
+            var tab = text.IndexOf('\t');
+            text = tab >= 0 ? text[..tab] : text.Trim();
+        }
+        if (text.Length == 0 || text == "/dev/null")
+            return null;
+        if (text.StartsWith(prefix, StringComparison.Ordinal))
+            text = text[prefix.Length..];
+        return text.Length == 0 ? null : text;
+    }
+
+    /// <summary>
+    /// The path of a <c>rename from</c>, <c>rename to</c>, <c>copy from</c> or <c>copy to</c> line, given the text after the keyword: decoded when quoted,
+    /// otherwise as written (a trailing space is part of the name); a trailing carriage return goes. Null when empty.
+    /// </summary>
+    public static string? LinePath(string text)
+    {
+        var path = Unquote(text.TrimEnd('\r'));
+        return path.Length == 0 ? null : path;
+    }
+
+    /// <summary>
+    /// The old and new paths of a <c>diff --git</c> line, given the text after <c>"diff --git "</c>, decoded and without their <c>a/</c> and <c>b/</c>
+    /// prefixes. Git quotes each side on its own, so either side, both or neither may be quoted. Two unquoted sides are split at the middle when they
+    /// name the same path, the only split that is not ambiguous when a path holds <c>" b/"</c>, and otherwise at the last <c>" b/"</c>. A side that cannot
+    /// be read is null.
+    /// </summary>
+    public static (string? Old, string? New) GitHeaderPaths(string rest)
+    {
+        var text = rest.TrimEnd('\r');
+        string left;
+        string right;
+        if (text.StartsWith('"'))
+        {
+            var end = QuotedEnd(text, 0);
+            if (end < 0 || end + 2 >= text.Length || text[end + 1] != ' ')
+                return (null, null);
+            left = Unquote(text[..(end + 1)]);
+            right = Unquote(text[(end + 2)..]);
+        }
+        else if (QuotedRightStart(text) is var start and > 0)
+        {
+            left = text[..(start - 1)];
+            right = Unquote(text[start..]);
+        }
+        else if (!SplitUnquoted(text, out left, out right))
+            return (null, null);
+        return (Strip(left, "a/"), Strip(right, "b/"));
+    }
+
+    // The index of a quoted new side ("b/...") that runs to the end of the text after an unquoted old side, or -1.
+    private static int QuotedRightStart(string text)
+    {
+        if (!text.EndsWith('"'))
+            return -1;
+        var at = text.IndexOf(" \"b/", StringComparison.Ordinal);
+        while (at >= 0)
+        {
+            if (QuotedEnd(text, at + 1) == text.Length - 1)
+                return at + 1;
+            at = text.IndexOf(" \"b/", at + 1, StringComparison.Ordinal);
+        }
+        return -1;
+    }
+
+    private static bool SplitUnquoted(string text, out string left, out string right)
+    {
+        var half = (text.Length - 1) / 2;
+        if (text.Length >= 7 && text.Length % 2 == 1 && text[half] == ' ' && text.StartsWith("a/", StringComparison.Ordinal)
+            && string.Equals(text[2..half], text[(half + 3)..], StringComparison.Ordinal) && text[(half + 1)..].StartsWith("b/", StringComparison.Ordinal))
+        {
+            left = text[..half];
+            right = text[(half + 1)..];
+            return true;
+        }
+        var split = text.LastIndexOf(" b/", StringComparison.Ordinal);
+        left = split < 0 ? "" : text[..split];
+        right = split < 0 ? "" : text[(split + 1)..];
+        return split >= 0;
+    }
+
+    private static string? Strip(string path, string prefix) =>
+        path.StartsWith(prefix, StringComparison.Ordinal) && path.Length > prefix.Length ? path[prefix.Length..] : null;
 }

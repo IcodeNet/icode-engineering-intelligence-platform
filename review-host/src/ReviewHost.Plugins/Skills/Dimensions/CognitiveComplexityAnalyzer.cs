@@ -110,8 +110,7 @@ public sealed class CognitiveComplexityAnalyzer : IDimensionAnalyzer
         {
             if (line.StartsWith("+++ "))
             {
-                var path = line.Length > 4 ? line[4..].Trim() : "";
-                currentFile = path.StartsWith("a/") || path.StartsWith("b/") ? path[2..] : path;
+                currentFile = GitQuotedPath.HeaderPath(line[4..], "b/") ?? "";
                 nestingLevel = 0;
                 continue;
             }

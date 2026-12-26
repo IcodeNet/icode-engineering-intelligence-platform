@@ -102,19 +102,8 @@ public static class ChangeWalkthroughBuilder
         return path.Length == 0 ? null : path;
     }
 
-    private static string? HeaderPath(string header, string prefix)
-    {
-        var text = header;
-        var tab = text.IndexOf('\t');
-        if (tab >= 0)
-            text = text[..tab];
-        text = GitQuotedPath.Unquote(text.Trim());
-        if (text.Length == 0 || text == "/dev/null")
-            return null;
-        if (text.StartsWith(prefix, StringComparison.Ordinal))
-            text = text[prefix.Length..];
-        return DiffAnalysisHelpers.NormalizePath(text);
-    }
+    private static string? HeaderPath(string header, string prefix) =>
+        GitQuotedPath.HeaderPath(header, prefix) is { } path ? DiffAnalysisHelpers.NormalizePath(path) : null;
 
     /// <summary>
     /// The paths read from the file headers of a diff. <c>Renamed</c> holds each rename (<c>rename from</c> and <c>rename to</c> lines) as its old and new

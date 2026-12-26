@@ -39,6 +39,8 @@ public sealed class AddedLines
 /// Hunk headers give the new-file start and the line counts, so a content line that begins with <c>++</c> or <c>--</c> is not
 /// mistaken for a file header, context lines advance the number, and a <c>\ No newline at end of file</c> marker on the new side is recorded in <see cref="AddedLines.NoFinalNewline"/>.
 /// A trailing <c>\r</c> is dropped from each added line. Input the parser cannot follow is reported in <see cref="AddedLines.UnparsedFiles"/>. Deleted files (<c>+++ /dev/null</c>) have no added lines.
+/// A path that git writes C-quoted (in double quotes, with C escapes and octal UTF-8 bytes) in a <c>+++</c> or <c>rename to</c> header is decoded by
+/// <see cref="GitQuotedPath"/>, so the file is keyed by its real name, the name in the pull request's file list.
 /// </summary>
 public static class UnifiedDiffLines
 {
@@ -121,8 +123,7 @@ public static class UnifiedDiffLines
             else if (raw.StartsWith("rename to ", StringComparison.Ordinal))
             {
                 // A pure rename has no +++ header; its new path still counts as a file of the diff (file-level findings only, it has no hunk).
-                var renamed = raw["rename to ".Length..].Trim();
-                if (renamed.Length > 0 && renamed[0] != '"')
+                if (RenamePath(raw["rename to ".Length..]) is { } renamed)
                     result.Files.Add(renamed);
             }
             else if (HunkHeader.Match(raw) is { Success: true } m)
@@ -166,7 +167,7 @@ public static class UnifiedDiffLines
     /// outside a hunk when the section before it already has its <c>+++</c> header, and ends before the next one; hunks are followed by their line counts,
     /// as in <see cref="ParseAddedLines"/>, so a content line that looks like a header does not start a section. Lines before the first section are kept.
     /// The same string is returned when no section is removed, and null when nothing but blank lines is left. A section whose path cannot be read is kept.
-    /// A C-quoted path in a header is matched by its unquoted path.
+    /// A C-quoted path in a header is matched by its decoded path (<see cref="GitQuotedPath"/>).
     /// </summary>
     public static string? RemoveFiles(string? diff, Func<string, bool> isExcluded)
     {
@@ -230,21 +231,20 @@ public static class UnifiedDiffLines
             {
                 if (current == null || current.HasNewHeader)
                     current = Begin(i);
-                current.OldPath = ParseFileHeader(raw[4..], "a/", unquote: true);
+                current.OldPath = ParseFileHeader(raw[4..], "a/");
             }
             else if (raw.StartsWith("+++ ", StringComparison.Ordinal))
             {
                 if (current == null || current.HasNewHeader)
                     current = Begin(i);
                 current.HasNewHeader = true;
-                current.NewPath = ParseFileHeader(raw[4..], unquote: true);
+                current.NewPath = ParseFileHeader(raw[4..]);
             }
             else if (raw.StartsWith("rename to ", StringComparison.Ordinal))
             {
                 current ??= Begin(i);
-                var renamed = GitQuotedPath.Unquote(raw["rename to ".Length..].Trim());
-                if (renamed.Length > 0)
-                    current.NewPath = NormalisePath(renamed);
+                if (RenamePath(raw["rename to ".Length..]) is { } renamed)
+                    current.NewPath = renamed;
             }
             else if (HunkHeader.Match(raw) is { Success: true } m)
             {
@@ -293,43 +293,22 @@ public static class UnifiedDiffLines
         list.Add(new ScanLine(number, text));
     }
 
-    // The new path of the rest of a "diff --git" line: the text after the last " b/", or the second of two C-quoted paths, unquoted.
-    private static string? GitHeaderNewPath(string rest)
-    {
-        if (rest.StartsWith('"'))
-        {
-            var end = GitQuotedPath.QuotedEnd(rest, 0);
-            if (end < 0 || end + 2 >= rest.Length || rest[end + 1] != ' ')
-                return null;
-            var right = GitQuotedPath.Unquote(rest[(end + 2)..]);
-            return right.StartsWith("b/", StringComparison.Ordinal) ? NormalisePath(right[2..]) : null;
-        }
-        var split = rest.LastIndexOf(" b/", StringComparison.Ordinal);
-        return split >= 0 ? NormalisePath(rest[(split + 3)..]) : null;
-    }
+    // The new path of the rest of a "diff --git" line; either side may be C-quoted (GitQuotedPath.GitHeaderPaths).
+    private static string? GitHeaderNewPath(string rest) =>
+        GitQuotedPath.GitHeaderPaths(rest).New is { } path && NormalisePath(path) is { Length: > 0 } normalised ? normalised : null;
 
-    // With unquote, a C-quoted path is unquoted (escapes and octal bytes); otherwise only its quotes go.
-    private static string? ParseFileHeader(string header, string stripPrefix = "b/", bool unquote = false)
-    {
-        var path = header.Trim();
-        var tab = path.IndexOf('\t');
-        if (tab >= 0)
-            path = path[..tab];
-        if (unquote)
-            path = GitQuotedPath.Unquote(path);
-        else if (path.Length >= 2 && path[0] == '"' && path[^1] == '"')
-            path = path[1..^1];
-        if (path == "/dev/null")
-            return null;
-        if (path.StartsWith(stripPrefix, StringComparison.Ordinal))
-            path = path[stripPrefix.Length..];
-        path = NormalisePath(path);
-        return path.Length == 0 ? null : path;
-    }
+    // The path of a "---" or "+++" header, C-quoted or not, decoded (GitQuotedPath.HeaderPath), without its a/ or b/ prefix.
+    private static string? ParseFileHeader(string header, string stripPrefix = "b/") =>
+        GitQuotedPath.HeaderPath(header, stripPrefix) is { } path && NormalisePath(path) is { Length: > 0 } normalised ? normalised : null;
 
+    // The path of a "rename to" line, C-quoted or not, decoded (GitQuotedPath.LinePath).
+    private static string? RenamePath(string text) =>
+        GitQuotedPath.LinePath(text) is { } path && NormalisePath(path) is { Length: > 0 } normalised ? normalised : null;
+
+    // Back slashes become forward slashes and a leading "./" goes. Spaces are kept: git writes a name with a trailing space unquoted, ended by a tab.
     private static string NormalisePath(string path)
     {
-        var p = path.Trim().Replace('\\', '/');
+        var p = path.Replace('\\', '/');
         while (p.StartsWith("./", StringComparison.Ordinal))
             p = p[2..];
         return p;

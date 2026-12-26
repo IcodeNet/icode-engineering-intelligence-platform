@@ -163,8 +163,8 @@ public sealed class DependencyReviewSkill : IReviewSkill
                 isNew = false;
             else if (line.StartsWith("new file mode", StringComparison.Ordinal))
                 isNew = true;
-            else if (isNew && line.StartsWith("+++ b/", StringComparison.Ordinal))
-                result.Add(line["+++ b/".Length..]);
+            else if (isNew && line.StartsWith("+++ ", StringComparison.Ordinal) && GitQuotedPath.HeaderPath(line[4..], "b/") is { } path)
+                result.Add(path);
         }
         return result;
     }

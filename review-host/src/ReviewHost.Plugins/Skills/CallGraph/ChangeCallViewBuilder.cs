@@ -235,8 +235,7 @@ public sealed class ChangeCallViewBuilder : IDisposable
             }
             if (!inHunk && line.StartsWith("+++ ", StringComparison.Ordinal))
             {
-                var path = line[4..].Trim();
-                file = path == "/dev/null" ? null : path.StartsWith("b/", StringComparison.Ordinal) ? path[2..] : path;
+                file = GitQuotedPath.HeaderPath(line[4..], "b/");
                 continue;
             }
             if (line.StartsWith("@@ ", StringComparison.Ordinal))

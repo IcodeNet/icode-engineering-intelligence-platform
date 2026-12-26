@@ -456,4 +456,25 @@ public class ChangedLineCoverageTests : IDisposable
         Assert.Equal(Severity.Major, config.Severity);
         Assert.Contains(config.Warnings, w => w.Contains("changedLineCoverage.severity"));
     }
+
+    [Theory]
+    [InlineData("\"b/src/Orders/Caf\\303\\251.cs\"", "src/Orders/Café.cs")]
+    [InlineData("\"b/src/Orders/Cart\\tOld.cs\"", "src/Orders/Cart\tOld.cs")]
+    [InlineData("b/src/Orders/Cart .cs\t", "src/Orders/Cart .cs")]
+    public void AFileGitWritesQuoted_HasItsChangedLinesCounted(string newHeader, string name)
+    {
+        var repo = Repo();
+        Write(repo, "coverage/lcov.info", Lcov(name, (1, 1), (2, 0), (3, 0), (4, 1)));
+        var diff = $"diff --git a/x b/x\nnew file mode 100644\n--- /dev/null\n+++ {newHeader}\n@@ -0,0 +1,4 @@\n+a\n+b\n+c\n+d\n";
+        var context = new ReviewContext { RepoRoot = repo, PolicyPath = Policy(Enabled), UnifiedDiff = diff, ChangedFiles = [name] };
+
+        var findings = new ChangedLineCoveragePlugin().Run(context);
+
+        Assert.Equal(ChangedLineCoverageSkill.BelowMinimumId, findings[0].Id);
+        Assert.Equal("The tests run 50% of the changed executable lines (2 of 4); the minimum is 80%.", findings[0].Message);
+        Assert.Equal(ChangedLineCoverageSkill.UncoveredId, findings[1].Id);
+        Assert.Equal(name, findings[1].File);
+        Assert.Equal(2, findings[1].Line);
+        Assert.Empty(Notes(context));
+    }
 }
