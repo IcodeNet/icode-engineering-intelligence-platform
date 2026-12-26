@@ -64,6 +64,7 @@ public sealed class AiInventorySkill : IReviewSkill
             ? context.ChangedFiles.Where(Included).Select(file => WholeFile(repoRoot, file, scanner, context.ReadSkips, nameCounts: true)).ToList()
             : DiffUses(context, context.UnifiedDiff, repoRoot, scanner, Included);
         RecordTimeouts(scanner, context.Limits);
+        RecordLongLines(scanner, context.Limits);
         return ToFindings(uses.Where(u => u.Any).ToList(), context.Limits);
     }
 
@@ -95,6 +96,17 @@ public sealed class AiInventorySkill : IReviewSkill
             AnalysisLimitKinds.Timeout,
             $"An AI use pattern ran past its time limit on {scanner.Timeouts} line(s) and was skipped for them, so AI use on those lines may be missing from the inventory.",
             scanner.Timeouts);
+    }
+
+    private static void RecordLongLines(AiInventoryPatterns.Scanner scanner, AnalysisLimits limits)
+    {
+        if (scanner.LongLines == 0)
+            return;
+        limits.Record(
+            RuleName,
+            AnalysisLimitKinds.Cap,
+            $"{scanner.LongLines} line(s) are longer than {AiInventoryPatterns.MaxModelLineLength} characters and were not read for model names, so a model name on them may be missing from the inventory; SDK imports, packages and MCP configuration on them are still read.",
+            scanner.LongLines);
     }
 
     /// <summary>

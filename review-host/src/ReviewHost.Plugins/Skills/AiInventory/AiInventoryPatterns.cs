@@ -61,6 +61,12 @@ internal static class AiInventoryPatterns
     /// <summary>The longest time one pattern may run on one line.</summary>
     public static readonly TimeSpan MatchTimeout = TimeSpan.FromMilliseconds(100);
 
+    /// <summary>
+    /// The longest line read for model names. A longer line, such as a minified bundle, is not read for them and is counted in
+    /// <see cref="Scanner.LongLines"/>, so the work per line stays small and a model name pattern cannot come near <see cref="MatchTimeout"/>.
+    /// </summary>
+    public const int MaxModelLineLength = 4096;
+
     /// <summary>The longest model name kept; a longer match is cut, so a message stays short and quotes as little of a line as it can.</summary>
     public const int MaxModelNameLength = 40;
 
@@ -160,9 +166,10 @@ internal static class AiInventoryPatterns
     // ("phi-4"), the microsoft/ prefix, an Azure /models/ path, a key whose name contains "model" in any letter case (model: phi-4, MODEL=phi-4,
     // chat_model = phi-3) or --model; an Ollama tag (phi4:14b) counts.
     // OpenAI's o-series: o1 and o3 with -mini, -preview, -pro or a whole date, and o4 only as o4-mini, the only o4 id there is (so o4-2025-04-16 does
-    // not count). A bare o1, o3 or o4 is a common variable name (o1 = 2), so alone it counts only straight after the same model key or --model as a
-    // bare phi-N (model: o3, MODEL=o1, --model o4) and not when a -, . or : with a letter or digit follows (model: o1-2 is a sum), or inside matching
-    // quotes ("o3", 'o1'), so "o3 notation" in prose does not count.
+    // not count). A bare o1, o3 or o4 is a common variable name (o1 = 2), so alone it counts only in two places. It counts straight after a model key
+    // or --model, the same ModelKey as a bare phi-N (model: o3, MODEL=o1, --model o4), unless a -, . or : with a letter or digit follows (model: o1-2
+    // is a sum), or inside matching quotes ("o3", 'o1'), so "o3 notation" in prose does not count. Unlike a bare phi-N, a quote before the id is not
+    // enough: the same quote must close it.
     // What may stand straight before a bare phi-N or o-series id: a key whose name contains "model" in any letter case, then : or =, or --model. The
     // id is matched first and this is checked behind it, and every repeat is bounded (a key name of up to 40 characters each side of "model", up to 20
     // spaces), so a long run of spaces or word characters cannot make the look back run for every position of the line.
@@ -191,9 +198,13 @@ internal static class AiInventoryPatterns
         + @")(?![A-Za-z0-9_])",
         Options, MatchTimeout);
 
-    // An MCP server configuration inside a file: the `mcpServers` key (JSON or YAML) or a `[mcp_servers.x]` TOML table.
-    private static readonly Regex McpKeyPattern = new(
-        @"(?:[""']mcpServers[""']\s*:|^\s*mcpServers\s*:|^\s*\[mcp_servers[.\]])",
+    // An MCP server configuration inside a file: the `mcpServers` key (JSON or YAML) or a `[mcp_servers.x]` TOML table. The quoted key may be anywhere
+    // on the line and the other two only at its start, so they are two patterns: each is searched for only where it can match, not at every space.
+    private static readonly Regex McpQuotedKey = new(
+        @"[""']mcpServers[""']\s*:",
+        Options, MatchTimeout);
+    private static readonly Regex McpKeyAtStart = new(
+        @"^\s*(?:mcpServers\s*:|\[mcp_servers[.\]])",
         Options, MatchTimeout);
 
     /// <summary>
@@ -386,6 +397,9 @@ internal static class AiInventoryPatterns
         /// <summary>Lines on which a pattern ran past <see cref="MatchTimeout"/> and was skipped for that line.</summary>
         public int Timeouts { get; private set; }
 
+        /// <summary>Lines longer than <see cref="MaxModelLineLength"/> that would have been read for model names and were not.</summary>
+        public int LongLines { get; private set; }
+
         /// <summary>
         /// What <paramref name="text"/>, an added line of a file of kind <paramref name="kind"/>, shows. <paramref name="place"/> is where the line sits in a
         /// <c>pyproject.toml</c> (<see cref="PyProjectPlaces"/>); other kinds ignore it.
@@ -394,7 +408,7 @@ internal static class AiInventoryPatterns
         {
             var providers = Providers(text, kind, place);
             var models = readModels ? Models(text) : [];
-            var mcp = readModels && Safe(() => McpKeyPattern.IsMatch(text), false);
+            var mcp = readModels && Safe(() => McpQuotedKey.IsMatch(text) || McpKeyAtStart.IsMatch(text), false);
             return providers.Count == 0 && models.Count == 0 && !mcp ? LineHits.None : new LineHits(providers, models, mcp);
         }
 
@@ -666,9 +680,15 @@ internal static class AiInventoryPatterns
             _ => 0,
         };
 
+        // The model names on a line, or none on a line longer than MaxModelLineLength, which is counted instead of read.
         private List<string> Models(string text)
         {
             var found = new List<string>();
+            if (text.Length > MaxModelLineLength)
+            {
+                LongLines++;
+                return found;
+            }
             foreach (var model in Matches(ModelName, text, "model"))
             {
                 var name = model.TrimEnd('.');
