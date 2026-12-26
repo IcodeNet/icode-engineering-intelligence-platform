@@ -134,7 +134,8 @@ internal static class UnixFileTypes
 
     /// <summary>
     /// The status for a failed <c>open</c>, or null when the failure is unexpected and the caller should open the file as .NET does.
-    /// ELOOP (40 on Linux, 62 on macOS) is a symbolic link at the last part of the path; ENXIO (6) is a socket.
+    /// ELOOP (40 on Linux, 62 on macOS) is a symbolic link at the last part of the path; ENXIO (6) is a socket on Linux. On macOS a socket
+    /// gives EOPNOTSUPP instead, which is left unexpected on purpose: see the note at the macOS <c>open</c> declaration.
     /// </summary>
     internal static SafeReadStatus? OpenFailure(int error, bool linux)
     {
@@ -201,6 +202,9 @@ internal static class UnixFileTypes
         [DllImport("libc", SetLastError = true)]
         private static extern int statx(SafeFileHandle dirfd, byte[] path, int flags, uint mask, byte[] buffer);
 
+        // Never pass O_CREAT (or O_TMPFILE) to this open. In C, open takes a variable number of arguments: a third, the mode of a new
+        // file, is read only when O_CREAT or O_TMPFILE is set. It is declared here with a fixed two arguments, which is safe only while
+        // neither flag is passed; with one of them the C library would read a mode that was never given.
         [DllImport("libc", SetLastError = true)]
         private static extern int open(byte[] path, int flags);
     }
@@ -245,6 +249,12 @@ internal static class UnixFileTypes
         [DllImport("libc", SetLastError = true, EntryPoint = "fstat$INODE64")]
         private static extern int fstat_x64(SafeFileHandle fd, byte[] buffer);
 
+        // Never pass O_CREAT to this open. In C, open takes a variable number of arguments: a third, the mode of a new file, is read
+        // only when O_CREAT is set. It is declared here with a fixed two arguments, which is safe only while O_CREAT is not passed;
+        // with it the C library would read a mode that was never given (on Apple silicon, variable arguments are not even passed where fixed ones are).
+        // On macOS a socket does not fail this open with ENXIO, as on Linux, but with EOPNOTSUPP (102), which OpenFailure does not know,
+        // so the caller falls back to the ordinary .NET open, which fails too, and the socket is reported as missing. That happens only
+        // when a socket is put in place after the check: the type check in SafeFileReader.Check (lstat) already refuses a socket as not a regular file.
         [DllImport("libc", SetLastError = true)]
         private static extern int open(byte[] path, int flags);
     }

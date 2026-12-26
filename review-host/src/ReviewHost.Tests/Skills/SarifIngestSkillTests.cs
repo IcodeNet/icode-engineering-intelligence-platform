@@ -407,6 +407,32 @@ public class SarifIngestSkillTests : IDisposable
         Assert.Contains("larger than 10 MB", Assert.Single(Notes(findings)));
     }
 
+    [FifoFact]
+    public async Task NamedPipeInPlaceOfASarifFile_IsRefusedWithoutWaiting()
+    {
+        Fifo.Create(Path.Combine(_ws.Ingest, "pipe.sarif"));
+
+        var findings = await Fifo.RunQuickly(() => Run("ingest:\n  - name: scan\n    path: pipe.sarif\n    scope: all\n", ["src/a.cs"]));
+
+        Assert.Empty(Ingested(findings));
+        Assert.Contains("it is not a regular file", Assert.Single(Notes(findings)));
+    }
+
+    [FifoFact]
+    public async Task NamedPipePutInPlaceOfASarifFileAfterTheCheck_IsRefusedByTheOpen_WithoutWaiting()
+    {
+        // The race: the check saw a regular SARIF file, then the path became a named pipe before the read. The read must not wait on it.
+        File.WriteAllText(Path.Combine(_ws.Ingest, "scan.sarif"), Sarif(Result("R1", "error", "src/a.cs", 1)));
+        Assert.Equal(SafeReadStatus.Ok, SafeFileReader.Check(_ws.Ingest, "scan.sarif", out var full, IngestLimits.MaxFileBytes));
+        File.Delete(full);
+        Fifo.Create(full);
+
+        var (bytes, status) = await Fifo.RunQuickly(() => (SarifIngest.ReadBytes(full, out var s), s));
+
+        Assert.Null(bytes);
+        Assert.Equal(SafeReadStatus.NotRegularFile, status);
+    }
+
     [SymlinkFact]
     public void SymbolicLinkFile_IsRefused()
     {

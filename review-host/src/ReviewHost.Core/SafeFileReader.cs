@@ -101,8 +101,10 @@ public static class SafeFileReader
     /// after the check does not block it), does not follow a symbolic link at the last part of the path, and is refused unless the
     /// open file is a regular file; null is returned with the reason in <paramref name="status"/>. Elsewhere, and when the native open
     /// cannot be made or fails for an unexpected reason, the file is opened as .NET opens it, so an unusable native call never refuses a file.
+    /// Every reader of a checkout file that checks with <see cref="Check"/> and reads the bytes itself (the dependency review's lockfiles,
+    /// scanner SARIF files and coverage reports, for example) opens through this method, so a file swapped in between the check and the open is refused too.
     /// </summary>
-    internal static FileStream? OpenForRead(string fullPath, out SafeReadStatus status)
+    public static FileStream? OpenForRead(string fullPath, out SafeReadStatus status)
     {
         var handle = null as Microsoft.Win32.SafeHandles.SafeFileHandle;
         var ordinary = !UnixFileTypes.Supported;

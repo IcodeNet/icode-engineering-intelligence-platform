@@ -210,16 +210,37 @@ public sealed class DependencyReviewSkill : IReviewSkill
             Note(context, AnalysisLimitKinds.Skip, $"The {file.Described} '{file.Shown}' was not read ({DescribeStatus(headStatus)}), so its packages were not reviewed.");
             return false;
         }
+        SafeReadStatus opened;
         try
         {
-            headText = File.ReadAllText(fullPath);
-            return true;
+            opened = ReadOpened(fullPath, out headText);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Note(context, AnalysisLimitKinds.Skip, $"The {file.Described} '{file.Shown}' could not be read, so its packages were not reviewed.");
-            return false;
+            opened = SafeReadStatus.Missing;
         }
+        if (opened == SafeReadStatus.Ok)
+            return true;
+        // A read error and a file gone between the check and the open both get the could-not-be-read note.
+        var reason = opened == SafeReadStatus.Missing ? "could not be read" : $"was not read ({DescribeStatus(opened)})";
+        Note(context, AnalysisLimitKinds.Skip, $"The {file.Described} '{file.Shown}' {reason}, so its packages were not reviewed.");
+        return false;
+    }
+
+    /// <summary>
+    /// Reads a lockfile that <see cref="SafeFileReader.Check"/> accepted, through <see cref="SafeFileReader.OpenForRead"/>, so a named pipe,
+    /// socket, device or symbolic link put in place after the check is refused without waiting. The text is null unless the status is
+    /// <see cref="SafeReadStatus.Ok"/>; a regular file is read as <c>File.ReadAllText</c> reads it (UTF-8, or the encoding its byte order mark names).
+    /// </summary>
+    internal static SafeReadStatus ReadOpened(string fullPath, out string? text)
+    {
+        text = null;
+        using var stream = SafeFileReader.OpenForRead(fullPath, out var status);
+        if (stream == null)
+            return status;
+        using var reader = new StreamReader(stream);
+        text = reader.ReadToEnd();
+        return SafeReadStatus.Ok;
     }
 
     // The version on the base commit, with a note under Analysis limits when it cannot be read.

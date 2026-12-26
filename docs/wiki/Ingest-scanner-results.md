@@ -145,7 +145,7 @@ Code snippets, region text and rule help text in the SARIF file are not read, so
 
 ## Limits and notes
 
-Each file is at most 10 MB, a run reads at most 50 files, at most 20000 results are read from a file and at most 20000 are held per source. When a limit applies, the most severe results are kept, so a flood of minor results cannot push a severe one out. A symbolic link, a directory or a file outside the ingest directory is refused. Paths in `path` match case-sensitively.
+Each file is at most 10 MB, a run reads at most 50 files, at most 20000 results are read from a file and at most 20000 are held per source. When a limit applies, the most severe results are kept, so a flood of minor results cannot push a severe one out. A symbolic link, a directory, a named pipe (a file that passes data from one program to another), a socket, a device or a file outside the ingest directory is refused, without waiting on it, and named in a note that says it is not a regular file. Paths in `path` match case-sensitively.
 
 What happens when results were not fully read depends on the source:
 
