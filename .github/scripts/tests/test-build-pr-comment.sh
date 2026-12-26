@@ -299,7 +299,7 @@ why_high() {
 JSON
   cat > "${dir}/findings.json" <<'JSON'
 {"findings":[
- {"Id":"PrRisk-DeletesUnderPath","Rule":"PrRisk","severity":"Major","Message":"PR deletes files under 'src/billing/'. Verify this is intentional.","File":""},
+ {"Id":"PrRisk-DeletesUnderPath","Rule":"PrRisk","severity":"Major","Message":"PR deletes or moves files out of 'src/billing/'. Verify this is intentional.","File":""},
  {"Id":"PrRisk-CyclomaticComplexity","Rule":"PrRisk","severity":"Minor","Message":"Cyclomatic complexity proxy is high (55); threshold is 20. This file contributes 25.","File":"src/billing/tax.ts","Line":4},
  {"Id":"PrRisk-CyclomaticComplexity","Rule":"PrRisk","severity":"Minor","Message":"Cyclomatic complexity proxy is high (55); threshold is 20. This file contributes 30.","File":"src/billing/invoice.ts","Line":10},
  {"Id":"PrRisk-RiskUnknowns","Rule":"PrRisk","severity":"Info","Message":"Risk unknowns: Critical path(s) touched: `src/billing/ledger.ts`.","File":"src/billing/ledger.ts"}]}
@@ -307,7 +307,7 @@ JSON
   why_check high "${dir}" "$(cat <<MD
 <summary>Why EIP identified this PR as <strong>High</strong> risk</summary>
 
-EIP rates this pull request **High** risk (score 88/100) at commit \`0123456\`. The added code has a high cyclomatic complexity of 55 against a threshold of 20; \`src/billing/invoice.ts\` contributes the most (30). It changes 40 files across 8 modules (2800 lines) and deletes files under \`src/billing/\`. Review \`src/billing/invoice.ts\` and \`src/billing/\` first.
+EIP rates this pull request **High** risk (score 88/100) at commit \`0123456\`. The added code has a high cyclomatic complexity of 55 against a threshold of 20; \`src/billing/invoice.ts\` contributes the most (30). It changes 40 files across 8 modules (2800 lines) and deletes or moves files out of \`src/billing/\`. Review \`src/billing/invoice.ts\` and \`src/billing/\` first.
 
 - \`PrRisk-CyclomaticComplexity\` (CyclomaticComplexity, score 1.00): Cyclomatic complexity proxy: 55 \\(proxy\\).
 - \`PrRisk-ChangedFilesOver\` (FilesTouched, score 1.00): 52 file\\(s\\) changed, 2900 diff lines.
@@ -455,7 +455,7 @@ MD
 )"
 }
 
-# A delete under a sensitive path without a size signal says only what is deleted.
+# A delete under a sensitive path without a size signal says only what is deleted. The message is in the older "deletes files under" form, which the comment still reads.
 why_deletes_only() {
   local dir
   dir="$(why_dir deletes-only)"
@@ -467,7 +467,7 @@ JSON
   why_check deletes-only "${dir}" "$(cat <<MD
 <summary>Why EIP identified this PR as <strong>Low</strong> risk</summary>
 
-EIP rates this pull request **Low** risk (score 30/100). It deletes files under \`db/migrations/\`. Review \`db/migrations/\` first.
+EIP rates this pull request **Low** risk (score 30/100). It deletes or moves files out of \`db/migrations/\`. Review \`db/migrations/\` first.
 
 - \`PrRisk-DeletesUnderPath\` (FilesTouched, score 0.20): 3 file\\(s\\) changed, 40 diff lines.
 

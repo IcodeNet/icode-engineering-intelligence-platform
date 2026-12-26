@@ -78,12 +78,13 @@ public sealed class RiskUnknownsAnalyzer : IDimensionAnalyzer
         var result = new List<string>();
         if (string.IsNullOrEmpty(unifiedDiff))
             return result;
+        var headers = ChangeWalkthroughBuilder.ReadHeaders(unifiedDiff);
         foreach (var pathPrefix in pathPrefixes)
         {
             if (string.IsNullOrWhiteSpace(pathPrefix))
                 continue;
             var prefix = pathPrefix.Replace('\\', '/').TrimEnd('/');
-            if (HasDeletesUnderPath(unifiedDiff, prefix))
+            if (HasDeletesUnderPath(headers, prefix))
                 result.Add(prefix);
         }
         return result;
