@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 using ReviewHost.Core;
@@ -70,6 +71,31 @@ public static class SecretRedactionService
         ("ipv4", @"\b(?:\d{1,3}\.){3}\d{1,3}\b"),
     ];
 
+    /// <summary>
+    /// The most patterns kept built. One run uses its policy's secret patterns and the built-in PII patterns, well under this; the
+    /// cap only stops a long-lived process that loads many different policies from growing without end.
+    /// </summary>
+    internal const int MaxCachedPatterns = 256;
+
+    // Each pattern is built once and reused for every text, keyed by the pattern and its match timeout. .NET's shared cache for the
+    // static Regex methods holds only 15 entries, fewer than the secret patterns and the PII patterns together, so without this every
+    // call built every pattern again. A pattern whose timeout was cut to the time left in the budget is built for that call only,
+    // because that timeout is different each time.
+    private static readonly ConcurrentDictionary<(string Pattern, TimeSpan Timeout), Regex> BuiltPatterns = new();
+
+    /// <summary>Whether a pattern is kept built for a match timeout (for tests).</summary>
+    internal static bool IsBuilt(string pattern, TimeSpan timeout) => BuiltPatterns.ContainsKey((pattern, timeout));
+
+    private static Regex Build(string pattern, TimeSpan timeout, bool reuse)
+    {
+        if (!reuse)
+            return new Regex(pattern, RegexOptions.None, timeout);
+        if (BuiltPatterns.TryGetValue((pattern, timeout), out var built))
+            return built;
+        var regex = new Regex(pattern, RegexOptions.None, timeout);
+        return BuiltPatterns.Count < MaxCachedPatterns ? BuiltPatterns.GetOrAdd((pattern, timeout), regex) : regex;
+    }
+
     public static string Redact(string content, IReadOnlyList<SecretPattern> secretPatterns) =>
         RedactCounted(content, secretPatterns).Text;
 
@@ -126,7 +152,7 @@ public static class SecretRedactionService
             var replaced = 0;
             try
             {
-                result = Regex.Replace(result, regex, _ => { replaced++; return replacement; }, RegexOptions.None, timeout);
+                result = Build(regex, timeout, reuse: !limitedByBudget && timeout == matchTimeout).Replace(result, _ => { replaced++; return replacement; });
                 count += replaced;
             }
             catch (RegexMatchTimeoutException)

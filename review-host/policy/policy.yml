@@ -92,9 +92,9 @@ secretScan:
       severity: Blocker
       regex: "(?<![A-Za-z0-9_-])sk-ant-[A-Za-z0-9_-]{40,200}"
     - id: gitlab-pat
-      description: "GitLab personal, project, group or impersonation access token: glpat- and 20 to 300 letters, digits, hyphens or underscores (20 for the older shape, more for the newer routable shape)."
+      description: "GitLab personal, project, group or impersonation access token: glpat- and 20 to 300 letters, digits, hyphens or underscores (20 for the older shape, more for the newer routable shape), with the routable shape's dotted suffix when it is there (a dot, an optional 2-character version and a dot, then 9 lower-case letters or digits: the payload length and a checksum), so redaction hides the whole token."
       severity: Blocker
-      regex: "glpat-[A-Za-z0-9_-]{20,300}"
+      regex: "glpat-[A-Za-z0-9_-]{20,300}(?:(?:[.][0-9a-z]{2})?[.][0-9a-z]{9})?"
     - id: slack-webhook-url
       description: "Slack incoming webhook address, which lets anyone post to a channel: hooks.slack.com/services/, a workspace id (T and 8 to 12 upper-case letters or digits), a webhook id (B and 8 to 12) and a 24-character secret."
       severity: Blocker

@@ -118,7 +118,7 @@ Ranked by value to a buyer for the effort, favouring features that run offline i
 
 ### 5. Secret pattern pack refresh (S)
 
-- **Delivered** in pull request #292: eight new credential shapes, taking the pack from 13 to 21.
+- **Delivered** in [pull request #292](https://github.com/IcodeNet/icode-engineering-intelligence-platform/pull/292): eight new credential shapes, taking the pack from 13 to 21.
 - **What it is.** Add credential shapes that the current pack lacks, for example newer token formats of popular developer platforms and encrypted environment file keys.
 - **Who has it.** SonarQube lists 450+ patterns and added new shapes in 2026.6 [S1]; Semgrep and Snyk ship secret products [M1, K1].
 - **Why a buyer cares.** A missed secret is the most expensive finding to miss.
