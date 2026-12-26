@@ -229,6 +229,10 @@ public class AiInventoryTests : IDisposable
     [InlineData("from langchain.chains import LLMChain", "LangChain")]
     [InlineData("from llama_index.core import VectorStoreIndex", "LlamaIndex")]
     [InlineData("import os, openai", "OpenAI")]
+    [InlineData("from groq import Groq", "Groq")]
+    [InlineData("from together import Together", "Together AI")]
+    [InlineData("from xai_sdk import Client", "xAI")]
+    [InlineData("from deepseek import DeepSeekAPI", "DeepSeek")]
     public void Python_Imports(string line, string provider)
     {
         Assert.Contains(provider, Single("src/acme.py", line).Message);
@@ -243,6 +247,9 @@ public class AiInventoryTests : IDisposable
     [InlineData("print(\"we call openai and anthropic here\")")]
     [InlineData("client = boto3.client(\"s3\")")]
     [InlineData("from langchainx import thing")]
+    [InlineData("import groqy")]
+    [InlineData("from together_utils import merge")]
+    [InlineData("import xai")]
     public void Python_NearMisses(string line)
     {
         None("src/acme.py", line);
@@ -263,6 +270,7 @@ public class AiInventoryTests : IDisposable
     [InlineData("using Chat = OpenAI.Chat.ChatClient;", "OpenAI")]
     [InlineData("using Microsoft.SemanticKernel;", "Semantic Kernel")]
     [InlineData("using ModelContextProtocol.Server;", "MCP SDK")]
+    [InlineData("using Microsoft.Extensions.AI;", "Microsoft.Extensions.AI")]
     public void CSharp_Usings(string line, string provider)
     {
         Assert.Contains(provider, Single("src/Acme.Orders/Chat.cs", line).Message);
@@ -274,6 +282,8 @@ public class AiInventoryTests : IDisposable
     [InlineData("using OpenAIExtensions;")]
     [InlineData("var note = \"we use OpenAI\";")]
     [InlineData("using Amazon.S3;")]
+    [InlineData("using Microsoft.Extensions.Logging;")]
+    [InlineData("using Microsoft.Extensions.AIHelpers;")]
     public void CSharp_NearMisses(string line)
     {
         None("src/Acme.Orders/Chat.cs", line);
@@ -297,6 +307,14 @@ public class AiInventoryTests : IDisposable
     [InlineData("import { anthropic } from \"@ai-sdk/anthropic\";", "Anthropic")]
     [InlineData("import \"openai/shims/node\";", "OpenAI")]
     [InlineData("export * from \"@azure/openai\";", "Azure OpenAI")]
+    [InlineData("import { generateText } from \"ai\";", "Vercel AI SDK")]
+    [InlineData("import { streamUI } from \"ai/rsc\";", "Vercel AI SDK")]
+    [InlineData("import Groq from \"groq-sdk\";", "Groq")]
+    [InlineData("import Together from \"together-ai\";", "Together AI")]
+    [InlineData("import { xai } from \"@ai-sdk/xai\";", "xAI")]
+    [InlineData("import { deepseek } from \"@ai-sdk/deepseek\";", "DeepSeek")]
+    [InlineData("import { createGroq } from \"@ai-sdk/groq\";", "Groq")]
+    [InlineData("import { togetherai } from \"@ai-sdk/togetherai\";", "Together AI")]
     public void JavaScript_Imports(string line, string provider)
     {
         Assert.Contains(provider, Single("web/src/chat.ts", line).Message);
@@ -309,6 +327,10 @@ public class AiInventoryTests : IDisposable
     [InlineData("import x from \"@acme/openai\";")]
     [InlineData("const label = \"Powered by OpenAI and Claude\";")]
     [InlineData("import { S3Client } from \"@aws-sdk/client-s3\";")]
+    [InlineData("import x from \"./ai\";")]
+    [InlineData("import x from \"@acme/ai\";")]
+    [InlineData("import x from \"ai-utils\";")]
+    [InlineData("import groq from \"groq\";")]
     public void JavaScript_NearMisses(string line)
     {
         None("web/src/chat.ts", line);
@@ -321,10 +343,16 @@ public class AiInventoryTests : IDisposable
     [InlineData("requirements.txt", "openai==1.50.0", "OpenAI")]
     [InlineData("requirements-dev.txt", "langchain-community>=0.3  # agents", "LangChain")]
     [InlineData("requirements.txt", "Google_GenerativeAI", "Google GenAI")]
-    [InlineData("pyproject.toml", "  \"anthropic>=0.40\",", "Anthropic")]
-    [InlineData("pyproject.toml", "mistralai = \"^1.0\"", "Mistral")]
     [InlineData("src/Acme.Orders/Acme.Orders.csproj", "    <PackageReference Include=\"Azure.AI.OpenAI\" Version=\"2.1.0\" />", "Azure OpenAI")]
     [InlineData("Directory.Packages.props", "    <PackageVersion Include=\"AWSSDK.BedrockRuntime\" Version=\"4.0.0\" />", "AWS Bedrock")]
+    [InlineData("src/Acme.Orders/Acme.Orders.csproj", "    <PackageReference Include=\"Microsoft.Extensions.AI.Abstractions\" Version=\"9.0.0\" />", "Microsoft.Extensions.AI")]
+    [InlineData("package.json", "    \"ai\": \"^4.0.0\",", "Vercel AI SDK")]
+    [InlineData("package.json", "    \"groq-sdk\": \"^0.9.0\",", "Groq")]
+    [InlineData("package.json", "    \"together-ai\": \"^0.10.0\",", "Together AI")]
+    [InlineData("requirements.txt", "groq==0.11.0", "Groq")]
+    [InlineData("requirements.txt", "together>=1.3", "Together AI")]
+    [InlineData("requirements.txt", "xai-sdk>=1.0", "xAI")]
+    [InlineData("requirements.txt", "deepseek==1.0.0", "DeepSeek")]
     public void Manifests_NamePackages(string path, string line, string provider)
     {
         Assert.Contains(provider, Single(path, line).Message);
@@ -336,9 +364,108 @@ public class AiInventoryTests : IDisposable
     [InlineData("requirements.txt", "# openai is not used")]
     [InlineData("requirements.txt", "openai-helpers==1.0")]
     [InlineData("src/Acme.Orders/Acme.Orders.csproj", "    <PackageReference Include=\"Acme.OpenAI.Helpers\" Version=\"1.0.0\" />")]
+    [InlineData("src/Acme.Orders/Acme.Orders.csproj", "    <PackageReference Include=\"Microsoft.Extensions.Logging\" Version=\"9.0.0\" />")]
+    [InlineData("package.json", "    \"ai\": \"node scripts/ai.js\",")]
+    [InlineData("package.json", "    \"acme-ai\": \"^1.0.0\",")]
+    [InlineData("package.json", "    \"groq\": \"^3.0.0\",")]
+    [InlineData("requirements.txt", "groq-tools==1.0")]
     public void Manifests_NearMisses(string path, string line)
     {
         None(path, line);
+    }
+
+    // Provider integration packages name the framework and the provider
+
+    [Theory]
+    [InlineData("src/acme.py", "from langchain_openai import ChatOpenAI", "LangChain", "OpenAI")]
+    [InlineData("src/acme.py", "from langchain_anthropic import ChatAnthropic", "LangChain", "Anthropic")]
+    [InlineData("src/acme.py", "from langchain_groq import ChatGroq", "LangChain", "Groq")]
+    [InlineData("src/acme.py", "from llama_index.llms.openai import OpenAI", "LlamaIndex", "OpenAI")]
+    [InlineData("web/src/chat.ts", "import { ChatAnthropic } from \"@langchain/anthropic\";", "LangChain", "Anthropic")]
+    [InlineData("web/src/chat.ts", "import { ChatOpenAI } from \"@langchain/openai\";", "LangChain", "OpenAI")]
+    [InlineData("web/src/chat.ts", "import { OpenAI } from \"@llamaindex/openai\";", "LlamaIndex", "OpenAI")]
+    [InlineData("web/src/chat.ts", "import { anthropic } from \"@ai-sdk/anthropic\";", "Vercel AI SDK", "Anthropic")]
+    [InlineData("requirements.txt", "langchain-mistralai>=0.2", "LangChain", "Mistral")]
+    [InlineData("requirements.txt", "llama-index-llms-ollama", "LlamaIndex", "Ollama")]
+    [InlineData("package.json", "    \"@langchain/google-genai\": \"^0.1.0\",", "LangChain", "Google GenAI")]
+    [InlineData("src/Acme.Orders/Chat.cs", "using Microsoft.SemanticKernel.Connectors.OpenAI;", "Semantic Kernel", "OpenAI")]
+    [InlineData("src/Acme.Orders/Acme.Orders.csproj", "    <PackageReference Include=\"Microsoft.Extensions.AI.OpenAI\" Version=\"9.0.0\" />", "Microsoft.Extensions.AI", "OpenAI")]
+    public void IntegrationPackages_NameTheFrameworkAndTheProvider(string path, string line, string framework, string provider)
+    {
+        Assert.Contains($"AI provider SDK or package: {framework}, {provider}.", Single(path, line).Message);
+    }
+
+    [Theory]
+    [InlineData("from langchain_core.messages import HumanMessage")]
+    [InlineData("from langchain_community.tools import DuckDuckGoSearchRun")]
+    public void FrameworkOnlyPackages_NameTheFrameworkOnly(string line)
+    {
+        Assert.Contains("AI provider SDK or package: LangChain.", Single("src/acme.py", line).Message);
+    }
+
+    // pyproject.toml: only dependency lists and tables count
+
+    [Theory]
+    [InlineData("Anthropic", "[project]", "name = \"acme-orders\"", "dependencies = [", "  \"anthropic>=0.40\",", "]")]
+    [InlineData("OpenAI, Anthropic", "[project]", "dependencies = [\"openai>=1.0\", \"anthropic\"]")]
+    [InlineData("OpenAI, Anthropic", "[project]", "dependencies = [ \"openai[datalib]>=1.0\" , 'anthropic' ]  # one line")]
+    [InlineData("Mistral", "[project.optional-dependencies]", "ai = [\"mistralai\"]")]
+    [InlineData("LangChain, OpenAI", "[dependency-groups]", "dev = [", "  \"langchain-openai\",", "]")]
+    [InlineData("Mistral", "[tool.poetry.dependencies]", "python = \"^3.11\"", "mistralai = \"^1.0\"")]
+    [InlineData("Cohere", "[tool.poetry.group.ai.dependencies]", "cohere = { version = \"^5\", extras = [\"aws\"] }")]
+    [InlineData("Groq", "[tool.uv]", "dev-dependencies = [\"groq\"]")]
+    public void PyProject_DependencyListsAndTables_Count(string providers, params string[] lines)
+    {
+        Assert.Contains("AI provider SDK or package: " + providers + ".", Single("pyproject.toml", lines).Message);
+    }
+
+    [Theory]
+    [InlineData("[tool.acme]", "mcp = \"on\"")]
+    [InlineData("[tool.acme]", "plugins = [\"openai\", \"anthropic\"]")]
+    [InlineData("[project]", "name = \"openai\"")]
+    [InlineData("[project]", "keywords = [\"openai\", \"anthropic\"]")]
+    [InlineData("[build-system]", "requires = [\"openai\"]")]
+    [InlineData("[project]", "dependencies = [\"requests\"]", "description = \"Calls openai\"", "[tool.ruff]", "mcp = \"on\"")]
+    [InlineData("mcp = \"on\"")]
+    public void PyProject_OtherTables_DoNotCount(params string[] lines)
+    {
+        None("pyproject.toml", lines);
+    }
+
+    /// <summary>A diff that adds <paramref name="added"/> as line <paramref name="number"/> of an existing file.</summary>
+    private static string AddedAt(string path, int number, string added) =>
+        $"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -{number},0 +{number},1 @@\n+{added}\n";
+
+    [Fact]
+    public void PyProject_TableComesFromTheFileOnDisk()
+    {
+        var repo = Repo();
+        File.WriteAllText(Path.Combine(repo, "pyproject.toml"), "[project]\ndependencies = [\n  \"anthropic>=0.40\",\n]\n[tool.acme]\nmcp = \"on\"\n");
+        var hit = new AiInventorySkill().Evaluate(Context(AddedAt("pyproject.toml", 3, "  \"anthropic>=0.40\","), repo: repo));
+        Assert.Contains("Anthropic", Assert.Single(hit).Message);
+        Assert.Empty(new AiInventorySkill().Evaluate(Context(AddedAt("pyproject.toml", 6, "mcp = \"on\""), repo: repo)));
+    }
+
+    [Fact]
+    public void PyProject_WithoutTheTable_ReadsTheLine()
+    {
+        // The file is not on disk and the diff does not add the table header, so the table is not known and the line is read as a dependency.
+        Assert.Contains("Anthropic", Assert.Single(Run(AddedAt("pyproject.toml", 20, "  \"anthropic>=0.40\","))).Message);
+        // A file on disk whose lines differ from the diff is not used.
+        var repo = Repo();
+        File.WriteAllText(Path.Combine(repo, "pyproject.toml"), "[tool.acme]\n");
+        Assert.Single(new AiInventorySkill().Evaluate(Context(AddedAt("pyproject.toml", 20, "  \"anthropic>=0.40\","), repo: repo)));
+    }
+
+    [Fact]
+    public void PyProject_WithoutADiff_IsReadByTable()
+    {
+        var repo = Repo();
+        File.WriteAllText(Path.Combine(repo, "pyproject.toml"), "[tool.acme]\nmcp = \"on\"\n[project]\ndependencies = [\"openai\"]\n");
+        var context = new ReviewContext { RepoRoot = repo, PolicyPath = Policy(), ChangedFiles = ["pyproject.toml"] };
+        var f = Assert.Single(new AiInventorySkill().Evaluate(context));
+        Assert.Equal(4, f.Line);
+        Assert.Contains("AI provider SDK or package: OpenAI.", f.Message);
     }
 
     [Fact]
@@ -366,6 +493,33 @@ public class AiInventoryTests : IDisposable
     [InlineData("model: mixtral-8x7b", "mixtral-8x7b")]
     [InlineData("model: command-r-plus", "command-r-plus")]
     [InlineData("model: text-embedding-3-small", "text-embedding-3-small")]
+    [InlineData("model: claude-sonnet-4-5-20250929", "claude-sonnet-4-5-20250929")]
+    [InlineData("model: anthropic.claude-3-sonnet-20240229-v1:0", "claude-3-sonnet-20240229-v1:0")]
+    [InlineData("model: gpt-4o-2024-08-06", "gpt-4o-2024-08-06")]
+    [InlineData("model: gpt-4o-mini-search-preview", "gpt-4o-mini-search-preview")]
+    [InlineData("model: gpt-oss-120b", "gpt-oss-120b")]
+    [InlineData("model: o1-mini-2024-09-12", "o1-mini-2024-09-12")]
+    [InlineData("model: gemini-2.5-flash-lite", "gemini-2.5-flash-lite")]
+    [InlineData("model: gemini-1.5-pro-002", "gemini-1.5-pro-002")]
+    [InlineData("model: llama-3.3-70b-versatile", "llama-3.3-70b-versatile")]
+    [InlineData("model: mistral-7b-instruct-v0.2", "mistral-7b-instruct-v0.2")]
+    [InlineData("model: deepseek-chat", "deepseek-chat")]
+    [InlineData("model: deepseek-reasoner", "deepseek-reasoner")]
+    [InlineData("model: deepseek-ai/DeepSeek-R1-Distill-Qwen-32B", "DeepSeek-R1-Distill-Qwen-32B")]
+    [InlineData("model: deepseek-r1:7b", "deepseek-r1:7b")]
+    [InlineData("model: grok-3-mini", "grok-3-mini")]
+    [InlineData("model: grok-2-1212", "grok-2-1212")]
+    [InlineData("model: grok-beta", "grok-beta")]
+    [InlineData("model: qwen2.5-72b-instruct", "qwen2.5-72b-instruct")]
+    [InlineData("model: Qwen/Qwen2.5-7B-Instruct", "Qwen2.5-7B-Instruct")]
+    [InlineData("model: qwen-max", "qwen-max")]
+    [InlineData("model: qwen2.5:7b", "qwen2.5:7b")]
+    [InlineData("model: Qwen3-30B-A3B", "Qwen3-30B-A3B")]
+    [InlineData("model: phi-3-mini-4k-instruct", "phi-3-mini-4k-instruct")]
+    [InlineData("model: microsoft/Phi-3.5-mini-instruct", "Phi-3.5-mini-instruct")]
+    [InlineData("model: phi-4", "phi-4")]
+    [InlineData("model: phi-4-mini", "phi-4-mini")]
+    [InlineData("model: phi4:14b", "phi4:14b")]
     public void ModelNames(string line, string model)
     {
         var f = Single("config/assistant.yaml", line);
@@ -387,9 +541,51 @@ public class AiInventoryTests : IDisposable
     [InlineData("id: acme-gpt-4o")]
     [InlineData("id: claude_desktop")]
     [InlineData("release: o3")]
+    [InlineData("vendor: deepseek")]
+    [InlineData("org: deepseek-ai")]
+    [InlineData("parser: grok")]
+    [InlineData("patterns: grok-patterns")]
+    [InlineData("name: qwen")]
+    [InlineData("phi = 0.5")]
+    [InlineData("golden = phi-1")]
+    [InlineData("y = phi-2")]
+    [InlineData("label: phi-angle")]
+    [InlineData("var: phi_3")]
+    [InlineData("var: phi3")]
     public void ModelName_NearMisses(string line)
     {
         None("config/assistant.yaml", line);
+    }
+
+    [Theory]
+    [InlineData("model: gpt-4o-sksecretsecret12345", "gpt-4o", "sksecret")]
+    [InlineData("model: gemini-1.5-pro-x9f8e7d6c5", "gemini-1.5-pro", "x9f8")]
+    [InlineData("model: llama-3.1-8b-instruct-hunter2", "llama-3.1-8b-instruct", "hunter2")]
+    [InlineData("model: qwen2.5-7b-supersecretvalue", "qwen2.5-7b", "supersecret")]
+    public void ModelName_StopsAtFreeText(string line, string model, string notShown)
+    {
+        var f = Single("config/assistant.yaml", line);
+        Assert.Contains("model names: " + model + ".", f.Message);
+        Assert.DoesNotContain(notShown, f.Message);
+    }
+
+    [Fact]
+    public void ModelName_StopsBeforeAKeyShapedSuffix()
+    {
+        // Built at run time from pieces, so the file holds no credential-shaped text.
+        var key = "AKIA" + new string('A', 16);
+        var f = Single("config/assistant.yaml", "model: gpt-4o-mini-" + key);
+        Assert.Contains("model names: gpt-4o-mini.", f.Message);
+        Assert.DoesNotContain(key, f.Message);
+    }
+
+    [Fact]
+    public void ModelName_IsCutToFortyCharacters()
+    {
+        var f = Single("config/assistant.yaml", "model: gpt-4o-mini-transcribe-preview-20241217-20250101");
+        Assert.Equal(40, AiInventoryPatterns.MaxModelNameLength);
+        Assert.Contains("model names: gpt-4o-mini-transcribe-preview-20241217.", f.Message);
+        Assert.DoesNotContain("20250101", f.Message);
     }
 
     [Fact]
@@ -451,6 +647,22 @@ public class AiInventoryTests : IDisposable
         const string diff = "diff --git a/old.json b/.mcp.json\nsimilarity index 100%\nrename from old.json\nrename to .mcp.json\n";
         var f = Assert.Single(Run(diff));
         Assert.Equal(".mcp.json", f.File);
+    }
+
+    [Fact]
+    public void McpConfigFile_MovedUnchanged_DoesNotCount()
+    {
+        const string diff = "diff --git a/tools/.mcp.json b/.mcp.json\nsimilarity index 100%\nrename from tools/.mcp.json\nrename to .mcp.json\n";
+        Assert.Empty(Run(diff));
+    }
+
+    [Theory]
+    [InlineData("diff --git a/tools/.mcp.json b/.mcp.json\nsimilarity index 92%\nrename from tools/.mcp.json\nrename to .mcp.json\n")]
+    [InlineData("diff --git a/tools/.mcp.json b/.cursor/mcp.json\nsimilarity index 100%\nrename from tools/.mcp.json\nrename to .cursor/mcp.json\n")]
+    [InlineData("diff --git a/tools/.mcp.json b/.mcp.json\nsimilarity index 100%\ncopy from tools/.mcp.json\ncopy to .mcp.json\n")]
+    public void McpConfigFile_EditedRenamedOrCopied_Counts(string diff)
+    {
+        Assert.Single(Run(diff));
     }
 
     [Fact]
