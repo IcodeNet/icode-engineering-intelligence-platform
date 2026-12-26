@@ -274,6 +274,41 @@ public class DependencyReviewTests : IDisposable
         Assert.Equal(["acme-denied", "acme-json"], read.Packages.Select(p => p.Name));
     }
 
+    [Theory]
+    [InlineData("# keep = [\n")]
+    [InlineData("# note = \"\"\"\n")]
+    public void Toml_ACommentLine_OpensNoArrayOrString(string comment)
+    {
+        var read = DependencyLockfiles.Read(LockfileKind.UvLock, "version = 1\n" + comment + "\n[[package]]\nname = \"acme-denied\"\nversion = \"1.0.0\"\n# ]\n" + comment + "\n[[package]]\nname = \"acme-json\"\nversion = \"2.0.0\"\n");
+        Assert.True(read.Ok);
+        Assert.Equal(["acme-denied", "acme-json"], read.Packages.Select(p => p.Name));
+    }
+
+    [Theory]
+    [InlineData("[[package]]\n\"name\" = \"acme-denied\"\nversion = \"1.0.0\"\n", true)]
+    [InlineData("[[\"p\\u0061ckage\"]]\nname = \"acme-denied\"\nversion = \"1.0.0\"\n", false)]
+    [InlineData("[[package]]\nname = \"acme\\u002ddenied\"\nversion = \"1.0.0\"\n", false)]
+    [InlineData("[[package]]\nversion = \"1.0.0\"\n", false)]
+    public void Toml_QuotedKeysAreRead_AndEscapesOrAMissingNameFailTheRead(string text, bool readable)
+    {
+        var read = DependencyLockfiles.Read(LockfileKind.PoetryLock, text);
+        Assert.Equal(readable, read.Ok);
+        if (readable)
+            Assert.Equal("acme-denied", Assert.Single(read.Packages).Name);
+    }
+
+    [Fact]
+    public void Requirements_ManyShortContinuationLines_AreJoinedInLinearTime()
+    {
+        var text = "acme-http==1.0 \\\n" + string.Concat(Enumerable.Repeat("a\\\n", 300_000)) + "a\nacme-json==2.0\n";
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var read = DependencyLockfiles.Read(LockfileKind.PipRequirements, text);
+        clock.Stop();
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), $"took {clock.Elapsed}");
+        Assert.Equal(["acme-json"], read.Packages.Select(p => p.Name));
+        Assert.Equal(1, read.LongLinesSkipped);
+    }
+
     [Fact]
     public void LongLine_IsSkipped_AndSaidUnderAnalysisLimits()
     {

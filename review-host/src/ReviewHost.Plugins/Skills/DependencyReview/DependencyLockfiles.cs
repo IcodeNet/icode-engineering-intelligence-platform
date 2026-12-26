@@ -1,6 +1,7 @@
 // Reads the package lists of the lockfiles the dependency review understands: npm package-lock.json (lockfileVersion 2 or 3), NuGet
 // packages.lock.json, pip requirements*.txt, poetry.lock and uv.lock. Offline and deterministic: only the text of the file is read.
 
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -286,11 +287,24 @@ public static class DependencyLockfiles
             // carries a full-line comment, so a comment cannot hide the next requirement. The options after the requirement (such as the
             // dozens of --hash values pip-compile writes, which may wrap) name no package, so they are cut off before the length is checked.
             var physical = line;
-            while (physical.EndsWith('\\') && !physical.TrimStart().StartsWith('#') && i + 1 < lines.Length && line.Length <= MaxJoinedLength)
+            if (physical.EndsWith('\\') && !physical.TrimStart().StartsWith('#'))
             {
-                physical = lines[++i].TrimEnd('\r');
-                // pip puts a space before a comment line that ends a continuation, so the comment cannot run into the version.
-                line = line[..^1] + (physical.TrimStart().StartsWith('#') ? " " + physical : physical);
+                // Joined in a StringBuilder so a long run of short continuation lines costs linear time. Text past MaxJoinedLength is not
+                // kept, but its lines are still read as part of this requirement, so they cannot start requirements of their own.
+                var joined = new StringBuilder(line, 0, line.Length - 1, Math.Min(line.Length + 256, MaxJoinedLength));
+                var tooLong = false;
+                while (physical.EndsWith('\\') && !physical.TrimStart().StartsWith('#') && i + 1 < lines.Length)
+                {
+                    physical = lines[++i].TrimEnd('\r');
+                    var ends = physical.EndsWith('\\') && !physical.TrimStart().StartsWith('#');
+                    // pip puts a space before a comment line that ends a continuation, so the comment cannot run into the version.
+                    var piece = physical.TrimStart().StartsWith('#') ? " " + physical : ends ? physical[..^1] : physical;
+                    if (!tooLong && joined.Length + piece.Length <= MaxJoinedLength)
+                        joined.Append(piece);
+                    else
+                        tooLong = true;
+                }
+                line = tooLong ? new string(' ', MaxLineLength + 1) : joined.ToString(); // a too-long requirement is counted as skipped below
             }
             var options = OptionStart.Match(line);
             if (options.Success)
@@ -350,8 +364,17 @@ public static class DependencyLockfiles
         var inPackage = false;
         var local = false;
 
+        string? problem = null;
+        var packageStart = 0;
+
+        // Adds the package being read. False when the package cap is reached, or (with problem set) when a [[package]] table gave no name.
         bool Flush()
         {
+            if (inPackage && string.IsNullOrEmpty(name))
+            {
+                problem = $"the package table on line {packageStart} has no name that can be read";
+                return false;
+            }
             if (inPackage && !local && !string.IsNullOrEmpty(name))
             {
                 if (result.Count >= MaxPackagesPerLockfile)
@@ -394,13 +417,17 @@ public static class DependencyLockfiles
             if (trimmed.StartsWith('['))
             {
                 var header = TomlHeader.Match(trimmed);
-                if (!header.Success || header.Groups[1].Value.Length != header.Groups[3].Value.Length)
+                if (!header.Success || header.Groups[1].Value.Length != header.Groups[3].Value.Length || header.Groups[2].Value.Contains('\\'))
                     return LockfileRead.Failed($"line {number} is not a well-formed table header");
                 if (!Flush())
-                    return new LockfileRead(result, Truncated: true);
+                    return problem == null ? new LockfileRead(result, Truncated: true) : LockfileRead.Failed(problem);
                 inPackage = header.Groups[1].Value == "[[" && TomlKey(header.Groups[2].Value) == "package";
+                packageStart = number;
                 continue;
             }
+            // A comment line holds no key and opens nothing, whatever it says.
+            if (trimmed.StartsWith('#'))
+                continue;
             var assign = trimmed.IndexOf('=');
             if (assign > 0)
             {
@@ -418,8 +445,13 @@ public static class DependencyLockfiles
             var equals = trimmed.IndexOf('=');
             if (equals <= 0)
                 continue;
-            var key = trimmed[..equals].Trim();
+            var rawKey = trimmed[..equals].Trim();
+            if (rawKey.Contains('\\'))
+                return LockfileRead.Failed($"line {number} has an escaped key, which is not read");
+            var key = TomlKey(rawKey);
             var value = trimmed[(equals + 1)..].Trim();
+            if (key is "name" or "version" && value.Length > 0 && value[0] == '"' && value.Contains('\\'))
+                return LockfileRead.Failed($"line {number} has an escaped {key}, which is not read");
             switch (key)
             {
                 case "name" when name == null: // the first name of a package table is kept, so a later key cannot rename it
@@ -435,7 +467,7 @@ public static class DependencyLockfiles
             }
         }
         if (!Flush())
-            return new LockfileRead(result, Truncated: true);
+            return problem == null ? new LockfileRead(result, Truncated: true) : LockfileRead.Failed(problem);
         return new LockfileRead(result, LongLinesSkipped: skipped);
     }
 
