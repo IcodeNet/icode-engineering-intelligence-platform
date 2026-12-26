@@ -82,7 +82,11 @@ public static class DependencyLockfiles
     /// </summary>
     public const int MaxLineLength = 4096;
 
-    /// <summary>Longest requirement read when its continued lines are joined, options included, before the options are cut off.</summary>
+    /// <summary>
+    /// Longest requirement read when its continued lines are joined, options included, before the options are cut off. It also caps the text
+    /// gathered from a Poetry or uv <c>source</c> inline table that runs over several lines: a table longer than this is not read for an
+    /// <c>editable</c> or <c>virtual</c> key, so its package is checked like any other.
+    /// </summary>
     public const int MaxJoinedLength = 256 * 1024;
 
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(1);
@@ -548,6 +552,7 @@ public static class DependencyLockfiles
         private int _arrayDepth;     // how many brackets (and braces) of a multi-line array value are still open
         private int _valueStart;     // the line that opened the multi-line string or array that is still open
         private StringBuilder? _sourceText; // the text so far of a source inline table that runs over several lines
+        private bool _sourceCut;            // true when a line of that table was left out, as the text would pass MaxJoinedLength
 
         // Reads one trimmed line. Null to read on; otherwise the read stops with the result given (a failure, or the packages read up to the cap).
         public LockfileRead? ReadLine(string trimmed, int number)
@@ -562,16 +567,20 @@ public static class DependencyLockfiles
         }
 
         // A source inline table written over several lines (TOML 1.1) is gathered line by line, up to MaxJoinedLength, and its top-level keys
-        // are read once it closes, so an editable or virtual key on a later line still marks the project itself.
+        // are read once it closes, so an editable or virtual key on a later line still marks the project itself. Once a line is left out to keep
+        // within the cap, the text is incomplete: a key on a later line may belong to a nested table whose opening line was left out, so the
+        // table is not read and the package is checked like any other, which is the safe side.
         private void FollowSource(string trimmed)
         {
             if (_sourceText == null)
                 return;
-            if (_sourceText.Length + trimmed.Length < MaxJoinedLength)
+            if (_sourceCut || _sourceText.Length + trimmed.Length >= MaxJoinedLength)
+                _sourceCut = true;
+            else
                 _sourceText.Append('\n').Append(trimmed);
             if (ValueOpen)
                 return;
-            _local = IsLocalSource(_sourceText.ToString());
+            _local = !_sourceCut && IsLocalSource(_sourceText.ToString());
             _sourceText = null;
         }
 
@@ -719,6 +728,7 @@ public static class DependencyLockfiles
                 case "source":
                     _local = IsLocalSource(value);
                     _sourceText = ValueOpen ? new StringBuilder(value) : null;
+                    _sourceCut = false;
                     break;
             }
             return null;
@@ -742,6 +752,7 @@ public static class DependencyLockfiles
             _line = null;
             _local = false;
             _sourceText = null;
+            _sourceCut = false;
             return true;
         }
 

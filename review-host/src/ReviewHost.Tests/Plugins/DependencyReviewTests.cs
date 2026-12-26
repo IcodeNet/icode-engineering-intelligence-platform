@@ -1257,6 +1257,24 @@ public class DependencyReviewTests : IDisposable
         Assert.Equal(isPackage ? ["acme-orders", "acme-http"] : ["acme-http"], read.Packages.Select(p => p.Name));
     }
 
+    // A source table over several lines longer than MaxJoinedLength is not read whole: a line that would pass the cap is left out, so a key
+    // on a later line may belong to a nested table whose opening line was left out. The package is then checked like any other, which is the
+    // safe side, even when the editable key really is a key of the table.
+    [Theory]
+    [InlineData("    nested = { pad = \"{pad}\",\n    editable = true },\n}\n")]
+    [InlineData("    note = \"{pad}\",\n    editable = true,\n}\n")]
+    public void Toml_ASourceTableOverTheJoinCap_IsCheckedAsAPackage(string tail)
+    {
+        var lines = new System.Text.StringBuilder("source = { registry = \"https://example.invalid/simple\",\n");
+        var filler = new string('x', 3000);
+        while (lines.Length < DependencyLockfiles.MaxJoinedLength - 4000)
+            lines.Append("    p").Append(lines.Length).Append(" = \"").Append(filler).Append("\",\n");
+        lines.Append(tail.Replace("{pad}", new string('y', 8000), StringComparison.Ordinal));
+        var read = DependencyLockfiles.Read(LockfileKind.UvLock, "version = 1\n[[package]]\nname = \"acme-orders\"\nversion = \"0.1.0\"\n" + lines + "\n[[package]]\nname = \"acme-http\"\nversion = \"2.0.0\"\n");
+        Assert.True(read.Ok, read.Problem);
+        Assert.Equal(["acme-orders", "acme-http"], read.Packages.Select(p => p.Name));
+    }
+
     // The overlong header reaches the review as a skip note under Analysis limits, with its line and the length limit.
     [Fact]
     public void Toml_AnOverlongTableHeader_IsSaidUnderAnalysisLimits()
