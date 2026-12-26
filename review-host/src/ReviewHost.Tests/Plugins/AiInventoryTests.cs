@@ -918,7 +918,125 @@ public class AiInventoryTests : IDisposable
         Assert.Equal("AiInventory", limit.Area);
         Assert.Equal(AnalysisLimitKinds.Cap, limit.Kind);
         Assert.Equal(3, limit.Count);
-        Assert.Contains($"longer than {AiInventoryPatterns.MaxModelLineLength} characters", limit.Detail);
+        Assert.Equal(
+            "3 line(s) in 2 files (src/long.py and 1 other) are longer than 4,096 characters and were not read for model names, so a model name on them "
+            + "may be missing from the inventory; SDK imports, packages and MCP configuration on them are still read, with each pattern tried at no more "
+            + "than 20 places on a line.",
+            limit.Detail);
+    }
+
+    // The long-lines entry names the file when there is one, and more files are counted after the first; the numbers are written the same way
+    // whatever the machine's culture, so 4,096 is never 4.096 or 4 096.
+    [Theory]
+    [InlineData(1, "1 line(s) in dist/app.min.js are longer than 4,096 characters")]
+    [InlineData(3, "3 line(s) in 3 files (dist/app.min.js and 2 others) are longer than 4,096 characters")]
+    public void LongLinesEntry_NamesTheFirstFile_InAnyCulture(int files, string expected)
+    {
+        var diff = string.Concat(Enumerable.Range(0, files).Select(i =>
+            NewFile(i == 0 ? "dist/app.min.js" : $"dist/chunk{i}.min.js", new string('a', AiInventoryPatterns.MaxModelLineLength + 1))));
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("de-DE");
+            var limits = new AnalysisLimits();
+            new AiInventorySkill().Evaluate(Context(diff, limits: limits));
+            Assert.StartsWith(expected, Assert.Single(limits.Snapshot()).Detail);
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = culture;
+        }
+    }
+
+    // Hostile lines for the SDK import, package and MCP patterns: a 270,000-character .csproj line of repeated <PackageReference Include=" (on which
+    // the pattern alone came near its 100 ms limit), dense package entries with no closing quote, and long runs of spaces after from, import(, a
+    // requirement, a pyproject string, a TOML key or header and a mcpServers key. Each is scanned as every kind of file, whole and cut to
+    // MaxModelLineLength, the longest line read whole. On a long line each pattern is tried at no more than MaxTriesPerLongLine places, each on at most
+    // MaxModelLineLength characters, and the spaces are atomic groups, so no line is skipped for a timeout.
+    [Fact]
+    public void SdkPackageAndMcpPatterns_StayInsideTheTimeLimit_OnHostileLines()
+    {
+        static string Repeat(string text, int times) => string.Concat(Enumerable.Repeat(text, times));
+        var lines = new[]
+        {
+            Repeat("<PackageReference Include=\"", 10_000),
+            Repeat("<package id=\"", 20_000),
+            Repeat("<PackageReference Include=\"a", 10_000),
+            Repeat("<PackageReference ", 15_000),
+            "from" + new string(' ', 270_000) + "x",
+            "import(" + new string(' ', 270_000) + "x",
+            Repeat("require(\"" + new string('a', 220), 1_200),
+            Repeat("from '", 45_000),
+            "openai" + new string(' ', 270_000) + "x",
+            "\"openai" + new string(' ', 270_000) + "x",
+            Repeat("[\"a" + new string(' ', 300), 900),
+            Repeat(",\"a", 90_000),
+            "a" + new string(' ', 270_000) + "x",
+            "[a]" + new string(' ', 270_000) + "x",
+            Repeat("client(" + new string(' ', 100), 2_500),
+            "using a" + new string(' ', 270_000) + "x",
+            Repeat("\"mcpServers\"" + new string(' ', 50), 4_000),
+            new string(' ', 270_000) + "mcpServers",
+        };
+        var scanner = new AiInventoryPatterns.Scanner();
+        foreach (var line in lines)
+        {
+            foreach (var text in new[] { line, line[..AiInventoryPatterns.MaxModelLineLength] })
+            {
+                foreach (var kind in Enum.GetValues<SourceKind>())
+                {
+                    var watch = System.Diagnostics.Stopwatch.StartNew();
+                    scanner.Scan(text, kind, readModels: true);
+                    Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"{kind} took {watch.Elapsed}");
+                }
+                foreach (var place in new[] { PyProjectPlace.DependencyList, PyProjectPlace.DependencyKey })
+                    scanner.Scan(text, SourceKind.PyProject, readModels: true, place);
+                scanner.PyProjectPlaces([new ScanLine(1, text), new ScanLine(2, text)], wholeFile: true);
+            }
+        }
+        Assert.Equal(0, scanner.Timeouts);
+    }
+
+    // On a line longer than MaxModelLineLength, such as a minified bundle or a project file on one line, an SDK import or a package past the start of
+    // the line is still found, while a near miss is still not; a line that is long only because of spaces at its end is read as before. Each pattern
+    // is tried at no more than MaxTriesPerLongLine places, so a match after that many earlier places where one could start is not found.
+    [Theory]
+    [InlineData("dist/app.min.js", "var a=1;", "require(\"openai\")", "OpenAI")]
+    [InlineData("dist/app.min.js", "var a=1;", "import{x}from\"@anthropic-ai/sdk\";", "Anthropic")]
+    [InlineData("dist/app.min.js", "var a=1;", "xrequire(\"openai\")", null)]
+    [InlineData("src/App.csproj", "<None Include=\"a.txt\" />", "<PackageReference Include=\"Azure.AI.OpenAI\" Version=\"2.1.0\" />", "Azure OpenAI")]
+    [InlineData("src/App.csproj", "<None Include=\"a.txt\" />", "<PackageReference Include=\"Acme.OpenAI\" />", null)]
+    [InlineData("tools/client.py", "x = 1;", "c = boto3.client(\"bedrock-runtime\")", "AWS Bedrock")]
+    [InlineData("config.json", "{\"a\": 1, ", "\"mcpServers\": {", "MCP server configuration")]
+    public void LongLines_StillFindSdkImportsAndPackages_PastTheStart(string path, string filler, string use, string? expected)
+    {
+        var line = string.Concat(Enumerable.Repeat(filler, AiInventoryPatterns.MaxModelLineLength / filler.Length + 1)) + use;
+        var findings = Run(NewFile(path, line));
+        if (expected is null)
+            Assert.Empty(findings);
+        else
+            Assert.Contains(expected, Assert.Single(findings).Message);
+    }
+
+    // A requirement followed by spaces up to the end of the line ends there, and a table header followed by spaces is still a header, so the string
+    // after [tool.ruff] is not read as a package; cut at MaxModelLineLength instead, neither line would read as it does when short.
+    [Fact]
+    public void LongLines_AreReadAsBefore_WhenLongOnlyBecauseOfSpacesAtTheEnd()
+    {
+        var findings = Run(NewFile("requirements.txt", "openai" + new string(' ', 10_000))
+            + NewFile("pyproject.toml", "[tool.ruff]" + new string(' ', 10_000), "\"anthropic>=0.40\","));
+        Assert.Contains("AI provider SDK or package: OpenAI", Assert.Single(findings).Message);
+    }
+
+    [Fact]
+    public void LongLines_TryEachPattern_AtABoundedNumberOfPlaces()
+    {
+        var scanner = new AiInventoryPatterns.Scanner();
+        string Line(int places) =>
+            string.Concat(Enumerable.Repeat("import(x);" + new string(' ', 300), places)) + "import(\"openai\")";
+        Assert.Contains("OpenAI", scanner.Scan(Line(AiInventoryPatterns.MaxTriesPerLongLine - 1), SourceKind.JavaScript, readModels: false).Providers);
+        Assert.Empty(scanner.Scan(Line(AiInventoryPatterns.MaxTriesPerLongLine), SourceKind.JavaScript, readModels: false).Providers);
+        Assert.Equal(0, scanner.Timeouts);
     }
 
     // The mcpServers key is two patterns, a quoted key anywhere on a line and a bare key or [mcp_servers. table at its start; both still count, and a

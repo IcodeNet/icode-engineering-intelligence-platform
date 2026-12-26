@@ -52,7 +52,9 @@ internal sealed record LineHits(IReadOnlyList<string> Providers, IReadOnlyList<s
 
 /// <summary>
 /// The pattern pack. Every regular expression is culture-invariant, has only bounded repeats and runs with <see cref="MatchTimeout"/>; a line on which a
-/// pattern runs past it is skipped for that pattern and counted in <see cref="Scanner.Timeouts"/>. SDKs are found by the shape of an import or a package
+/// pattern runs past it is skipped for that pattern and counted in <see cref="Scanner.Timeouts"/>. The work on one line is bounded as well: model names
+/// are not read on a line longer than <see cref="MaxModelLineLength"/>, and the other patterns are tried at a bounded number of places on it
+/// (<see cref="LinePattern"/>). SDKs are found by the shape of an import or a package
 /// name, never by a word in prose, so "we asked Claude" on a line is not AI use; a model is found only by the shape of its id (for example
 /// <c>claude-3-5-sonnet-20241022</c>, not <c>claude</c>).
 /// </summary>
@@ -67,43 +69,52 @@ internal static class AiInventoryPatterns
     /// </summary>
     public const int MaxModelLineLength = 4096;
 
+    /// <summary>
+    /// On a line longer than <see cref="MaxModelLineLength"/>, the most places at which each SDK, package and MCP pattern is tried (see
+    /// <see cref="LinePattern"/>), so the work of one pattern on one line stays bounded however long the line is.
+    /// </summary>
+    public const int MaxTriesPerLongLine = 20;
+
     /// <summary>The longest model name kept; a longer match is cut, so a message stays short and quotes as little of a line as it can.</summary>
     public const int MaxModelNameLength = 40;
 
     private const RegexOptions Options = RegexOptions.CultureInvariant;
 
     // C#: `using X;`, `global using X;`, `using static X;` and `using Alias = X;`. A line comment does not start with `using`, so it is not read.
-    private static readonly Regex CSharpUsing = new(
+    private static readonly LinePattern CSharpUsing = new(
         @"^\s*(?:global\s+)?using\s+(?:static\s+)?(?:[A-Za-z_][A-Za-z0-9_]{0,100}\s*=\s*)?(?<m>[A-Za-z_][A-Za-z0-9_.]{0,200})\s*;",
-        Options, MatchTimeout);
+        Options, atLineStart: true);
 
-    // JavaScript and TypeScript: a module specifier in quotes after `from`, `import`, `import(` or `require(`.
-    private static readonly Regex JsModule = new(
-        @"(?:\bfrom|\bimport|\brequire)\s*\(?\s*(?<q>[""'`])(?<m>[@A-Za-z0-9._\-/]{1,214})\k<q>",
-        Options, MatchTimeout);
+    // JavaScript and TypeScript: a module specifier in quotes after `from`, `import`, `import(` or `require(`. The spaces before and after the ( are
+    // each one atomic group ((?>...), which gives back nothing once matched): nothing after them can be a space, so this matches the same text, and a
+    // long run of spaces is read once rather than split two ways at every length.
+    private static readonly LinePattern JsModule = new(
+        @"(?:\bfrom|\bimport|\brequire)(?>\s*)(?:\((?>\s*))?(?<q>[""'`])(?<m>[@A-Za-z0-9._\-/]{1,214})\k<q>",
+        Options, atLineStart: false, "from", "import", "require");
 
     // Python: `from X import a, b` (not a relative import) and `import X, Y as Z`.
-    private static readonly Regex PyFrom = new(
+    private static readonly LinePattern PyFrom = new(
         @"^\s*from\s+(?<m>[A-Za-z_][A-Za-z0-9_.]{0,200})\s+import\s+(?<names>[A-Za-z0-9_., ()*]{1,500})",
-        Options, MatchTimeout);
-    private static readonly Regex PyImport = new(
+        Options, atLineStart: true);
+    private static readonly LinePattern PyImport = new(
         @"^\s*import\s+(?<names>[A-Za-z_][A-Za-z0-9_., ]{0,500})",
-        Options, MatchTimeout);
+        Options, atLineStart: true);
 
     // Python: an AWS SDK client for a Bedrock service, for example boto3.client("bedrock-runtime").
-    private static readonly Regex PyBedrockClient = new(
+    private static readonly LinePattern PyBedrockClient = new(
         @"\bclient\(\s*(?:service_name\s*=\s*)?[""']bedrock(?:-runtime|-agent-runtime|-agent)?[""']",
-        Options, MatchTimeout);
+        Options, atLineStart: false, "client(");
 
     // package.json: a dependency key, `"name": "version"`. Other keys ("name", "version") name no provider, so they are dropped by the table.
-    private static readonly Regex NpmDependency = new(
+    private static readonly LinePattern NpmDependency = new(
         @"^\s*""(?<m>(?:@[a-z0-9][a-z0-9._\-]{0,100}/)?[a-z0-9][a-z0-9._\-]{0,213})""\s*:\s*""(?<v>[^""]{0,100})",
-        Options, MatchTimeout);
+        Options, atLineStart: true);
 
-    // requirements*.txt: a requirement at the start of a line (not an option, a comment or a URL).
-    private static readonly Regex PipRequirement = new(
-        @"^\s*(?<m>[A-Za-z0-9][A-Za-z0-9._\-]{0,100})\s*(?:\[[^\]]{0,200}\])?\s*(?:[=<>!~;@#]|$)",
-        Options, MatchTimeout);
+    // requirements*.txt: a requirement at the start of a line (not an option, a comment or a URL). The spaces are atomic groups, as in JsModule: a
+    // name, the extras ([...]) and the end each start with something that is not a space, so the same text matches.
+    private static readonly LinePattern PipRequirement = new(
+        @"^(?>\s*)(?<m>[A-Za-z0-9][A-Za-z0-9._\-]{0,100})(?>\s*)(?:\[[^\]]{0,200}\](?>\s*))?(?:[=<>!~;@#]|$)",
+        Options, atLineStart: true);
 
     // A version, as the value of an npm dependency must be for the short name `ai` to count: ^4.0.0, ~1, >=1, 4.x, *, latest, next, workspace:, npm:.
     private static readonly Regex NpmVersion = new(
@@ -112,30 +123,30 @@ internal static class AiInventoryPatterns
 
     // pyproject.toml: a dependency string ("openai>=1.0") at the start of a line, the same after a [ or a , anywhere on a line (a list on one line), or
     // a Poetry key (openai = "^1.0"). A string must start at the start of the line, a [ or a , (spaces aside), so a quoted word in an environment marker
-    // ("requests; extra == 'openai'") is not read as a package.
-    private static readonly Regex PyProjectString = new(
-        @"^\s*[""'](?<m>[A-Za-z0-9][A-Za-z0-9._\-]{0,100})\s*(?:\[[^\]]{0,200}\])?\s*(?:[=<>!~;@]|[""'])",
-        Options, MatchTimeout);
-    private static readonly Regex PyProjectStringAnywhere = new(
-        @"(?:^|[\[,])\s*[""'](?<m>[A-Za-z0-9][A-Za-z0-9._\-]{0,100})\s*(?:\[[^\]]{0,200}\])?\s*(?:[=<>!~;@]|[""'])",
-        Options, MatchTimeout);
-    private static readonly Regex PyProjectKey = new(
+    // ("requests; extra == 'openai'") is not read as a package. The spaces are atomic groups, as in PipRequirement.
+    private static readonly LinePattern PyProjectString = new(
+        @"^(?>\s*)[""'](?<m>[A-Za-z0-9][A-Za-z0-9._\-]{0,100})(?>\s*)(?:\[[^\]]{0,200}\](?>\s*))?(?:[=<>!~;@]|[""'])",
+        Options, atLineStart: true);
+    private static readonly LinePattern PyProjectStringAnywhere = new(
+        @"(?:^|[\[,])(?>\s*)[""'](?<m>[A-Za-z0-9][A-Za-z0-9._\-]{0,100})(?>\s*)(?:\[[^\]]{0,200}\](?>\s*))?(?:[=<>!~;@]|[""'])",
+        Options, atLineStart: true, "[", ",");
+    private static readonly LinePattern PyProjectKey = new(
         @"^\s*[""']?(?<m>[A-Za-z0-9][A-Za-z0-9._\-]{0,100})[""']?\s*=\s*[{""']",
-        Options, MatchTimeout);
+        Options, atLineStart: true);
 
     // pyproject.toml: a table header, [x.y] or [[x.y]], and a key with the first character of its value. Quotes and spaces are dropped from both names.
     // A header may hold a backslash, for an escaped quote inside a quoted name ([tool.hatch.envs."a\"b.c"]).
-    private static readonly Regex TomlHeader = new(
+    private static readonly LinePattern TomlHeader = new(
         @"^\s*\[\[?(?<t>[A-Za-z0-9_.\-""'\\ ]{1,200})\]\]?\s*(?:#.{0,2000})?$",
-        Options, MatchTimeout);
-    private static readonly Regex TomlKey = new(
+        Options, atLineStart: true);
+    private static readonly LinePattern TomlKey = new(
         @"^\s*(?<k>[A-Za-z0-9_\-""'][A-Za-z0-9_.\-""' ]{0,200}?)\s*=\s*(?<v>\S)",
-        Options, MatchTimeout);
+        Options, atLineStart: true);
 
     // .NET: <PackageReference Include="X" />, <PackageVersion Include="X" />, <package id="X" /> (packages.config).
-    private static readonly Regex DotNetPackage = new(
+    private static readonly LinePattern DotNetPackage = new(
         @"<(?:PackageReference|PackageVersion|package)\b[^>]{0,500}?\b(?:Include|Update|id)\s*=\s*""(?<m>[A-Za-z0-9_.\-]{1,200})""",
-        Options | RegexOptions.IgnoreCase, MatchTimeout);
+        Options | RegexOptions.IgnoreCase, atLineStart: false, "<package");
 
     // The words a model id may carry after its name and version: sizes, variants and release words. Anything else ends the id, so a model name in a
     // message never carries free text taken from the line (gpt-4o-sksecretsecret12345 is reported as gpt-4o).
@@ -200,12 +211,12 @@ internal static class AiInventoryPatterns
 
     // An MCP server configuration inside a file: the `mcpServers` key (JSON or YAML) or a `[mcp_servers.x]` TOML table. The quoted key may be anywhere
     // on the line and the other two only at its start, so they are two patterns: each is searched for only where it can match, not at every space.
-    private static readonly Regex McpQuotedKey = new(
+    private static readonly LinePattern McpQuotedKey = new(
         @"[""']mcpServers[""']\s*:",
-        Options, MatchTimeout);
-    private static readonly Regex McpKeyAtStart = new(
+        Options, atLineStart: false, "\"mcpServers", "'mcpServers");
+    private static readonly LinePattern McpKeyAtStart = new(
         @"^\s*(?:mcpServers\s*:|\[mcp_servers[.\]])",
-        Options, MatchTimeout);
+        Options, atLineStart: true);
 
     /// <summary>
     /// File names that are MCP server configuration files wherever they are: Claude Code's <c>.mcp.json</c>, Cursor's <c>.cursor/mcp.json</c>, VS Code's
@@ -391,6 +402,98 @@ internal static class AiInventoryPatterns
         return slash < 0 ? path : path[(slash + 1)..];
     }
 
+    /// <summary>
+    /// An SDK, package or MCP pattern with the places where its match can start: the start of the line, the start texts given, or both. A line of up to
+    /// <see cref="MaxModelLineLength"/> characters is matched whole, exactly as by the pattern alone. On a longer line, such as a minified bundle or a
+    /// project file on one line, the pattern is tried only at the places where a fast text search (<c>IndexOf</c>) finds a start text, or at the start of
+    /// the line, at most <see cref="MaxTriesPerLongLine"/> places, and each try reads at most the next <see cref="MaxModelLineLength"/> characters (and
+    /// the one before, so a word boundary is seen). A match that runs to the cut end of what a try reads is dropped, as the text after the cut could
+    /// change it. So the work of one pattern on one line is bounded however long the line is: on a 270,000-character line of repeated
+    /// <c>&lt;PackageReference Include="</c> the pattern alone tries every place and comes near its time limit.
+    /// </summary>
+    internal sealed class LinePattern
+    {
+        private readonly Regex _whole;
+        private readonly Regex _here;
+        private readonly bool _atLineStart;
+        private readonly string[] _starts;
+        private readonly StringComparison _comparison;
+
+        public LinePattern(string pattern, RegexOptions options, bool atLineStart, params string[] starts)
+        {
+            _whole = new Regex(pattern, options, MatchTimeout);
+            // The same pattern, matched only at the place a try starts from (\G).
+            _here = new Regex(@"\G(?:" + pattern + ")", options, MatchTimeout);
+            _atLineStart = atLineStart;
+            _starts = starts;
+            _comparison = options.HasFlag(RegexOptions.IgnoreCase) ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        }
+
+        public bool IsMatch(string text) => ReadWhole(text, out var line) ? _whole.IsMatch(line) : Tries(line).Any();
+
+        /// <summary>The first match. On a long line, group indexes count from the start of what the try read, which is the start of the line for a pattern tried only there.</summary>
+        public Match Match(string text) =>
+            ReadWhole(text, out var line) ? _whole.Match(line) : Tries(line).FirstOrDefault() ?? System.Text.RegularExpressions.Match.Empty;
+
+        public IEnumerable<Match> Matches(string text) => ReadWhole(text, out var line) ? _whole.Matches(line) : Tries(line);
+
+        // True for a line read whole: one of up to MaxModelLineLength characters, or one that is no longer once the white space at its end is dropped.
+        // No pattern finds anything in white space at the end of a line, so dropping it changes no package or module found, and a line that is long
+        // only because of spaces at its end is read as before.
+        private static bool ReadWhole(string text, out string line)
+        {
+            line = text.Length <= MaxModelLineLength ? text : text.TrimEnd();
+            return line.Length <= MaxModelLineLength;
+        }
+
+        // The matches of a long line, one try at each place a match can start, from the start of the line on; a match ends the places it covers.
+        private IEnumerable<Match> Tries(string text)
+        {
+            var next = new int[_starts.Length];
+            Array.Fill(next, NotSearched);
+            var from = 0;
+            for (var tries = 0; tries < MaxTriesPerLongLine; tries++)
+            {
+                var start = NextStart(text, from, next);
+                if (start < 0)
+                    yield break;
+                var match = TryAt(text, start);
+                if (match is not null)
+                    yield return match;
+                from = start + Math.Max(1, match?.Length ?? 0);
+            }
+        }
+
+        private const int NotSearched = -2;
+
+        // The first place at or after `from` where a match can start, or -1. `next` keeps where each start text was last found (-1 for nowhere after),
+        // so each text is searched for again only once the place found is passed, and the line is read about once per start text.
+        private int NextStart(string text, int from, int[] next)
+        {
+            if (_atLineStart && from == 0)
+                return 0;
+            var first = -1;
+            for (var i = 0; i < _starts.Length; i++)
+            {
+                if (next[i] != -1 && next[i] < from)
+                    next[i] = text.IndexOf(_starts[i], from, _comparison);
+                if (next[i] >= 0 && (first < 0 || next[i] < first))
+                    first = next[i];
+            }
+            return first;
+        }
+
+        // One try: the pattern at `start` only, on at most MaxModelLineLength characters from there and the one character before it.
+        private Match? TryAt(string text, int start)
+        {
+            var begin = Math.Max(0, start - 1);
+            var length = Math.Min(text.Length - begin, start - begin + MaxModelLineLength);
+            var match = _here.Match(text.Substring(begin, length), start - begin);
+            var cut = begin + length < text.Length;
+            return match.Success && !(cut && match.Index + match.Length == length) ? match : null;
+        }
+    }
+
     /// <summary>Reads lines with the pack and counts the lines on which a pattern ran past its time limit. One scan owns one scanner, so the count needs no lock.</summary>
     internal sealed class Scanner
     {
@@ -400,14 +503,23 @@ internal static class AiInventoryPatterns
         /// <summary>Lines longer than <see cref="MaxModelLineLength"/> that would have been read for model names and were not.</summary>
         public int LongLines { get; private set; }
 
+        private readonly HashSet<string> _longLineFiles = new(StringComparer.Ordinal);
+
+        /// <summary>The first file, in the order scanned, with a line counted in <see cref="LongLines"/>; null when none was named.</summary>
+        public string? FirstLongLineFile { get; private set; }
+
+        /// <summary>How many files have a line counted in <see cref="LongLines"/>.</summary>
+        public int LongLineFiles => _longLineFiles.Count;
+
         /// <summary>
         /// What <paramref name="text"/>, an added line of a file of kind <paramref name="kind"/>, shows. <paramref name="place"/> is where the line sits in a
-        /// <c>pyproject.toml</c> (<see cref="PyProjectPlaces"/>); other kinds ignore it.
+        /// <c>pyproject.toml</c> (<see cref="PyProjectPlaces"/>); other kinds ignore it. <paramref name="file"/> is the file the line is in, named when
+        /// the line is too long to read for model names (<see cref="FirstLongLineFile"/>).
         /// </summary>
-        public LineHits Scan(string text, SourceKind kind, bool readModels, PyProjectPlace place = PyProjectPlace.Unknown)
+        public LineHits Scan(string text, SourceKind kind, bool readModels, PyProjectPlace place = PyProjectPlace.Unknown, string? file = null)
         {
             var providers = Providers(text, kind, place);
-            var models = readModels ? Models(text) : [];
+            var models = readModels ? Models(text, file) : [];
             var mcp = readModels && Safe(() => McpQuotedKey.IsMatch(text) || McpKeyAtStart.IsMatch(text), false);
             return providers.Count == 0 && models.Count == 0 && !mcp ? LineHits.None : new LineHits(providers, models, mcp);
         }
@@ -681,15 +793,15 @@ internal static class AiInventoryPatterns
         };
 
         // The model names on a line, or none on a line longer than MaxModelLineLength, which is counted instead of read.
-        private List<string> Models(string text)
+        private List<string> Models(string text, string? file)
         {
             var found = new List<string>();
             if (text.Length > MaxModelLineLength)
             {
-                LongLines++;
+                CountLongLine(file);
                 return found;
             }
-            foreach (var model in Matches(ModelName, text, "model"))
+            foreach (var model in Safe(() => Values(ModelName.Matches(text), "model"), []))
             {
                 var name = model.TrimEnd('.');
                 if (name.Length > MaxModelNameLength)
@@ -698,6 +810,13 @@ internal static class AiInventoryPatterns
                     found.Add(name);
             }
             return found;
+        }
+
+        private void CountLongLine(string? file)
+        {
+            LongLines++;
+            if (file is not null && _longLineFiles.Add(file))
+                FirstLongLineFile ??= file;
         }
 
         // The modules a Python import line names: `from X import a, b` gives X, X.a and X.b (so `from google import genai` is google.genai); `import X, Y as Z` gives X and Y.
@@ -781,15 +900,16 @@ internal static class AiInventoryPatterns
             return trimmed.StartsWith("//", StringComparison.Ordinal) || trimmed.StartsWith("/*", StringComparison.Ordinal) || trimmed.StartsWith('*');
         }
 
-        private string? First(Regex regex, string text)
+        private string? First(LinePattern pattern, string text)
         {
-            var match = Safe(() => regex.Match(text), System.Text.RegularExpressions.Match.Empty);
+            var match = Safe(() => pattern.Match(text), System.Text.RegularExpressions.Match.Empty);
             return match.Success ? match.Groups["m"].Value : null;
         }
 
+        private List<string> Matches(LinePattern pattern, string text) => Safe(() => Values(pattern.Matches(text), "m"), []);
+
         // At most 20 matches per line, so a very long line cannot make one finding's work unbounded.
-        private List<string> Matches(Regex regex, string text, string group = "m") =>
-            Safe(() => regex.Matches(text).Take(20).Select(m => m.Groups[group].Value).ToList(), new List<string>());
+        private static List<string> Values(IEnumerable<Match> matches, string group) => matches.Take(20).Select(m => m.Groups[group].Value).ToList();
 
         private T Safe<T>(Func<T> run, T fallback)
         {
