@@ -172,23 +172,26 @@ public sealed class AiInventorySkill : IReviewSkill
     // An unchanged move that creates nothing new: the file name stays the same, and the target is not in an assistant location the source was not in.
     private static bool IsPlainMove(string from, string to) =>
         string.Equals(FileName(from), FileName(to), StringComparison.OrdinalIgnoreCase)
-        && !(AssistantLocation(to) is { } location && !string.Equals(location, AssistantLocation(from), StringComparison.OrdinalIgnoreCase));
+        && !(AssistantLocation(to) is { } location && !string.Equals(location, AssistantLocation(from), StringComparison.Ordinal));
 
     /// <summary>
-    /// Where an assistant reads the MCP configuration at <paramref name="path"/>, else null: the assistant folder (<see cref="AssistantFolder"/>), or the
-    /// empty string for <c>.mcp.json</c> at the repository root, the only place Claude Code reads a project's <c>.mcp.json</c>.
+    /// Where an assistant reads the MCP configuration at <paramref name="path"/>, else null: the assistant folder (<see cref="AssistantFolder"/>) for a
+    /// file named <c>mcp.json</c>, the only name Cursor and VS Code read there, or the empty string for <c>.mcp.json</c> at the repository root, the only
+    /// place Claude Code reads a project's <c>.mcp.json</c>. Names are matched exactly, as on a case-sensitive file system (Linux, where most build
+    /// machines run), so <c>.MCP.JSON</c> at the root and <c>.cursor/.mcp.json</c> are not places an assistant reads.
     /// </summary>
     internal static string? AssistantLocation(string path)
     {
-        if (string.Equals(path, RootMcpFile, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(path, RootMcpFile, StringComparison.Ordinal))
             return "";
-        return AssistantFolder(path);
+        return string.Equals(FileName(path), FolderMcpFile, StringComparison.Ordinal) ? AssistantFolder(path) : null;
     }
 
     private const string RootMcpFile = ".mcp.json";
+    private const string FolderMcpFile = "mcp.json";
 
-    /// <summary>The folder names whose MCP configuration an assistant reads: Cursor's <c>.cursor</c> and VS Code's <c>.vscode</c>. Letter case is ignored.</summary>
-    internal static IReadOnlySet<string> AssistantFolderNames { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".cursor", ".vscode" };
+    /// <summary>The folder names whose MCP configuration an assistant reads: Cursor's <c>.cursor</c> and VS Code's <c>.vscode</c>, matched exactly.</summary>
+    internal static IReadOnlySet<string> AssistantFolderNames { get; } = new HashSet<string>(StringComparer.Ordinal) { ".cursor", ".vscode" };
 
     /// <summary>The folder of <paramref name="path"/> when an assistant reads configuration there (its last folder is in <see cref="AssistantFolderNames"/>), else null.</summary>
     internal static string? AssistantFolder(string path)
