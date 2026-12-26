@@ -75,7 +75,8 @@ public sealed class DependencyReviewSkill : IReviewSkill
 
     /// <summary>
     /// One package name in a lockfile. A name can appear more than once (for example nested npm copies), so <see cref="Versions"/> holds every version
-    /// and <see cref="Licences"/> every distinct licence given; <see cref="Licence"/> is the first licence given, or null when no copy gives one.
+    /// and <see cref="Licences"/> every distinct licence given, each item of npm's old list form on its own (see <see cref="LockedPackage.Licences"/>);
+    /// <see cref="Licence"/> is the first licence given as one text, or null when no copy gives one.
     /// </summary>
     internal sealed record PackageState(string Name, SortedSet<string> Versions, string? Licence, int? Line)
     {
@@ -274,7 +275,7 @@ public sealed class DependencyReviewSkill : IReviewSkill
                 case LicenceVerdict.NotAllowed when LicencePolicy.IsUnlicensed(licence):
                     packageFindings.Add(PackageFinding(LicenceNotAllowedId, config.Severity, "Governance", path, package,
                         $"The package '{Show(package.Name)}' ({ShowVersions(package)}) gives '{LicencePolicy.Unlicensed}', npm's word for a package whose owner grants no licence to use it, so it is not allowed unless the allowed licence list of the policy (dependencyReview.allowedLicences) names {LicencePolicy.Unlicensed}.",
-                        $"Check that the package is your own or that you have written permission to use it; if so, add {LicencePolicy.Unlicensed} to dependencyReview.allowedLicences or suppress this finding."));
+                        UnlicensedSuggestion));
                     break;
                 case LicenceVerdict.NotAllowed:
                     packageFindings.Add(PackageFinding(LicenceNotAllowedId, config.Severity, "Governance", path, package,
@@ -289,6 +290,16 @@ public sealed class DependencyReviewSkill : IReviewSkill
         if (unknown.Count > 0)
             findings.Add(UnknownLicenceFinding(path, shown, described, unknown, config.UnknownLicenceSeverity));
     }
+
+    /// <summary>
+    /// What to do about a package marked <see cref="LicencePolicy.Unlicensed"/>. An allowed list allows only the licences it names, so adding
+    /// <c>UNLICENSED</c> alone to a policy with only <c>deniedLicences</c> would make every other licence, such as MIT, not allowed.
+    /// </summary>
+    internal const string UnlicensedSuggestion =
+        "Check that the package is your own or that you have written permission to use it. If so, either add UNLICENSED to dependencyReview.allowedLicences "
+        + "together with every other licence you approve (an allowed list allows only the licences it names, so UNLICENSED alone would make every other "
+        + "licence, such as MIT, not allowed), or add a policy suppression with rule DependencyReview, a file glob for this lockfile, a reason and a short "
+        + "expiry; while it is active, that suppression hides every dependency review finding in the lockfile.";
 
     /// <summary>
     /// The worst verdict over every licence that a copy of <paramref name="package"/> gives, and the licence that gave it.
@@ -336,16 +347,18 @@ public sealed class DependencyReviewSkill : IReviewSkill
             if (result.TryGetValue(key, out var state))
             {
                 state.Versions.Add(package.Version);
-                if (package.Licence != null)
-                    state.Licences.Add(package.Licence);
-                else
-                    state.AnyCopyWithoutLicence = true;
+                state.Licences.UnionWith(package.Licences);
+                state.AnyCopyWithoutLicence |= package.Licences.Count == 0;
                 if (state.Licence == null && package.Licence != null)
                     result[key] = state with { Licence = package.Licence };
             }
             else
             {
-                result[key] = new PackageState(package.Name, new SortedSet<string>([package.Version], StringComparer.Ordinal), package.Licence, package.Line);
+                result[key] = new PackageState(package.Name, new SortedSet<string>([package.Version], StringComparer.Ordinal), package.Licence, package.Line)
+                {
+                    Licences = new SortedSet<string>(package.Licences, StringComparer.Ordinal),
+                    AnyCopyWithoutLicence = package.Licences.Count == 0,
+                };
             }
         }
         return result;

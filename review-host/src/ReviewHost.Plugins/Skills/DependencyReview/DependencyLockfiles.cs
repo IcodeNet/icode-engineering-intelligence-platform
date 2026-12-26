@@ -33,8 +33,18 @@ public enum LockfileKind
     UvLock,
 }
 
-/// <summary>One package entry of a lockfile: its name as written, its version, the licence the lockfile gives (null when it gives none) and its 1-based line, when known.</summary>
-public sealed record LockedPackage(string Name, string Version, string? Licence, int? Line);
+/// <summary>
+/// One package entry of a lockfile: its name as written, its version, the licence the lockfile gives (null when it gives none) and its 1-based line,
+/// when known. <see cref="Licence"/> is the licence as one text, for messages; <see cref="Licences"/> holds the parts that are each checked.
+/// </summary>
+public sealed record LockedPackage(string Name, string Version, string? Licence, int? Line)
+{
+    /// <summary>
+    /// Each licence the entry gives, checked one by one against the policy, so the worst of them counts. One item (the whole expression) for a
+    /// single <c>license</c> text, one per entry for npm's old list form, and none when the entry gives no licence.
+    /// </summary>
+    public IReadOnlyList<string> Licences { get; init; } = Licence == null ? [] : [Licence];
+}
 
 /// <summary>
 /// The packages read from one lockfile, or the reason it could not be read. <see cref="Truncated"/> is true when the package cap was reached, and
@@ -192,46 +202,57 @@ public static class DependencyLockfiles
             if (result.Count >= MaxPackagesPerLockfile)
                 return new LockfileRead(result, Truncated: true);
             var version = entry.Value.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
-            result.Add(new LockedPackage(name, version.Length == 0 ? "unknown" : version, NpmLicence(entry.Value), lines.TryGetValue(entry.Name, out var line) ? line : null));
+            var licences = NpmLicences(entry.Value);
+            result.Add(new LockedPackage(name, version.Length == 0 ? "unknown" : version, JoinLicences(licences), lines.TryGetValue(entry.Name, out var line) ? line : null) { Licences = licences });
         }
         return new LockfileRead(result);
     }
 
     /// <summary>
-    /// The licence of an npm entry: <c>license</c> when it gives one, otherwise the old <c>licenses</c> property. Each may be text, an old-style object
-    /// whose <c>type</c> is the licence, or a list of either. A list of more than one licence is read as all of them applying (joined with <c>AND</c>),
-    /// so a denied licence in the list is never hidden by an allowed one. Entries that are neither text nor an object with a <c>type</c> are left out.
+    /// The licences of an npm entry: <c>license</c> when it gives one, otherwise the old <c>licenses</c> property. Each may be text, an old-style object
+    /// whose <c>type</c> is the licence, or a list of either. Each item of a list is kept apart, so each is checked on its own and the worst verdict
+    /// counts: a list of more than one licence is read as all of them applying, and a denied licence in it is never hidden by an allowed one, nor by
+    /// an item that cannot be read (such as <c>UNLICENSED</c> or <c>SEE LICENSE IN LICENSE.md</c>). Items that are neither text nor an object with a
+    /// <c>type</c>, and blank text, are left out, so a blank <c>license</c> falls back to <c>licenses</c>.
     /// </summary>
-    internal static string? NpmLicence(JsonElement entry)
+    internal static IReadOnlyList<string> NpmLicences(JsonElement entry)
     {
         foreach (var property in new[] { "license", "licenses" })
         {
-            if (entry.TryGetProperty(property, out var value) && LicenceValue(value) is { Length: > 0 } licence)
-                return licence;
+            if (entry.TryGetProperty(property, out var value) && LicenceValues(value) is { Count: > 0 } licences)
+                return licences;
         }
-        return null;
+        return [];
     }
 
-    private static string? LicenceValue(JsonElement value)
+    /// <summary>
+    /// The licence of an npm entry as one text, for messages: the single licence, or the items of a list joined with <c>AND</c> (each in brackets),
+    /// as all of them apply. Null when the entry gives none. The check reads the items one by one (<see cref="NpmLicences"/>), not this text.
+    /// </summary>
+    internal static string? NpmLicence(JsonElement entry) => JoinLicences(NpmLicences(entry));
+
+    private static string? JoinLicences(IReadOnlyList<string> licences) => licences.Count switch
     {
-        if (value.ValueKind != JsonValueKind.Array)
-            return LicenceText(value);
-        var parts = value.EnumerateArray().Select(LicenceText).Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p!.Trim()).Distinct(StringComparer.Ordinal).ToList();
-        return parts.Count switch
-        {
-            0 => null,
-            1 => parts[0],
-            _ => string.Join(" AND ", parts.Select(p => $"({p})")),
-        };
+        0 => null,
+        1 => licences[0],
+        _ => string.Join(" AND ", licences.Select(p => $"({p})")),
+    };
+
+    private static List<string> LicenceValues(JsonElement value)
+    {
+        var items = value.ValueKind == JsonValueKind.Array ? value.EnumerateArray().Select(LicenceText) : [LicenceText(value)];
+        return items.OfType<string>().Distinct(StringComparer.Ordinal).ToList();
     }
 
+    // The licence text of a string, or of the "type" of an old-style object, trimmed; null when there is none or it is blank.
     private static string? LicenceText(JsonElement value)
     {
+        string? text = null;
         if (value.ValueKind == JsonValueKind.String)
-            return value.GetString();
-        if (value.ValueKind == JsonValueKind.Object && value.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String)
-            return type.GetString();
-        return null;
+            text = value.GetString();
+        else if (value.ValueKind == JsonValueKind.Object && value.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String)
+            text = type.GetString();
+        return string.IsNullOrWhiteSpace(text) ? null : text.Trim();
     }
 
     /// <summary>
@@ -369,22 +390,49 @@ public static class DependencyLockfiles
         [".whl", ".zip", ".tar.gz", ".tgz", ".tar", ".tar.bz2", ".tbz", ".tar.xz", ".txz", ".tlz", ".tar.lz", ".tar.lzma"];
 
     /// <summary>
-    /// True when a requirement line names a file, not a registry package. Its first word (up to white space or <c>;</c>), without a trailing
-    /// <c>[extras]</c> part (as pip removes it, so <c>acme_http-1.0-py3-none-any.whl[extra]</c> is still a file), holds a <c>/</c> or a <c>\</c>
-    /// (a path, such as <c>wheels/acme.whl</c> or <c>C:\wheels\acme.whl</c>), starts with a drive letter and a colon (<c>C:acme.whl</c>), or ends
-    /// with an archive ending such as <c>.whl</c> or <c>.tar.gz</c> (a bare file name, such as <c>acme_http-1.0-py3-none-any.whl</c>). The outcome is
-    /// the same as pip's, though the rule is not pip's own: pip has no drive-letter test, and it reads a word with <c>/</c> or <c>\</c> as a path only
-    /// when it names a folder or an archive, and rejects the line otherwise. Either way no registry package is installed, so none is listed.
+    /// True when a requirement line names a file, not a registry package. Its first word ends at white space or <c>;</c> outside square brackets, so
+    /// <c>acme_http-1.0-py3-none-any.whl[socks, http2]</c> is one word. Without a trailing <c>[extras]</c> part (as pip removes it), the word is a file
+    /// when it holds a <c>/</c> or a <c>\</c> (a path, such as <c>wheels/acme.whl</c> or <c>C:\wheels\acme.whl</c>), starts with a drive letter and a
+    /// colon (<c>C:acme.whl</c>), or ends with an archive ending such as <c>.whl</c> or <c>.tar.gz</c> (a bare file name, such as
+    /// <c>acme_http-1.0-py3-none-any.whl</c>) and nothing after it, before a <c>;</c> marker, holds a version comparison character (<c>=</c>,
+    /// <c>&lt;</c>, <c>&gt;</c>, <c>!</c> or <c>~</c>). pip reads <c>acme.zip ==1.0</c> as the package <c>acme.zip</c> version 1.0, so that line is a
+    /// package. The outcome is the same as pip's, though the rule is not pip's own: pip has no drive-letter test, and it reads a word with <c>/</c> or
+    /// <c>\</c> as a path only when it names a folder or an archive, and rejects the line otherwise. Either way no registry package is installed, so
+    /// none is listed.
     /// </summary>
     internal static bool IsFileRequirement(string line)
     {
-        var end = line.IndexOfAny([' ', '\t', ';']);
-        var word = WithoutExtras(end < 0 ? line : line[..end]);
+        var end = FirstWordEnd(line);
+        var word = WithoutExtras(line[..end]);
         if (word.Contains('/') || word.Contains('\\'))
             return true;
         if (word.Length >= 2 && char.IsAsciiLetter(word[0]) && word[1] == ':')
             return true;
-        return ArchiveEndings.Any(ending => word.EndsWith(ending, StringComparison.OrdinalIgnoreCase));
+        return ArchiveEndings.Any(ending => word.EndsWith(ending, StringComparison.OrdinalIgnoreCase)) && !HasVersionSpecifier(line[end..]);
+    }
+
+    // The index where the first word of a requirement line ends: the first white space or ";" outside square brackets, or the line's length.
+    private static int FirstWordEnd(string line)
+    {
+        var depth = 0;
+        for (var i = 0; i < line.Length; i++)
+        {
+            var c = line[i];
+            if (c == '[')
+                depth++;
+            else if (c == ']' && depth > 0)
+                depth--;
+            else if (depth == 0 && (char.IsWhiteSpace(c) || c == ';'))
+                return i;
+        }
+        return line.Length;
+    }
+
+    // True when the text after a requirement's first word, up to an environment marker (";"), holds a version comparison character.
+    private static bool HasVersionSpecifier(string rest)
+    {
+        var marker = rest.IndexOf(';');
+        return (marker < 0 ? rest : rest[..marker]).IndexOfAny(['=', '<', '>', '!', '~']) >= 0;
     }
 
     // The word without a trailing extras part such as "[extra]" or "[a,b]": a "[" after at least one character, then at least one character
