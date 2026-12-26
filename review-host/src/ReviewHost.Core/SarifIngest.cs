@@ -453,8 +453,9 @@ public static class SarifIngest
             return false;
         if (scope == IngestScope.Changed || line == null || !hasDiff)
             return true;
-        // A location reads a backslash as /, while the diff keys a file by its real name, which may hold one (AddedLines.UnderNameOrSlashForm).
-        if (added.UnparsedFiles.Contains(file) || GitQuotedPath.SlashFormOf(added.UnparsedFiles, file) != null)
+        // A location reads a backslash as /, while the diff keys a file by its real name, which may hold one. Every file the location can stand for
+        // counts: the file of that name and each backslash twin (GitQuotedPath.BackslashTwinsOf, AddedLines.UnderNameOrSlashForm).
+        if (added.UnparsedFiles.Contains(file) || GitQuotedPath.BackslashTwinsOf(added.UnparsedFiles, file).Count > 0)
             return true;
         if (!lineSets.TryGetValue(file, out var set))
         {

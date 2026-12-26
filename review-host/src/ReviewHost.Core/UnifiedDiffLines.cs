@@ -34,14 +34,21 @@ public sealed class AddedLines
     public Dictionary<string, int> NoFinalNewline { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// The added lines of <paramref name="path"/>, or else of the one file whose name holds a backslash and reads as <paramref name="path"/> with
-    /// backslashes as <c>/</c> (<see cref="GitQuotedPath.SlashFormOf"/>), for a path from a source that reads a backslash as <c>/</c>, such as a SARIF location.
+    /// For a path from a source that reads a backslash as <c>/</c>, such as a SARIF location: the added lines of <paramref name="path"/> together with
+    /// those of every file whose name holds a backslash and reads as <paramref name="path"/> with backslashes as <c>/</c>
+    /// (<see cref="GitQuotedPath.BackslashTwinsOf"/>), or null when none of them has added lines. The source cannot say which of these files it
+    /// means, so their lines are combined: a line added in any of them counts, which may include a line of another file but never misses one.
     /// </summary>
     public List<ScanLine>? UnderNameOrSlashForm(string path)
     {
-        if (ByFile.TryGetValue(path, out var lines))
-            return lines;
-        return GitQuotedPath.SlashFormOf(ByFile.Keys, path) is { } name ? ByFile[name] : null;
+        ByFile.TryGetValue(path, out var own);
+        var twins = GitQuotedPath.BackslashTwinsOf(ByFile.Keys, path);
+        if (twins.Count == 0)
+            return own;
+        var combined = own == null ? new List<ScanLine>() : new List<ScanLine>(own);
+        foreach (var twin in twins)
+            combined.AddRange(ByFile[twin]);
+        return combined;
     }
 }
 
