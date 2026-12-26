@@ -866,7 +866,9 @@ public class AiInventoryTests : IDisposable
     // Patterns
 
     // Hostile lines for the bare o-series and phi-N forms: long runs of word characters or spaces before a model key, many keys, and quotes with no
-    // closing quote. The id is matched before the bounded look back, so each pattern stays well inside its 100 ms limit and no line is skipped.
+    // closing quote. Each line is longer than MaxModelLineLength, so it is counted and not read for model names; its first MaxModelLineLength
+    // characters, the longest line that is read, are matched in full. The id is matched before the bounded look back, so each pattern stays well
+    // inside its 100 ms limit and no line is skipped for a timeout.
     [Fact]
     public void BareOSeries_StaysInsideTheTimeLimit_OnHostileLines()
     {
@@ -885,8 +887,56 @@ public class AiInventoryTests : IDisposable
             var watch = System.Diagnostics.Stopwatch.StartNew();
             scanner.Scan(line, SourceKind.Other, readModels: true);
             Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"took {watch.Elapsed}");
+            watch.Restart();
+            scanner.Scan(line[..AiInventoryPatterns.MaxModelLineLength], SourceKind.Other, readModels: true);
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"took {watch.Elapsed}");
         }
         Assert.Equal(0, scanner.Timeouts);
+        Assert.Equal(lines.Length, scanner.LongLines);
+    }
+
+    // A line of exactly MaxModelLineLength characters is read for model names; one character more is counted and not read, and the run says so in
+    // one Analysis limits entry. SDK imports and the mcpServers key are still read on the long line.
+    [Fact]
+    public void ModelNames_AreNotRead_OnALineLongerThanTheCap_AndTheLinesAreCounted()
+    {
+        static string Padded(string start, int length) => start + new string(' ', length - start.Length);
+        var limits = new AnalysisLimits();
+        var diff = NewFile("src/fits.py", Padded("MODEL = \"gpt-4o\"", AiInventoryPatterns.MaxModelLineLength))
+            + NewFile("src/long.py", Padded("MODEL = \"gpt-4o\"", AiInventoryPatterns.MaxModelLineLength + 1), Padded("import openai  # gpt-4o", 10_000))
+            + NewFile("src/config.json", Padded("{\"mcpServers\": {\"model\": \"o3\"}}", 10_000));
+        var findings = new AiInventorySkill().Evaluate(Context(diff, limits: limits));
+        Assert.Equal(3, findings.Count);
+        Assert.Contains("model names: gpt-4o", findings[0].Message);
+        Assert.Equal("src/long.py", findings[1].File);
+        Assert.Contains("AI provider SDK or package: OpenAI", findings[1].Message);
+        Assert.DoesNotContain("model names", findings[1].Message);
+        Assert.Equal(2, findings[1].Line);
+        Assert.Contains("MCP server configuration: mcpServers key", findings[2].Message);
+        Assert.DoesNotContain("model names", findings[2].Message);
+        var limit = Assert.Single(limits.Snapshot());
+        Assert.Equal("AiInventory", limit.Area);
+        Assert.Equal(AnalysisLimitKinds.Cap, limit.Kind);
+        Assert.Equal(3, limit.Count);
+        Assert.Contains($"longer than {AiInventoryPatterns.MaxModelLineLength} characters", limit.Detail);
+    }
+
+    // The mcpServers key is two patterns, a quoted key anywhere on a line and a bare key or [mcp_servers. table at its start; both still count, and a
+    // bare key after other text does not.
+    [Theory]
+    [InlineData("  \"mcpServers\": {", true)]
+    [InlineData("{\"a\": 1, 'mcpServers' : {", true)]
+    [InlineData("mcpServers:", true)]
+    [InlineData("   mcpServers :", true)]
+    [InlineData("[mcp_servers.files]", true)]
+    [InlineData("  [mcp_servers]", true)]
+    [InlineData("x: mcpServers:", false)]
+    [InlineData("a = [mcp_servers.files]", false)]
+    [InlineData("mcpServersList: 1", false)]
+    public void McpKey_IsFound_AsAQuotedKeyAnywhere_OrABareKeyAtTheStart(string line, bool counts)
+    {
+        var hits = new AiInventoryPatterns.Scanner().Scan(line, SourceKind.Other, readModels: true);
+        Assert.Equal(counts, hits.McpKey);
     }
 
     [Fact]
