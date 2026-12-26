@@ -723,6 +723,8 @@ public class DependencyReviewTests : IDisposable
     [InlineData("D:acme_http.whl")]
     [InlineData("wheels/acme_http-2.0.0-py3-none-any.whl")]
     [InlineData("vendor\\acme-json")]
+    [InlineData("acme_http-1.0-py3-none-any.whl[extra]")]                 // pip removes a trailing [extras] before it looks at the ending
+    [InlineData("acme-json-1.0.tar.gz[socks,tls] ; python_version >= \"3.9\"")]
     public void Requirements_AFileOrWindowsPath_IsNotAPackage(string line)
     {
         var read = DependencyLockfiles.Read(LockfileKind.PipRequirements, line + "\nacme-kept==1.0\n");
@@ -735,6 +737,8 @@ public class DependencyReviewTests : IDisposable
     [InlineData("acme-wheel>=2.0 ; sys_platform == \"win32\"", "acme-wheel")]
     [InlineData("acme-http==1.0 ; platform_release == \"5/x\"", "acme-http")] // a slash in a marker, after the first word
     [InlineData("c-acme==1.0", "c-acme")]                              // a one-letter start without a colon
+    [InlineData("acme-http[whl]==1.0", "acme-http")]                     // the extras are not at the end of the first word
+    [InlineData("acme.whl-tools[extra]==1.0", "acme.whl-tools")]         // without its extras, the name still does not end in .whl
     public void Requirements_NearMissesOfAFile_AreStillPackages(string line, string name)
     {
         Assert.Equal([name], DependencyLockfiles.Read(LockfileKind.PipRequirements, line + "\n").Packages.Select(p => p.Name));
@@ -765,6 +769,11 @@ public class DependencyReviewTests : IDisposable
         Assert.Equal(["git", "sub"], DependencyLockfiles.InlineTableKeys("{ git = \"x\", sub = { editable = \".\", virtual = [1, 2] } }"));
         Assert.Empty(DependencyLockfiles.InlineTableKeys("\"editable = 1\""));
         Assert.Equal(["registry"], DependencyLockfiles.InlineTableKeys("{ registry = \"x\" } # , editable = 1"));
+        Assert.Equal(["a", "c"], DependencyLockfiles.InlineTableKeys("{ a = [1, { b = 2 }], c = 'x, y' }"));
+        Assert.Equal(["acme.editable"], DependencyLockfiles.InlineTableKeys("{ acme . 'editable' = 1 }"));
+        Assert.Equal(["a"], DependencyLockfiles.InlineTableKeys("{ a = \"x\\\", editable = 1\" }"));  // an escaped quote does not end the value
+        Assert.Empty(DependencyLockfiles.InlineTableKeys("{ \"editable = 1 }"));                   // a quoted key that is not closed
+        Assert.Empty(DependencyLockfiles.InlineTableKeys("{ editable }"));                          // a key with no "="
     }
 
     [Theory]

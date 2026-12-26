@@ -364,24 +364,39 @@ public static class DependencyLockfiles
         return new LockfileRead(result, LongLinesSkipped: skipped);
     }
 
-    // The archive endings pip reads as a file to install, not a package name (pip's own list).
+    // The archive endings that make pip read a requirement as a file to install, not a package name (the same list as pip's).
     private static readonly string[] ArchiveEndings =
         [".whl", ".zip", ".tar.gz", ".tgz", ".tar", ".tar.bz2", ".tbz", ".tar.xz", ".txz", ".tlz", ".tar.lz", ".tar.lzma"];
 
     /// <summary>
-    /// True when a requirement line names a file, not a registry package, as pip reads it: its first word (up to white space or <c>;</c>) holds a
-    /// <c>/</c> or a <c>\</c> (a path, such as <c>wheels/acme.whl</c> or <c>C:\wheels\acme.whl</c>), starts with a drive letter and a colon
-    /// (<c>C:acme.whl</c>), or ends with an archive ending such as <c>.whl</c> or <c>.tar.gz</c> (a bare file name, such as <c>acme_http-1.0-py3-none-any.whl</c>).
+    /// True when a requirement line names a file, not a registry package. Its first word (up to white space or <c>;</c>), without a trailing
+    /// <c>[extras]</c> part (as pip removes it, so <c>acme_http-1.0-py3-none-any.whl[extra]</c> is still a file), holds a <c>/</c> or a <c>\</c>
+    /// (a path, such as <c>wheels/acme.whl</c> or <c>C:\wheels\acme.whl</c>), starts with a drive letter and a colon (<c>C:acme.whl</c>), or ends
+    /// with an archive ending such as <c>.whl</c> or <c>.tar.gz</c> (a bare file name, such as <c>acme_http-1.0-py3-none-any.whl</c>). The outcome is
+    /// the same as pip's, though the rule is not pip's own: pip has no drive-letter test, and it reads a word with <c>/</c> or <c>\</c> as a path only
+    /// when it names a folder or an archive, and rejects the line otherwise. Either way no registry package is installed, so none is listed.
     /// </summary>
     internal static bool IsFileRequirement(string line)
     {
         var end = line.IndexOfAny([' ', '\t', ';']);
-        var word = end < 0 ? line : line[..end];
+        var word = WithoutExtras(end < 0 ? line : line[..end]);
         if (word.Contains('/') || word.Contains('\\'))
             return true;
         if (word.Length >= 2 && char.IsAsciiLetter(word[0]) && word[1] == ':')
             return true;
         return ArchiveEndings.Any(ending => word.EndsWith(ending, StringComparison.OrdinalIgnoreCase));
+    }
+
+    // The word without a trailing extras part such as "[extra]" or "[a,b]": a "[" after at least one character, then at least one character
+    // that is not "]", then the closing "]" at the end, as pip strips it. Any other word is returned as it is.
+    private static string WithoutExtras(string word)
+    {
+        if (!word.EndsWith(']'))
+            return word;
+        var open = word.LastIndexOf('[');
+        if (open <= 0 || open >= word.Length - 2 || word.IndexOf(']', open) != word.Length - 1)
+            return word;
+        return word[..open];
     }
 
     private static string PipVersion(string specifier)
@@ -526,76 +541,89 @@ public static class DependencyLockfiles
         var text = value.Trim();
         if (text.Length == 0 || text[0] != '{')
             return keys;
-        var i = 1;
-        while (i < text.Length)
+        var i = SkipSeparators(text, 1);
+        while (i < text.Length && text[i] != '}')
         {
-            while (i < text.Length && (char.IsWhiteSpace(text[i]) || text[i] == ','))
-                i++;
-            if (i >= text.Length || text[i] == '}')
-                break;
-            // The key, up to "=": bare parts and quoted parts, joined by dots.
-            var key = new StringBuilder();
-            while (i < text.Length && text[i] != '=')
-            {
-                var c = text[i];
-                if (c is '"' or '\'')
-                {
-                    var close = text.IndexOf(c, i + 1);
-                    if (close < 0)
-                        return keys;
-                    key.Append(text, i + 1, close - i - 1);
-                    i = close + 1;
-                }
-                else
-                {
-                    if (!char.IsWhiteSpace(c))
-                        key.Append(c);
-                    i++;
-                }
-            }
-            if (i >= text.Length)
+            var key = ReadInlineKey(text, ref i);
+            if (key == null)
                 return keys;
-            keys.Add(key.ToString());
-            i = SkipInlineValue(text, i + 1);
+            keys.Add(key);
+            i = SkipSeparators(text, SkipInlineValue(text, i + 1));
         }
         return keys;
     }
 
-    // The index just past one TOML value that starts at or after start: a quoted string, a bracketed table or array (nesting followed), or bare text up to "," or "}".
+    // The index of the first character at or after start that is not white space or a comma.
+    private static int SkipSeparators(string text, int start)
+    {
+        var i = start;
+        while (i < text.Length && (char.IsWhiteSpace(text[i]) || text[i] == ','))
+            i++;
+        return i;
+    }
+
+    // One inline table key that starts at i, up to its "=": bare parts and quoted parts, with the quotes and white space removed. On return i is
+    // at the "=". Null when the text ends first, or a quoted part is not closed.
+    private static string? ReadInlineKey(string text, ref int i)
+    {
+        var key = new StringBuilder();
+        while (i < text.Length && text[i] != '=')
+        {
+            if (text[i] is '"' or '\'')
+            {
+                var close = SkipQuoted(text, i);
+                if (close >= text.Length)
+                    return null;
+                key.Append(text, i + 1, close - i - 1);
+                i = close + 1;
+                continue;
+            }
+            if (!char.IsWhiteSpace(text[i]))
+                key.Append(text[i]);
+            i++;
+        }
+        return i < text.Length ? key.ToString() : null;
+    }
+
+    // The index of the quote that closes the TOML string opening at open, or text.Length when it is not closed. A basic string ("...") steps
+    // over each backslash escape, so an escaped quote does not close it; a literal string ('...') has no escapes.
+    private static int SkipQuoted(string text, int open)
+    {
+        var quote = text[open];
+        var i = open + 1;
+        while (i < text.Length && text[i] != quote)
+            i += text[i] == '\\' && quote == '"' ? 2 : 1;
+        return Math.Min(i, text.Length);
+    }
+
+    // The index just past one TOML value that starts at or after start: a quoted string, a bracketed table or array (nesting followed), or bare
+    // text up to "," or "}". A "#" outside brackets starts a comment, which runs to the end of the text.
     private static int SkipInlineValue(string text, int start)
     {
         var depth = 0;
         for (var i = start; i < text.Length; i++)
         {
             var c = text[i];
-            if (c == '"')
-            {
-                for (i++; i < text.Length && text[i] != '"'; i++)
-                {
-                    if (text[i] == '\\')
-                        i++;
-                }
-            }
-            else if (c == '\'')
-            {
-                var close = text.IndexOf('\'', i + 1);
-                i = close < 0 ? text.Length : close;
-            }
-            else if (c is '{' or '[')
-                depth++;
-            else if (c is '}' or ']')
-            {
-                if (depth == 0)
-                    return i;
-                depth--;
-            }
-            else if (c == ',' && depth == 0)
-                return i;
-            else if (c == '#' && depth == 0)
-                return text.Length;
+            if (c is '"' or '\'')
+                i = SkipQuoted(text, i);
+            else if (depth == 0 && EndsInlineValue(c))
+                return c == '#' ? text.Length : i;
+            else
+                depth += BracketStep(c);
         }
         return text.Length;
     }
+
+    // True for a character that ends a value written outside brackets: the "," before the next key, the "}" or "]" that closes the table, or a "#".
+    private static bool EndsInlineValue(char c) => c is ',' or '}' or ']' or '#';
+
+    // 1 for a bracket that opens a nested table or array, -1 for one that closes it, 0 for any other character.
+    private static int BracketStep(char c) => c switch
+    {
+        '{' or '[' => 1,
+        '}' or ']' => -1,
+        _ => 0,
+    };
 
     // The open brackets minus the closed ones in a TOML value, with quoted strings and a trailing comment left out.
     private static int BracketDelta(string value)
