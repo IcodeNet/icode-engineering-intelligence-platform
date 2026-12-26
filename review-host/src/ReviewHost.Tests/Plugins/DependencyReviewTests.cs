@@ -1027,4 +1027,105 @@ public class DependencyReviewTests : IDisposable
             "{\n  \"version\": 1,\n  \"dependencies\": {\n    \"net8.0\": {\n      \"Acme.Http\": {\n        \"resolved\": \"1.0.0\"\n      },\n      \"Acme.Json\": {\n        \"type\": \"Transitive\"\n      }\n    },\n    \"net9.0\": []\n  }\n}\n");
         Assert.Equal([("Acme.Http", "1.0.0", 5), ("Acme.Json", "unknown", 8)], nuget.Packages.Select(p => (p.Name, p.Version, p.Line ?? 0)));
     }
+
+    // A line longer than MaxLineLength is skipped and counted, but it still opens or closes a multi-line string or array, so the lines after it
+    // are read as what they are.
+    private static readonly string OverlongText = new('x', DependencyLockfiles.MaxLineLength + 1);
+
+    [Fact]
+    public void Toml_AnOverlongLineThatClosesAMultiLineString_EndsTheString()
+    {
+        var read = DependencyLockfiles.Read(LockfileKind.PoetryLock, "[[package]]\nname = \"acme-denied\"\nversion = \"1.0.0\"\ndescription = \"\"\"\n" + OverlongText + "\"\"\"\n\n[[package]]\nname = \"acme-json\"\nversion = \"2.0.0\"\n");
+        Assert.True(read.Ok);
+        Assert.Equal(["acme-denied", "acme-json"], read.Packages.Select(p => p.Name));
+        Assert.Equal(1, read.LongLinesSkipped);
+    }
+
+    [Fact]
+    public void Toml_AnOverlongLineThatOpensAMultiLineString_KeepsTheTextInsideItOut()
+    {
+        var read = DependencyLockfiles.Read(LockfileKind.UvLock, "[[package]]\nname = \"acme-denied\"\nversion = \"1.0.0\"\ndescription = \"\"\"" + OverlongText + "\n[[package]]\nname = \"acme-ghost\"\nversion = \"9.9.9\"\n\"\"\"\n\n[[package]]\nname = \"acme-json\"\nversion = \"2.0.0\"\n");
+        Assert.True(read.Ok);
+        Assert.Equal(["acme-denied", "acme-json"], read.Packages.Select(p => p.Name));
+        Assert.Equal(1, read.LongLinesSkipped);
+    }
+
+    [Fact]
+    public void Toml_AnOverlongLineThatClosesAMultiLineArray_EndsTheArray()
+    {
+        var read = DependencyLockfiles.Read(LockfileKind.PoetryLock, "[[package]]\nname = \"acme-denied\"\nversion = \"1.0.0\"\nfiles = [\n    {file = \"" + OverlongText + "\"}, ]\n\n[[package]]\nname = \"acme-json\"\nversion = \"2.0.0\"\n");
+        Assert.True(read.Ok);
+        Assert.Equal(["acme-denied", "acme-json"], read.Packages.Select(p => p.Name));
+        Assert.Equal(1, read.LongLinesSkipped);
+    }
+
+    [Fact]
+    public void Toml_AnOverlongLineThatOpensAMultiLineArray_KeepsItsItemsFromBeingReadAsHeaders()
+    {
+        var read = DependencyLockfiles.Read(LockfileKind.PoetryLock, "[[package]]\nname = \"acme-denied\"\nversion = \"1.0.0\"\nfiles = [ \"" + OverlongText + "\",\n    [\"nested\"],\n]\n\n[[package]]\nname = \"acme-json\"\nversion = \"2.0.0\"\n");
+        Assert.True(read.Ok);
+        Assert.Equal(["acme-denied", "acme-json"], read.Packages.Select(p => p.Name));
+        Assert.Equal(1, read.LongLinesSkipped);
+    }
+
+    [Fact]
+    public void Toml_AnOverlongLineOfUnclosedQuotes_IsScannedInLinearTime()
+    {
+        var quotes = string.Concat(Enumerable.Repeat("\"\\", 500_000));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var read = DependencyLockfiles.Read(LockfileKind.UvLock, "[[package]]\nname = \"acme-denied\"\nversion = \"1.0.0\"\nfiles = [\n" + quotes + " ]\n\n[[package]]\nname = \"acme-json\"\nversion = \"2.0.0\"\n");
+        clock.Stop();
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), $"took {clock.Elapsed}");
+        Assert.True(read.Ok);
+        Assert.Equal(["acme-denied", "acme-json"], read.Packages.Select(p => p.Name));
+        Assert.Equal(1, read.LongLinesSkipped);
+    }
+
+    [Fact]
+    public void Requirements_ARequirementTooLongToJoin_IsSkippedAndCounted_WithItsContinuedLines()
+    {
+        var text = "acme-ok==1.0\nacme-big==1.0 \\\n" + new string('x', DependencyLockfiles.MaxJoinedLength) + " \\\nacme-inside==1.0\nacme-after==2.0\n";
+        var read = DependencyLockfiles.Read(LockfileKind.PipRequirements, text);
+        Assert.Equal(["acme-ok", "acme-after"], read.Packages.Select(p => p.Name));
+        Assert.Equal(1, read.LongLinesSkipped);
+    }
+
+    [Theory]
+    [InlineData("acme-ok==1.0\nacme-last==2.0 \\")]
+    [InlineData("acme-ok==1.0\nacme-last==2.0 \\\n")]
+    public void Requirements_ABackslashOnTheLastLine_JoinsNothing(string text)
+    {
+        var read = DependencyLockfiles.Read(LockfileKind.PipRequirements, text);
+        Assert.Equal([("acme-ok", "1.0"), ("acme-last", "2.0")], read.Packages.Select(p => (p.Name, p.Version)));
+        Assert.Equal(0, read.LongLinesSkipped);
+    }
+
+    [Theory]
+    [InlineData(")", LicenceVerdict.Unreadable)]
+    [InlineData("()", LicenceVerdict.Unreadable)]
+    [InlineData("(MIT))", LicenceVerdict.Unreadable)]
+    [InlineData("((MIT))", LicenceVerdict.Allowed)]
+    [InlineData("OR MIT", LicenceVerdict.Unreadable)]
+    [InlineData("and MIT", LicenceVerdict.Unreadable)]
+    [InlineData("WITH LLVM-exception", LicenceVerdict.Unreadable)]
+    [InlineData("MIT WITH", LicenceVerdict.Unreadable)]
+    [InlineData("MIT WITH (", LicenceVerdict.Unreadable)]
+    [InlineData("MIT WITH )", LicenceVerdict.Unreadable)]
+    [InlineData("MIT MIT", LicenceVerdict.Unreadable)]
+    [InlineData("GPL-3.0-only with Classpath-exception-2.0", LicenceVerdict.Denied)]
+    [InlineData("Apache-2.0 WITH LLVM-exception or GPL-3.0-only", LicenceVerdict.Allowed)]
+    [InlineData("(MIT OR GPL-3.0-only) AND MPL-2.0", LicenceVerdict.NotAllowed)]
+    [InlineData("MIT AND (Apache-2.0 WITH LLVM-exception)", LicenceVerdict.Allowed)]
+    public void LicenceTerms_BracketsOperatorsAndExceptions_ArePinned(string licence, LicenceVerdict expected)
+    {
+        var policy = new LicencePolicy(["MIT", "Apache-2.0"], ["GPL-3.0-only"]);
+        Assert.Equal(expected, policy.Check(licence));
+    }
+
+    [Fact]
+    public void LicenceNesting_UpToTheCap_IsRead()
+    {
+        var policy = new LicencePolicy([], ["GPL-3.0-only"]);
+        Assert.Equal(LicenceVerdict.Denied, policy.Check(new string('(', LicencePolicy.MaxNesting) + "GPL-3.0-only" + new string(')', LicencePolicy.MaxNesting)));
+    }
 }
