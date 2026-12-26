@@ -401,9 +401,10 @@ internal static class AiInventoryPatterns
     /// <summary>True when the file name of <paramref name="path"/> is an MCP server configuration file (<see cref="McpConfigFileNames"/>).</summary>
     public static bool IsMcpConfigFile(string path) => McpConfigFileNames.Contains(FileName(path));
 
+    // Only / separates folders in a path from git; a backslash is part of the name.
     private static string FileName(string path)
     {
-        var slash = path.LastIndexOfAny(['/', '\\']);
+        var slash = path.LastIndexOf('/');
         return slash < 0 ? path : path[(slash + 1)..];
     }
 

@@ -90,4 +90,30 @@ public class DiffServiceGitTests : IDisposable
         Assert.DoesNotContain("vendor/lib", text);
         Assert.DoesNotContain("src/link", text);
     }
+
+    // The file list is read NUL-separated, so a name with a backslash, a tab or a trailing space is listed as it is, the same as the diff reader keys it.
+    [Fact]
+    public void UnusualNames_AreListedAsTheyAre_AndMatchTheDiff()
+    {
+        if (OperatingSystem.IsWindows())
+            return; // A backslash or a tab cannot be in a Windows file name; CI runs on Linux.
+
+        Git("init", "-q");
+        Write("README.md", "acme-orders-web\n");
+        Git("add", "README.md");
+        Git("commit", "-q", "-m", "base");
+        var baseSha = Git("rev-parse", "HEAD");
+
+        string[] names = ["src/x.js", "src\\x.js", "src/acme trail ", "src/acme\ttab.ts", "src/caf\u00e9.ts"];
+        foreach (var name in names)
+            Write(name, "export const a = 1;\n");
+        Git("add", "-A");
+        Git("commit", "-q", "-m", "head");
+        var headSha = Git("rev-parse", "HEAD");
+
+        var changed = DiffService.GetChangedFiles(_root, baseSha, headSha);
+        Assert.Equal(names.Order(StringComparer.Ordinal), changed.Order(StringComparer.Ordinal));
+        var added = UnifiedDiffLines.ParseAddedLines(DiffService.GetUnifiedDiff(_root, baseSha, headSha));
+        Assert.Equal(names.Order(StringComparer.Ordinal), added.Order.Order(StringComparer.Ordinal));
+    }
 }

@@ -38,12 +38,15 @@ public static class PathExclusion
         "**/*.min.js"
     ];
 
-    /// <summary>True when <paramref name="path"/> (repository-relative) matches one of <paramref name="globs"/>.</summary>
+    /// <summary>
+    /// True when <paramref name="path"/> (repository-relative, as git writes it) matches one of <paramref name="globs"/>. A backslash in the path is
+    /// part of a file name, not a folder separator, so <c>vendor\x.js</c> is not under <c>vendor/</c>.
+    /// </summary>
     public static bool IsExcluded(IReadOnlyList<string> globs, string path)
     {
         foreach (var glob in globs)
         {
-            if (CustomRuleGlob.Matches(glob, path))
+            if (CustomRuleGlob.MatchesGitPath(glob, path))
                 return true;
         }
         return false;

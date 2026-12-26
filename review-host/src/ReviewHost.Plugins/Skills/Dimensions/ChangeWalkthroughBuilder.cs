@@ -98,12 +98,12 @@ public static class ChangeWalkthroughBuilder
         }
         if (!left.StartsWith("a/", StringComparison.Ordinal) || !right.StartsWith("b/", StringComparison.Ordinal) || left[2..] != right[2..])
             return null;
-        var path = DiffAnalysisHelpers.NormalizePath(left[2..]);
+        var path = GitQuotedPath.Normalise(left[2..]);
         return path.Length == 0 ? null : path;
     }
 
     private static string? HeaderPath(string header, string prefix) =>
-        GitQuotedPath.HeaderPath(header, prefix) is { } path ? DiffAnalysisHelpers.NormalizePath(path) : null;
+        GitQuotedPath.HeaderPath(header, prefix) is { } path ? GitQuotedPath.Normalise(path) : null;
 
     /// <summary>
     /// The paths read from the file headers of a diff. <c>Renamed</c> holds each rename (<c>rename from</c> and <c>rename to</c> lines) as its old and new
@@ -213,7 +213,7 @@ public static class ChangeWalkthroughBuilder
         // The path of a rename line has no a/ or b/ prefix, and may be C-quoted.
         private static string? RenamePath(string text)
         {
-            var path = DiffAnalysisHelpers.NormalizePath(GitQuotedPath.Unquote(text.Trim()));
+            var path = GitQuotedPath.LinePath(text) is { } decoded ? GitQuotedPath.Normalise(decoded) : "";
             return path.Length == 0 ? null : path;
         }
 
@@ -251,10 +251,10 @@ public static class ChangeWalkthroughBuilder
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var file in changedFiles)
             {
-                var path = DiffAnalysisHelpers.NormalizePath(file);
+                var path = GitQuotedPath.Normalise(file);
                 if (path.Length == 0 || !seen.Add(path))
                     continue;
-                seen.Add(DiffAnalysisHelpers.NormalizePath(GitQuotedPath.Unquote(path)));
+                seen.Add(GitQuotedPath.Normalise(GitQuotedPath.Unquote(path)));
                 var count = lines.GetValueOrDefault(path);
                 var counted = ReviewEffortEstimator.Counts(path);
                 var entry = new WalkthroughFile(path, KindOf(path, counted), count.Added, count.Removed, added.Contains(path));
@@ -285,7 +285,7 @@ public static class ChangeWalkthroughBuilder
             var named = new HashSet<string>(StringComparer.Ordinal);
             foreach (var file in skipped.Where(f => f.Reason is ReviewSkipReason.Binary or ReviewSkipReason.OverSizeLimit))
             {
-                var path = DiffAnalysisHelpers.NormalizePath(file.Path);
+                var path = GitQuotedPath.Normalise(file.Path);
                 if (path.Length > 0 && !seen.Contains(path) && !deleted.Contains(path, StringComparer.Ordinal) && named.Add(path))
                     _docsSkipped.Add(file with { Path = path });
             }

@@ -413,4 +413,29 @@ public class SecretScanSkillTests : IDisposable
 
         Assert.ThrowsAny<ArgumentException>(() => new SecretScanSkill().Evaluate(ctx));
     }
+
+    // A file whose diff cannot be followed is read whole by its own name: src\x.js is a file of its own on Linux, so the read never opens src/x.js.
+    [Fact]
+    public void AnUnparsedBackslashName_IsReadUnderItsOwnName()
+    {
+        if (OperatingSystem.IsWindows())
+            return; // On Windows a backslash separates folders; CI runs on Linux.
+        var dir = Path.Combine(Path.GetTempPath(), $"eip-skill-secret-alias-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(dir, "src"));
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "src", "x.js"), "c\nkey AKIA1234567890ABCDEF\n");
+            File.WriteAllText(Path.Combine(dir, "src\\x.js"), "c\nsafe\n");
+            // A truncated hunk, so src\x.js is in UnparsedFiles and read whole.
+            var diff = string.Join("\n", "diff --git \"a/src\\\\x.js\" \"b/src\\\\x.js\"", "--- \"a/src\\\\x.js\"", "+++ \"b/src\\\\x.js\"", "@@ -1,1 +1,9 @@", " c", "+safe", "");
+            var ctx = new ReviewContext { RepoRoot = dir, PolicyPath = WriteTempPolicy(AwsPolicy), UnifiedDiff = diff, ChangedFiles = ["src\\x.js"] };
+
+            Assert.Contains("src\\x.js", UnifiedDiffLines.ParseAddedLines(diff).UnparsedFiles);
+            Assert.Empty(new SecretScanSkill().Evaluate(ctx));
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
 }

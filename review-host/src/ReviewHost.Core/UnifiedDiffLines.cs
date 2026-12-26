@@ -102,7 +102,7 @@ public static class UnifiedDiffLines
 
         /// <summary>True when the counts promised more lines than the hunk holds, so a header sits where a content line should be.</summary>
         public bool Interrupted(string raw) =>
-            Open && (raw.StartsWith("diff --git ", StringComparison.Ordinal) || HunkHeader.IsMatch(raw));
+            Open && (IsSectionStart(raw) || HunkHeader.IsMatch(raw));
     }
 
     /// <summary>Reads a diff one line at a time for <see cref="ParseAddedLines"/>.</summary>
@@ -304,9 +304,9 @@ public static class UnifiedDiffLines
                 ReadNewHeader(index, raw);
                 return;
             }
-            if (raw.StartsWith("rename to ", StringComparison.Ordinal))
+            if (raw.StartsWith("rename to ", StringComparison.Ordinal) || raw.StartsWith("copy to ", StringComparison.Ordinal))
             {
-                ReadRename(index, raw);
+                ReadTarget(index, raw);
                 return;
             }
             if (HunkHeader.Match(raw) is { Success: true } m)
@@ -327,11 +327,12 @@ public static class UnifiedDiffLines
             section.NewPath = ParseFileHeader(raw[4..]);
         }
 
-        private void ReadRename(int index, string raw)
+        // A "rename to" or "copy to" line names the new path exactly, so it wins over the split of the diff --git line.
+        private void ReadTarget(int index, string raw)
         {
             var section = _current ??= Begin(index);
-            if (RenamePath(raw["rename to ".Length..]) is { } renamed)
-                section.NewPath = renamed;
+            if (RenamePath(raw[(raw.IndexOf(" to ", StringComparison.Ordinal) + 4)..]) is { } target)
+                section.NewPath = target;
         }
 
         // A --- or +++ header starts a section when there is none yet or the current one already has its +++ header.
@@ -379,12 +380,6 @@ public static class UnifiedDiffLines
     private static string? RenamePath(string text) =>
         GitQuotedPath.LinePath(text) is { } path && NormalisePath(path) is { Length: > 0 } normalised ? normalised : null;
 
-    // Back slashes become forward slashes and a leading "./" goes. Spaces are kept: git writes a name with a trailing space unquoted, ended by a tab.
-    private static string NormalisePath(string path)
-    {
-        var p = path.Replace('\\', '/');
-        while (p.StartsWith("./", StringComparison.Ordinal))
-            p = p[2..];
-        return p;
-    }
+    // Only a leading "./" goes (GitQuotedPath.Normalise): a backslash and a trailing space are part of a name that git writes.
+    private static string NormalisePath(string path) => GitQuotedPath.Normalise(path);
 }

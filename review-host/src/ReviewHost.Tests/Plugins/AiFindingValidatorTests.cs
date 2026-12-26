@@ -415,4 +415,18 @@ public class AiFindingValidatorTests
         Assert.All(parsed.Findings, f => Assert.Null(f.Confidence));
         Assert.Equal(2, parsed.Findings.Count);
     }
+
+    [Fact]
+    public void Validate_KeepsAFinding_OnARealNameWithATrailingSpaceOrABackslash()
+    {
+        var diff = Diff(
+            "diff --git a/src/acme.cs  b/src/acme.cs ", "new file mode 100644", "--- /dev/null", "+++ b/src/acme.cs \t", "@@ -0,0 +1 @@", "+x",
+            "diff --git \"a/src\\\\b.cs\" \"b/src\\\\b.cs\"", "new file mode 100644", "--- /dev/null", "+++ \"b/src\\\\b.cs\"", "@@ -0,0 +1 @@", "+y",
+            "diff --git a/src/c.cs b/src/c.cs", "new file mode 100644", "--- /dev/null", "+++ b/src/c.cs", "@@ -0,0 +1 @@", "+z");
+
+        var result = Validate(diff, F("src/acme.cs ", line: 1), F("src\\b.cs", line: 1), F(" ./src\\c.cs ", line: 1));
+
+        Assert.Equal(new[] { "src/acme.cs ", "src\\b.cs", "src/c.cs" }, result.Findings.Select(f => f.File));
+        Assert.Equal(0, result.Counts.FileNotInDiff);
+    }
 }

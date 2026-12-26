@@ -89,6 +89,18 @@ public static class GitQuotedPath
     }
 
     /// <summary>
+    /// A path read from git output in the form the host keys it: a leading <c>./</c> goes, and nothing else changes. Git writes <c>/</c> between
+    /// folders on every platform, so a backslash is part of a file name (<c>src\x.js</c> and <c>src/x.js</c> are two files), and so is a trailing space.
+    /// </summary>
+    public static string Normalise(string path)
+    {
+        var p = path;
+        while (p.StartsWith("./", StringComparison.Ordinal))
+            p = p[2..];
+        return p;
+    }
+
+    /// <summary>
     /// The path of a <c>---</c> or <c>+++</c> header, given the text after <c>"--- "</c> or <c>"+++ "</c>, decoded and without <paramref name="prefix"/>
     /// (<c>a/</c> or <c>b/</c>), or null for <c>/dev/null</c> or an empty header. A trailing carriage return goes. Git ends a name that holds a space
     /// with a tab, and other tools put a timestamp after a tab, so an unquoted path ends at the first tab and keeps its spaces, a trailing space

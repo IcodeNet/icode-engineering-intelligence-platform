@@ -19,8 +19,8 @@ public class GitQuotedNamesTests
         { "a/src/acme orders.cs b/src/acme orders.cs", "b/src/acme orders.cs\t", "src/acme orders.cs" },
         { "\"a/src/acme\\ttab.cs\" \"b/src/acme\\ttab.cs\"", "\"b/src/acme\\ttab.cs\"", "src/acme\ttab.cs" },
         { "\"a/src/acme\\\"q.cs\" \"b/src/acme\\\"q.cs\"", "\"b/src/acme\\\"q.cs\"", "src/acme\"q.cs" },
-        // A backslash is decoded, then read as a folder separator like every path the host reads.
-        { "\"a/src/acme\\\\b.cs\" \"b/src/acme\\\\b.cs\"", "\"b/src/acme\\\\b.cs\"", "src/acme/b.cs" },
+        // A backslash is decoded and stays part of the name: git separates folders with / only.
+        { "\"a/src/acme\\\\b.cs\" \"b/src/acme\\\\b.cs\"", "\"b/src/acme\\\\b.cs\"", "src/acme\\b.cs" },
         { "\"a/src/caf\\303\\251.cs\" \"b/src/caf\\303\\251.cs\"", "\"b/src/caf\\303\\251.cs\"", "src/café.cs" },
         // A CRLF diff: the carriage return is not part of the name.
         { "\"a/src/caf\\303\\251.cs\" \"b/src/caf\\303\\251.cs\"\r", "\"b/src/caf\\303\\251.cs\"\r", "src/café.cs" },
