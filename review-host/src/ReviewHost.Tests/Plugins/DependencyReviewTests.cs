@@ -638,4 +638,286 @@ public class DependencyReviewTests : IDisposable
         Assert.Equal(DependencyReviewSkill.RuleName, plugin.Name);
         Assert.Empty(plugin.Run(new ReviewContext { RepoRoot = Repo() }));
     }
+
+    [Fact]
+    public void LicenceChange_WithTheSameVersion_IsListed_AndCheckedLikeAVersionChange()
+    {
+        var repo = Repo();
+        Write(repo, "package-lock.json", NpmLock(("acme-swap", "1.0.0", "GPL-3.0-only"), ("acme-same", "2.0.0", "MIT")));
+        var baseFiles = new Dictionary<string, string> { ["package-lock.json"] = NpmLock(("acme-swap", "1.0.0", "MIT"), ("acme-same", "2.0.0", "MIT")) };
+
+        var findings = Skill(baseFiles).Evaluate(Context(Policy(On + "  deniedLicences: [GPL-3.0-only]\n"), repo, "package-lock.json"));
+
+        var summary = Assert.Single(findings, f => f.Id == DependencyReviewSkill.ChangesId);
+        Assert.Contains("1 licence changed", summary.Message);
+        Assert.Contains("Licence changed: acme-swap 1.0.0 from MIT to GPL-3.0-only.", summary.Message);
+        Assert.DoesNotContain("acme-same", summary.Message);
+        var denied = Assert.Single(findings, f => f.Id == DependencyReviewSkill.DeniedLicenceId);
+        Assert.Contains("acme-swap", denied.Message);
+        Assert.NotNull(denied.Line);
+    }
+
+    [Theory]
+    [InlineData(null, "MIT", true)]     // a licence given where none was
+    [InlineData("MIT", null, true)]     // the licence dropped
+    [InlineData("MIT", "mit", true)]    // the text differs, so it is listed; the check reads both as MIT
+    [InlineData("MIT", "MIT", false)]   // near miss: nothing changed
+    public void LicenceChange_IsFoundByTheLicenceText(string? before, string? after, bool listed)
+    {
+        var a = new DependencyReviewSkill.PackageState("acme", new SortedSet<string>(["1.0.0"]), before, null);
+        var b = new DependencyReviewSkill.PackageState("acme", new SortedSet<string>(["1.0.0"]), after, null);
+        var changes = DependencyReviewSkill.Compare(new Dictionary<string, DependencyReviewSkill.PackageState> { ["acme"] = a }, new Dictionary<string, DependencyReviewSkill.PackageState> { ["acme"] = b });
+        Assert.Equal(listed, changes.Count == 1);
+        if (listed)
+            Assert.Equal("LicenceChanged", changes[0].Kind.ToString());
+    }
+
+    [Fact]
+    public void VersionAndLicenceBothChanged_IsAVersionChange()
+    {
+        var a = new DependencyReviewSkill.PackageState("acme", new SortedSet<string>(["1.0.0"]), "MIT", null);
+        var b = new DependencyReviewSkill.PackageState("acme", new SortedSet<string>(["1.1.0"]), "GPL-3.0-only", null);
+        var change = Assert.Single(DependencyReviewSkill.Compare(new Dictionary<string, DependencyReviewSkill.PackageState> { ["acme"] = a }, new Dictionary<string, DependencyReviewSkill.PackageState> { ["acme"] = b }));
+        Assert.Equal("Upgraded", change.Kind.ToString());
+    }
+
+    /// <summary>A base reader that refuses every path, as <see cref="TemplatePaths.Check"/> refuses an unsafe one.</summary>
+    private sealed class RefusingBaseReader : IBaseCommitReader
+    {
+        public BaseFileResult Read(string path) => new(BaseFileStatus.Refused, RefusalReason: "it is under .github/workflows/");
+    }
+
+    [Fact]
+    public void RefusedBasePath_SaysThePathWasRefused_NotThatTheBaseCommitIsMissing()
+    {
+        var repo = Repo();
+        Write(repo, "package-lock.json", NpmLock(("acme-denied", "1.0.0", "MIT")));
+        var context = Context(Policy(On + "  deniedPackages: [acme-denied]\n"), repo, "package-lock.json");
+
+        var findings = new DependencyReviewSkill(_ => new RefusingBaseReader()).Evaluate(context);
+
+        Assert.Single(findings, f => f.Id == DependencyReviewSkill.DeniedPackageId);
+        var note = Assert.Single(context.Limits.Snapshot());
+        Assert.Contains("does not read a file at this path from git (it is under .github/workflows/)", note.Detail);
+        Assert.DoesNotContain("base commit is not in the checkout", note.Detail);
+        Assert.DoesNotContain("fetch-depth", note.Detail);
+    }
+
+    [Fact]
+    public void GitBaseCommitReader_RefusesAnUnsafePath_BeforeGitRuns()
+    {
+        var reader = new GitBaseCommitReader(Repo(), new string('a', 40), DependencyReviewSkill.MaxLockfileBytes);
+        var refused = reader.Read(".github/workflows/package-lock.json");
+        Assert.Equal(BaseFileStatus.Refused, refused.Status);
+        Assert.False(string.IsNullOrEmpty(refused.RefusalReason));
+        Assert.NotEqual(BaseFileStatus.Refused, reader.Read("web/package-lock.json").Status); // near miss: a safe path goes to git
+    }
+
+    [Theory]
+    [InlineData("acme_http-2.0.0-py3-none-any.whl")]
+    [InlineData("acme_http-2.0.0-py3-none-any.whl ; python_version >= \"3.9\"")]
+    [InlineData("acme-json-1.0.tar.gz")]
+    [InlineData("ACME_HTTP-2.0.0-PY3-NONE-ANY.WHL")]
+    [InlineData("C:\\wheels\\acme_http-2.0.0-py3-none-any.whl")]
+    [InlineData("C:/wheels/acme_http.whl")]
+    [InlineData("D:acme_http.whl")]
+    [InlineData("wheels/acme_http-2.0.0-py3-none-any.whl")]
+    [InlineData("vendor\\acme-json")]
+    [InlineData("acme_http-1.0-py3-none-any.whl[extra]")]                 // pip removes a trailing [extras] before it looks at the ending
+    [InlineData("acme-json-1.0.tar.gz[socks,tls] ; python_version >= \"3.9\"")]
+    [InlineData("acme_http-1.0-py3-none-any.whl[socks, http2]")]             // a space inside the brackets does not end the first word
+    [InlineData("acme_http-1.0-py3-none-any.whl[socks, http2] ; python_version >= \"3.9\"")]
+    [InlineData("acme_http-1.0-py3-none-any.whl ; python_version == \"3.9\"")]  // a "=" in the marker is not a version specifier
+    [InlineData("wheels/acme_http.whl ==1.0")]                               // a path stays a file, whatever follows it
+    public void Requirements_AFileOrWindowsPath_IsNotAPackage(string line)
+    {
+        var read = DependencyLockfiles.Read(LockfileKind.PipRequirements, line + "\nacme-kept==1.0\n");
+        Assert.Equal(["acme-kept"], read.Packages.Select(p => p.Name));
+    }
+
+    [Theory]
+    [InlineData("acme.whl-tools==1.0", "acme.whl-tools")]               // the ending is inside the name, not at its end
+    [InlineData("acme-zip==1.0", "acme-zip")]                           // a word, not an archive ending
+    [InlineData("acme-wheel>=2.0 ; sys_platform == \"win32\"", "acme-wheel")]
+    [InlineData("acme-http==1.0 ; platform_release == \"5/x\"", "acme-http")] // a slash in a marker, after the first word
+    [InlineData("c-acme==1.0", "c-acme")]                              // a one-letter start without a colon
+    [InlineData("acme-http[whl]==1.0", "acme-http")]                     // the extras are not at the end of the first word
+    [InlineData("acme.whl-tools[extra]==1.0", "acme.whl-tools")]         // without its extras, the name still does not end in .whl
+    public void Requirements_NearMissesOfAFile_AreStillPackages(string line, string name)
+    {
+        Assert.Equal([name], DependencyLockfiles.Read(LockfileKind.PipRequirements, line + "\n").Packages.Select(p => p.Name));
+    }
+
+    // pip reads these as the registry package acme.zip or acme.tar, so they are packages, not files.
+    [Theory]
+    [InlineData("acme.zip ==1.0", "acme.zip", "1.0")]
+    [InlineData("acme.zip==1.0", "acme.zip", "1.0")]
+    [InlineData("acme.tar >=2", "acme.tar", ">=2")]
+    [InlineData("acme.zip\t~=1.0", "acme.zip", "~=1.0")]
+    [InlineData("acme.zip [extra]==1.0", "acme.zip", "1.0")]
+    [InlineData("acme.whl != 1.0 ; python_version >= \"3.9\"", "acme.whl", "!=1.0")]
+    public void Requirements_AnArchiveEndingFollowedByAVersionSpecifier_IsAPackage(string line, string name, string version)
+    {
+        var package = Assert.Single(DependencyLockfiles.Read(LockfileKind.PipRequirements, line + "\n").Packages);
+        Assert.Equal(name, package.Name);
+        Assert.Equal(version, package.Version);
+    }
+
+    [Theory]
+    [InlineData("{ registry = \"https://repo.example.invalid/editable/simple\" }", true)]
+    [InlineData("{ registry = \"https://repo.example.invalid/simple?virtual=1\" }", true)]
+    [InlineData("{ git = \"https://example.invalid/acme.git?rev=editable = x\" }", true)]
+    [InlineData("{ url = 'https://example.invalid/virtual = 1/acme.whl' }", true)]
+    [InlineData("{ git = \"https://example.invalid/acme.git\", subdirectory = { editable = \".\" } }", true)]
+    [InlineData("{ editable-path = \".\" }", true)]
+    [InlineData("{ editable = \".\" }", false)]
+    [InlineData("{ virtual = \".\" }", false)]
+    [InlineData("{ \"editable\" = \".\" }", false)]
+    [InlineData("{ registry = \"https://example.invalid/simple\", virtual = \".\" }", false)]
+    public void Uv_EditableAndVirtual_AreMatchedOnTheKeyOfTheSourceTable(string source, bool isPackage)
+    {
+        var read = DependencyLockfiles.Read(LockfileKind.UvLock, $"version = 1\n\n[[package]]\nname = \"acme-http\"\nversion = \"1.0.0\"\nsource = {source}\n");
+        Assert.True(read.Ok);
+        Assert.Equal(isPackage, read.Packages.Count == 1);
+    }
+
+    [Fact]
+    public void Uv_InlineTableKeys_StepOverValues()
+    {
+        Assert.Equal(["registry"], DependencyLockfiles.InlineTableKeys("{ registry = \"https://x.invalid/a,editable=b\" }"));
+        Assert.Equal(["git", "sub"], DependencyLockfiles.InlineTableKeys("{ git = \"x\", sub = { editable = \".\", virtual = [1, 2] } }"));
+        Assert.Empty(DependencyLockfiles.InlineTableKeys("\"editable = 1\""));
+        Assert.Equal(["registry"], DependencyLockfiles.InlineTableKeys("{ registry = \"x\" } # , editable = 1"));
+        Assert.Equal(["a", "c"], DependencyLockfiles.InlineTableKeys("{ a = [1, { b = 2 }], c = 'x, y' }"));
+        Assert.Equal(["acme.editable"], DependencyLockfiles.InlineTableKeys("{ acme . 'editable' = 1 }"));
+        Assert.Equal(["a"], DependencyLockfiles.InlineTableKeys("{ a = \"x\\\", editable = 1\" }"));  // an escaped quote does not end the value
+        Assert.Empty(DependencyLockfiles.InlineTableKeys("{ \"editable = 1 }"));                   // a quoted key that is not closed
+        Assert.Empty(DependencyLockfiles.InlineTableKeys("{ editable }"));                          // a key with no "="
+    }
+
+    [Theory]
+    [InlineData("\"license\": \"UNLICENSED\"", "UNLICENSED")]
+    [InlineData("\"licenses\": [{ \"type\": \"MIT\" }]", "MIT")]
+    [InlineData("\"licenses\": [{ \"type\": \"MIT\" }, { \"type\": \"GPL-3.0-only\" }]", "(MIT) AND (GPL-3.0-only)")]
+    [InlineData("\"licenses\": [\"MIT\", \"MIT\"]", "MIT")]
+    [InlineData("\"licenses\": { \"type\": \"ISC\" }", "ISC")]
+    [InlineData("\"license\": [\"Apache-2.0\", { \"type\": \"MIT OR ISC\" }]", "(Apache-2.0) AND (MIT OR ISC)")]
+    [InlineData("\"license\": \"MIT\", \"licenses\": [{ \"type\": \"GPL-3.0-only\" }]", "MIT")]
+    [InlineData("\"licenses\": [{ \"url\": \"https://example.invalid\" }, 3]", null)]
+    [InlineData("\"licenses\": []", null)]
+    [InlineData("\"license\": \"  \", \"licenses\": [\"GPL-3.0-only\"]", "GPL-3.0-only")]               // a blank license falls back to licenses
+    [InlineData("\"license\": { \"type\": \" \" }, \"licenses\": [\"GPL-3.0-only\"]", "GPL-3.0-only")]
+    [InlineData("\"license\": \" MIT \"", "MIT")]                                                       // trimmed
+    [InlineData("\"license\": \"\\t\"", null)]
+    public void Npm_LicenceIsReadFromLicenseOrTheOldLicensesArray(string property, string? expected)
+    {
+        var read = DependencyLockfiles.Read(LockfileKind.NpmPackageLock, NpmEntry(property));
+        Assert.True(read.Ok);
+        Assert.Equal(expected, Assert.Single(read.Packages).Licence);
+    }
+
+    private static string NpmEntry(string property, string name = "acme-x") =>
+        "{\n  \"lockfileVersion\": 3,\n  \"packages\": {\n    \"node_modules/" + name + "\": { \"version\": \"1.0.0\", " + property + " }\n  }\n}\n";
+
+    [Theory]
+    [InlineData("\"licenses\": [\"GPL-3.0-only\", \"SEE LICENSE IN LICENSE.md\"]", new[] { "GPL-3.0-only", "SEE LICENSE IN LICENSE.md" })]
+    [InlineData("\"licenses\": [{ \"type\": \"MIT\" }, \" \", { \"type\": \" ISC \" }]", new[] { "MIT", "ISC" })]
+    [InlineData("\"license\": \"MIT AND UNLICENSED\"", new[] { "MIT AND UNLICENSED" })]                 // one expression stays one item
+    [InlineData("\"license\": \" \"", new string[0])]
+    public void Npm_EachItemOfALicenceList_IsKeptApart(string property, string[] expected)
+    {
+        Assert.Equal(expected, Assert.Single(DependencyLockfiles.Read(LockfileKind.NpmPackageLock, NpmEntry(property)).Packages).Licences);
+    }
+
+    // A denied licence in npm's old list is reported whatever stands beside it: an item that cannot be read, UNLICENSED, or an allowed licence,
+    // under a deny-only, an allow-only and a combined policy.
+    [Theory]
+    [InlineData("SEE LICENSE IN LICENSE.md", "  deniedLicences: [GPL-3.0-only]\n", "DependencyReview-DeniedLicence")]
+    [InlineData("UNLICENSED", "  deniedLicences: [GPL-3.0-only]\n", "DependencyReview-DeniedLicence")]
+    [InlineData("MIT", "  deniedLicences: [GPL-3.0-only]\n", "DependencyReview-DeniedLicence")]
+    [InlineData("SEE LICENSE IN LICENSE.md", "  allowedLicences: [MIT]\n", "DependencyReview-LicenceNotAllowed")]
+    [InlineData("UNLICENSED", "  allowedLicences: [MIT]\n", "DependencyReview-LicenceNotAllowed")]
+    [InlineData("MIT", "  allowedLicences: [MIT]\n", "DependencyReview-LicenceNotAllowed")]
+    [InlineData("SEE LICENSE IN LICENSE.md", "  allowedLicences: [MIT]\n  deniedLicences: [GPL-3.0-only]\n", "DependencyReview-DeniedLicence")]
+    [InlineData("UNLICENSED", "  allowedLicences: [MIT, UNLICENSED]\n  deniedLicences: [GPL-3.0-only]\n", "DependencyReview-DeniedLicence")]
+    [InlineData("MIT", "  allowedLicences: [MIT]\n  deniedLicences: [GPL-3.0-only]\n", "DependencyReview-DeniedLicence")]
+    public void Npm_DeniedItemOfALicenceList_IsNotHiddenByItsNeighbour(string neighbour, string lists, string expectedId)
+    {
+        var repo = Repo();
+        Write(repo, "package-lock.json", NpmEntry($"\"licenses\": [\"{neighbour}\", \"GPL-3.0-only\"]", "acme-old"));
+        var findings = Skill().Evaluate(Context(Policy(On + lists), repo, "package-lock.json"));
+        var finding = Assert.Single(findings, f => f.Id == expectedId);
+        Assert.Contains("acme-old", finding.Message);
+        Assert.Contains("'GPL-3.0-only'", finding.Message);
+    }
+
+    [Theory]
+    [InlineData("  deniedLicences: [GPL-3.0-only]\n", null)]                                     // near miss: no denied item, nothing to report
+    [InlineData("  allowedLicences: [MIT]\n", "DependencyReview-UnknownLicence")]
+    public void Npm_LicenceListOfAnUnreadableItemAndAnAllowedOne_IsNotDenied(string lists, string? expectedId)
+    {
+        var repo = Repo();
+        Write(repo, "package-lock.json", NpmEntry("\"licenses\": [\"MIT\", \"SEE LICENSE IN LICENSE.md\"]", "acme-old"));
+        var findings = Skill().Evaluate(Context(Policy(On + lists), repo, "package-lock.json"));
+        Assert.DoesNotContain(findings, f => f.Id is DependencyReviewSkill.DeniedLicenceId or DependencyReviewSkill.LicenceNotAllowedId);
+        if (expectedId == null)
+            Assert.DoesNotContain(findings, f => f.Id == DependencyReviewSkill.UnknownLicenceId);
+        else
+            Assert.Single(findings, f => f.Id == expectedId);
+    }
+
+    [Fact]
+    public void Npm_UnlicensedInsideOneLicenseExpression_StaysUnreadable()
+    {
+        var repo = Repo();
+        Write(repo, "package-lock.json", NpmEntry("\"license\": \"GPL-3.0-only AND UNLICENSED\"", "acme-old"));
+        var findings = Skill().Evaluate(Context(Policy(On + "  allowedLicences: [MIT]\n  deniedLicences: [GPL-3.0-only]\n"), repo, "package-lock.json"));
+        Assert.DoesNotContain(findings, f => f.Id == DependencyReviewSkill.DeniedLicenceId);
+        Assert.Contains("acme-old", Assert.Single(findings, f => f.Id == DependencyReviewSkill.UnknownLicenceId).Message);
+    }
+
+    [Fact]
+    public void Npm_OldLicensesArray_WithADeniedLicence_IsReported()
+    {
+        var repo = Repo();
+        Write(repo, "package-lock.json", "{\n  \"lockfileVersion\": 3,\n  \"packages\": {\n    \"node_modules/acme-old\": { \"version\": \"1.0.0\", \"licenses\": [{ \"type\": \"MIT\" }, { \"type\": \"GPL-3.0-only\" }] }\n  }\n}\n");
+        var findings = Skill().Evaluate(Context(Policy(On + "  deniedLicences: [GPL-3.0-only]\n"), repo, "package-lock.json"));
+        Assert.Contains("acme-old", Assert.Single(findings, f => f.Id == DependencyReviewSkill.DeniedLicenceId).Message);
+    }
+
+    [Theory]
+    [InlineData(new string[0], new string[0], LicenceVerdict.Allowed)]                    // no lists: nothing is checked
+    [InlineData(new string[0], new[] { "GPL-3.0-only" }, LicenceVerdict.NotAllowed)]       // any list: it grants no licence
+    [InlineData(new[] { "MIT" }, new string[0], LicenceVerdict.NotAllowed)]
+    [InlineData(new[] { "MIT", "unlicensed" }, new string[0], LicenceVerdict.Allowed)]     // allowed by name, letter case ignored
+    [InlineData(new[] { "UNLICENSED" }, new[] { "UNLICENSED" }, LicenceVerdict.Denied)]
+    public void Unlicensed_IsNotAllowed_UnlessTheAllowedListNamesIt(string[] allowed, string[] denied, LicenceVerdict expected)
+    {
+        Assert.Equal(expected, new LicencePolicy(allowed, denied).Check("UNLICENSED"));
+    }
+
+    [Theory]
+    [InlineData("Unlicense", LicenceVerdict.Allowed)]          // near miss: the SPDX public-domain licence
+    [InlineData("UNLICENCED", LicenceVerdict.Allowed)]         // near miss: not npm's word, read as an identifier
+    [InlineData("MIT OR UNLICENSED", LicenceVerdict.Unreadable)]
+    [InlineData(" unlicensed ", LicenceVerdict.NotAllowed)]
+    public void Unlicensed_NearMisses(string licence, LicenceVerdict expected)
+    {
+        Assert.Equal(expected, new LicencePolicy([], ["GPL-3.0-only"]).Check(licence));
+    }
+
+    [Fact]
+    public void Unlicensed_Finding_SaysWhatItMeans()
+    {
+        var repo = Repo();
+        Write(repo, "package-lock.json", NpmLock(("acme-private", "1.0.0", "UNLICENSED"), ("acme-ok", "1.0.0", "MIT")));
+        var findings = Skill().Evaluate(Context(Policy(On + "  allowedLicences: [MIT]\n"), repo, "package-lock.json"));
+        var finding = Assert.Single(findings, f => f.Id == DependencyReviewSkill.LicenceNotAllowedId);
+        Assert.Contains("acme-private", finding.Message);
+        Assert.Contains("grants no licence to use it", finding.Message);
+        Assert.Contains("add UNLICENSED to dependencyReview.allowedLicences together with every other licence you approve", finding.Suggestion);
+        Assert.Contains("such as MIT, not allowed", finding.Suggestion);
+        Assert.Contains("policy suppression with rule DependencyReview", finding.Suggestion);
+        Assert.Contains("every dependency review finding in the lockfile", finding.Suggestion);
+    }
 }

@@ -23,7 +23,8 @@ public enum LicenceVerdict
 /// A choice (<c>A OR B</c>) is as good as its best side, because the user may pick either licence; a combination (<c>A AND B</c>) is as bad as its worst
 /// side, because both apply. <c>A WITH exception</c> is checked as <c>A</c>. Identifiers are matched exactly, letter case ignored, so
 /// <c>GPL-3.0-only</c> and <c>GPL-3.0-or-later</c> are different entries. Deprecated GNU identifiers are read as their current form first
-/// (see <see cref="Canonical"/>), in the lockfile and in the policy lists alike.
+/// (see <see cref="Canonical"/>), in the lockfile and in the policy lists alike. npm's <see cref="Unlicensed"/> is not a licence but the owner's word that
+/// no licence is granted, so it is never allowed by default (see <see cref="Check"/>).
 /// </summary>
 public sealed class LicencePolicy
 {
@@ -32,6 +33,12 @@ public sealed class LicencePolicy
 
     /// <summary>Deepest bracket nesting read. Real expressions use one or two levels; the cap keeps a crafted value from recursing without end.</summary>
     public const int MaxNesting = 8;
+
+    /// <summary>
+    /// npm's value for a package whose owner grants nobody a licence to use it (all rights reserved), written alone as <c>"license": "UNLICENSED"</c>.
+    /// It is not the SPDX licence <c>Unlicense</c>, which puts code in the public domain.
+    /// </summary>
+    public const string Unlicensed = "UNLICENSED";
 
     private readonly HashSet<string> _allowed;
     private readonly HashSet<string> _denied;
@@ -49,15 +56,28 @@ public sealed class LicencePolicy
     /// <summary>True when the policy has any licence list at all.</summary>
     public bool IsEmpty => _allowed.Count == 0 && _denied.Count == 0;
 
-    /// <summary>The verdict for <paramref name="licence"/>, the text a lockfile gives (null when it gives none).</summary>
+    /// <summary>True when <paramref name="licence"/> is npm's <see cref="Unlicensed"/> on its own, letter case ignored.</summary>
+    public static bool IsUnlicensed(string? licence) => string.Equals(licence?.Trim(), Unlicensed, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The verdict for <paramref name="licence"/>, the text a lockfile gives (null when it gives none). <see cref="Unlicensed"/> on its own is denied when the
+    /// denied list names it and allowed when the allowed list names it; otherwise it is allowed only when the policy has no licence list at all, and not
+    /// allowed when it has either list, because it grants no right to use the package. Inside an expression it is unreadable, as npm writes it only alone.
+    /// </summary>
     public LicenceVerdict Check(string? licence)
     {
         if (string.IsNullOrWhiteSpace(licence))
             return LicenceVerdict.Unknown;
         if (licence.Length > MaxExpressionLength)
             return LicenceVerdict.Unreadable;
+        if (IsUnlicensed(licence))
+        {
+            if (_denied.Contains(Unlicensed))
+                return LicenceVerdict.Denied;
+            return _allowed.Contains(Unlicensed) || IsEmpty ? LicenceVerdict.Allowed : LicenceVerdict.NotAllowed;
+        }
         var tokens = Tokenise(licence);
-        if (tokens == null)
+        if (tokens == null || tokens.Any(IsUnlicensed))
             return LicenceVerdict.Unreadable;
         var position = 0;
         var verdict = ParseOr(tokens, ref position, 0);

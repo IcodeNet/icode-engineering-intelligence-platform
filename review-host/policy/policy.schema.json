@@ -154,9 +154,9 @@
       "type": "object",
       "properties": {
         "enabled": {"type": ["boolean", "integer", "string"]},
-        "severity": {"description": "Info, Minor, Major or Blocker (by name, case-insensitive) for a denied package, a denied licence or a licence outside allowedLicences. Default Major.", "type": "string"},
+        "severity": {"description": "Info, Minor, Major or Blocker (by name, case-insensitive) for a denied package, a denied licence or a licence outside allowedLicences (which includes npm's UNLICENSED, no licence granted, whenever allowedLicences or deniedLicences is set and allowedLicences does not name it). Default Major.", "type": "string"},
         "unknownLicenceSeverity": {"description": "Info, Minor, Major or Blocker (by name, case-insensitive) for the finding that lists packages whose licence the lockfile does not give, when allowedLicences is set. Default Info.", "type": "string"},
-        "allowedLicences": {"description": "SPDX licence identifiers that are allowed, for example MIT or Apache-2.0. Case-insensitive. Empty (default): every licence that is not denied is allowed, and unknown licences are not reported.", "type": "array", "items": {"type": "string"}},
+        "allowedLicences": {"description": "SPDX licence identifiers that are allowed, for example MIT or Apache-2.0. Case-insensitive. Empty (default): every licence that is not denied is allowed, except npm's UNLICENSED (no licence granted) when deniedLicences is set, and unknown licences are not reported.", "type": "array", "items": {"type": "string"}},
         "deniedLicences": {"description": "SPDX licence identifiers that are denied, for example GPL-3.0-only. Case-insensitive. Default: none.", "type": "array", "items": {"type": "string"}},
         "deniedPackages": {"description": "Package names that are denied: a bare name for any ecosystem, or npm:, nuget: or pip: before the name for one ecosystem. Case-insensitive. Default: none.", "type": "array", "items": {"type": "string"}},
         "exclude": {"description": "Globs of lockfiles that are not read, for example test fixtures. Default: none.", "type": "array", "items": {"type": "string"}}

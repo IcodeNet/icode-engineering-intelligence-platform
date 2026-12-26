@@ -158,9 +158,9 @@ changedLineCoverage:
 # lockfile (npm lockfiles carry some; the others carry none); a licence the lockfile does not give is "unknown". Nothing is fetched.
 dependencyReview:
   enabled: false
-  severity: Major                 # a denied package, a denied licence, or a licence outside allowedLicences
+  severity: Major                 # a denied package, a denied licence, or a licence outside allowedLicences (npm's UNLICENSED too, when any licence list is set)
   unknownLicenceSeverity: Info    # the list of packages with an unknown licence, reported only when allowedLicences is set
-  allowedLicences: []             # SPDX identifiers, for example [MIT, Apache-2.0]; empty: any licence that is not denied
+  allowedLicences: []             # SPDX identifiers, for example [MIT, Apache-2.0]; empty: any licence that is not denied, except npm's UNLICENSED when deniedLicences is set
   deniedLicences: []              # SPDX identifiers, for example [GPL-3.0-only, AGPL-3.0-only]
   deniedPackages: []              # names, for example [left-pad] for any ecosystem or [npm:left-pad] for one
   exclude: []                     # globs of lockfiles not to read, for example "test/fixtures/**"

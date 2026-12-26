@@ -184,10 +184,10 @@ def s_files_touched(signals):
             if lines:
                 text += f" ({plural(lines, 'line')})"
     if "PrRisk-DeletesUnderPath" in signals:
-        prefix = code(next(iter(re.findall(r"deletes files under '(.*)'\.", message("PrRisk-DeletesUnderPath"))), ""))
-        deletes = f"deletes files under {prefix}" if prefix else "deletes files under a sensitive path"
+        prefix = code(next(iter(re.findall(r"(?:deletes files under|deletes or moves files out of) '(.*)'\.", message("PrRisk-DeletesUnderPath"))), ""))
+        deletes = f"deletes or moves files out of {prefix}" if prefix else "deletes or moves files out of a sensitive path"
         text = f"{text} and {deletes}" if text else f"It {deletes}"
-        return text + ".", prefix or "the deleted files"
+        return text + ".", prefix or "the deleted or moved files"
     return text + ".", "the scope of the change"
 
 def s_hotspot(signals):
@@ -211,7 +211,7 @@ def s_unknowns(signals):
     if "Critical path(s) touched" in msg:
         return (f"It touches the critical path {path}." if path else "It touches a critical path."), path or "the critical paths"
     if "Sensitive deletes under" in msg:
-        return "It deletes files under a sensitive path.", "the deleted files"
+        return "It deletes or moves files out of a sensitive path.", "the deleted or moved files"
     return (f"{path} changes without a test change." if path else "Source code changes without a test change."), path or "the untested source changes"
 
 def s_blast(signals):
