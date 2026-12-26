@@ -191,22 +191,38 @@ public static class DependencyLockfiles
         var result = new List<LockedPackage>();
         foreach (var entry in packages.EnumerateObject())
         {
-            var marker = entry.Name.LastIndexOf("node_modules/", StringComparison.Ordinal);
-            if (marker < 0 || entry.Value.ValueKind != JsonValueKind.Object)
-                continue;
-            if (entry.Value.TryGetProperty("link", out var link) && link.ValueKind == JsonValueKind.True)
-                continue;
-            var name = entry.Name[(marker + "node_modules/".Length)..];
-            if (name.Length == 0)
+            if (NpmPackageName(entry) is not { } name)
                 continue;
             if (result.Count >= MaxPackagesPerLockfile)
                 return new LockfileRead(result, Truncated: true);
-            var version = entry.Value.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
             var licences = NpmLicences(entry.Value);
-            result.Add(new LockedPackage(name, version.Length == 0 ? "unknown" : version, JoinLicences(licences), lines.TryGetValue(entry.Name, out var line) ? line : null) { Licences = licences });
+            result.Add(new LockedPackage(name, VersionOf(entry.Value, "version"), JoinLicences(licences), LineOf(lines, entry.Name)) { Licences = licences });
         }
         return new LockfileRead(result);
     }
+
+    // The package name of an npm packages entry: the part of its key after the last "node_modules/". Null for the root entry, a workspace
+    // folder, a link ("link": true), an entry that is not an object, or an empty name.
+    private static string? NpmPackageName(JsonProperty entry)
+    {
+        var marker = entry.Name.LastIndexOf("node_modules/", StringComparison.Ordinal);
+        if (marker < 0 || entry.Value.ValueKind != JsonValueKind.Object)
+            return null;
+        if (entry.Value.TryGetProperty("link", out var link) && link.ValueKind == JsonValueKind.True)
+            return null;
+        var name = entry.Name[(marker + "node_modules/".Length)..];
+        return name.Length == 0 ? null : name;
+    }
+
+    // The text of a version property of a JSON object, or "unknown" when it is missing, not text or empty.
+    private static string VersionOf(JsonElement entry, string property)
+    {
+        var version = entry.TryGetProperty(property, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+        return version.Length == 0 ? "unknown" : version;
+    }
+
+    // The line of a key that KeyLines found, or null when it found none.
+    private static int? LineOf(Dictionary<string, int> lines, string key) => lines.TryGetValue(key, out var line) ? line : null;
 
     /// <summary>
     /// The licences of an npm entry: <c>license</c> when it gives one, otherwise the old <c>licenses</c> property. Each may be text, an old-style object
@@ -268,25 +284,25 @@ public static class DependencyLockfiles
             return LockfileRead.Failed("it has no dependencies map");
         var lines = KeyLines(text, _ => true);
         var result = new List<LockedPackage>();
-        foreach (var framework in frameworks.EnumerateObject())
+        var entries = frameworks.EnumerateObject()
+            .Where(framework => framework.Value.ValueKind == JsonValueKind.Object)
+            .SelectMany(framework => framework.Value.EnumerateObject());
+        foreach (var package in entries)
         {
-            if (framework.Value.ValueKind != JsonValueKind.Object)
+            if (!IsNuGetPackage(package.Value))
                 continue;
-            foreach (var package in framework.Value.EnumerateObject())
-            {
-                if (package.Value.ValueKind != JsonValueKind.Object)
-                    continue;
-                if (package.Value.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String
-                    && string.Equals(type.GetString(), "Project", StringComparison.OrdinalIgnoreCase))
-                    continue;
-                if (result.Count >= MaxPackagesPerLockfile)
-                    return new LockfileRead(result, Truncated: true);
-                var version = package.Value.TryGetProperty("resolved", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() ?? "" : "";
-                result.Add(new LockedPackage(package.Name, version.Length == 0 ? "unknown" : version, null, lines.TryGetValue(package.Name, out var line) ? line : null));
-            }
+            if (result.Count >= MaxPackagesPerLockfile)
+                return new LockfileRead(result, Truncated: true);
+            result.Add(new LockedPackage(package.Name, VersionOf(package.Value, "resolved"), null, LineOf(lines, package.Name)));
         }
         return new LockfileRead(result);
     }
+
+    // True for a NuGet lockfile entry that is a package: an object whose "type" is not "Project" (another project of the same solution).
+    private static bool IsNuGetPackage(JsonElement entry) =>
+        entry.ValueKind == JsonValueKind.Object
+        && !(entry.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String
+            && string.Equals(type.GetString(), "Project", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The first line of each JSON key that opens an object (<c>"key": {</c>), for the keys <paramref name="wanted"/> accepts. Lines are found by text, not by the parser.</summary>
     private static Dictionary<string, int> KeyLines(string text, Func<string, bool> wanted)
@@ -327,62 +343,101 @@ public static class DependencyLockfiles
         for (var i = 0; i < lines.Length; i++)
         {
             var start = i + 1;
-            var line = lines[i].TrimEnd('\r');
-            // pip carries a line that ends in a backslash on to the next line by removing the backslash, with no space added, but never
-            // carries a full-line comment, so a comment cannot hide the next requirement. The options after the requirement (such as the
-            // dozens of --hash values pip-compile writes, which may wrap) name no package, so they are cut off before the length is checked.
-            var physical = line;
-            if (physical.EndsWith('\\') && !physical.TrimStart().StartsWith('#'))
-            {
-                // Joined in a StringBuilder so a long run of short continuation lines costs linear time. Text past MaxJoinedLength is not
-                // kept, but its lines are still read as part of this requirement, so they cannot start requirements of their own.
-                var joined = new StringBuilder(line, 0, line.Length - 1, Math.Min(line.Length + 256, MaxJoinedLength));
-                var tooLong = false;
-                while (physical.EndsWith('\\') && !physical.TrimStart().StartsWith('#') && i + 1 < lines.Length)
-                {
-                    physical = lines[++i].TrimEnd('\r');
-                    var ends = physical.EndsWith('\\') && !physical.TrimStart().StartsWith('#');
-                    // pip puts a space before a comment line that ends a continuation, so the comment cannot run into the version.
-                    var piece = physical.TrimStart().StartsWith('#') ? " " + physical : ends ? physical[..^1] : physical;
-                    if (!tooLong && joined.Length + piece.Length <= MaxJoinedLength)
-                        joined.Append(piece);
-                    else
-                        tooLong = true;
-                }
-                line = tooLong ? new string(' ', MaxLineLength + 1) : joined.ToString(); // a too-long requirement is counted as skipped below
-            }
-            var options = OptionStart.Match(line);
-            if (options.Success)
-                line = line[..options.Index];
-            if (line.Length > MaxLineLength)
+            // The options after the requirement (such as the dozens of --hash values pip-compile writes, which may wrap) name no package, so
+            // they are cut off before the length is checked. A requirement too long to join is skipped and counted the same way.
+            var line = JoinContinuedLines(lines, ref i) is { } joined ? WithoutOptions(joined) : null;
+            if (line == null || line.Length > MaxLineLength)
             {
                 skipped++;
                 continue;
             }
-            var hash = line.IndexOf('#');
-            if (hash == 0 || (hash > 0 && char.IsWhiteSpace(line[hash - 1])))
-                line = line[..hash];
-            line = line.Trim();
-            if (line.Length == 0 || line[0] == '-' || line[0] == '.' || line[0] == '/' || line.Contains("://", StringComparison.Ordinal) || IsFileRequirement(line))
+            if (RequirementOf(line, start) is not { } package)
                 continue;
-            var match = Requirement.Match(line);
-            if (!match.Success)
-                continue;
-            var rest = match.Groups[3].Value;
-            var marker = rest.IndexOf(';');
-            if (marker >= 0)
-                rest = rest[..marker];
-            var option = rest.IndexOf(" --", StringComparison.Ordinal);
-            if (option >= 0)
-                rest = rest[..option];
-            rest = rest.Trim();
-            if (rest.StartsWith('@'))
-                continue; // name @ url: a direct reference, not a registry package
             if (result.Count >= MaxPackagesPerLockfile)
                 return new LockfileRead(result, Truncated: true);
-            result.Add(new LockedPackage(match.Groups[1].Value, PipVersion(rest), null, start));
+            result.Add(package);
         }
         return new LockfileRead(result, LongLinesSkipped: skipped);
+    }
+
+    /// <summary>
+    /// The requirement that starts on line <paramref name="i"/>, with its continued lines joined; on return <paramref name="i"/> is at its last line.
+    /// pip carries a line that ends in a backslash on to the next line by removing the backslash, with no space added, but never carries a
+    /// full-line comment, so a comment cannot hide the next requirement. Null when the joined text is longer than <see cref="MaxJoinedLength"/>.
+    /// </summary>
+    private static string? JoinContinuedLines(string[] lines, ref int i)
+    {
+        var line = lines[i].TrimEnd('\r');
+        if (!ContinuesOnNextLine(line))
+            return line;
+        // Joined in a StringBuilder so a long run of short continuation lines costs linear time. Text past MaxJoinedLength is not kept, but its
+        // lines are still read as part of this requirement, so they cannot start requirements of their own.
+        var joined = new StringBuilder(line, 0, line.Length - 1, Math.Min(line.Length + 256, MaxJoinedLength));
+        var tooLong = false;
+        var physical = line;
+        while (ContinuesOnNextLine(physical) && i + 1 < lines.Length)
+        {
+            physical = lines[++i].TrimEnd('\r');
+            var piece = ContinuationPiece(physical);
+            tooLong = tooLong || joined.Length + piece.Length > MaxJoinedLength;
+            if (!tooLong)
+                joined.Append(piece);
+        }
+        return tooLong ? null : joined.ToString();
+    }
+
+    // True when a requirements line ends in a backslash and is not a full-line comment, so pip carries it on to the next line.
+    private static bool ContinuesOnNextLine(string physical) => physical.EndsWith('\\') && !physical.TrimStart().StartsWith('#');
+
+    // The text a continuation line adds: without its trailing backslash when it carries on again, and with a space before a comment line,
+    // as pip puts one there so the comment cannot run into the version.
+    private static string ContinuationPiece(string physical)
+    {
+        if (physical.TrimStart().StartsWith('#'))
+            return " " + physical;
+        return ContinuesOnNextLine(physical) ? physical[..^1] : physical;
+    }
+
+    // A requirement line without its options: the text before the first white space followed by "--".
+    private static string WithoutOptions(string line)
+    {
+        var options = OptionStart.Match(line);
+        return options.Success ? line[..options.Index] : line;
+    }
+
+    // The registry package a requirement line (options already cut off) names, or null for a comment, a blank line, an option line, a URL, a
+    // local path, an archive file, a direct reference (name @ url) or text that is not a requirement.
+    private static LockedPackage? RequirementOf(string line, int start)
+    {
+        var hash = line.IndexOf('#');
+        if (hash == 0 || (hash > 0 && char.IsWhiteSpace(line[hash - 1])))
+            line = line[..hash];
+        line = line.Trim();
+        if (!MayNameRegistryPackage(line))
+            return null;
+        var match = Requirement.Match(line);
+        if (!match.Success)
+            return null;
+        var rest = SpecifierOf(match.Groups[3].Value);
+        if (rest.StartsWith('@'))
+            return null; // name @ url: a direct reference, not a registry package
+        return new LockedPackage(match.Groups[1].Value, PipVersion(rest), null, start);
+    }
+
+    // False for a blank line, an option line ("-r", "-e" and the like), a local path, a URL or an archive file, which name no registry package.
+    private static bool MayNameRegistryPackage(string line) =>
+        line.Length > 0 && line[0] != '-' && line[0] != '.' && line[0] != '/' && !line.Contains("://", StringComparison.Ordinal) && !IsFileRequirement(line);
+
+    // The version specifier of a requirement: the text after the name and extras, without an environment marker (";") or options.
+    private static string SpecifierOf(string rest)
+    {
+        var marker = rest.IndexOf(';');
+        if (marker >= 0)
+            rest = rest[..marker];
+        var option = rest.IndexOf(" --", StringComparison.Ordinal);
+        if (option >= 0)
+            rest = rest[..option];
+        return rest.Trim();
     }
 
     // The archive endings that make pip read a requirement as a file to install, not a package name (the same list as pip's).
@@ -465,93 +520,107 @@ public static class DependencyLockfiles
     /// </summary>
     private static LockfileRead ReadTomlPackages(string text)
     {
-        var result = new List<LockedPackage>();
-        string? name = null, version = null;
-        int? line = null;
-        var inPackage = false;
-        var local = false;
-
-        string? problem = null;
-        var packageStart = 0;
-
-        // Adds the package being read. False when the package cap is reached, or (with problem set) when a [[package]] table gave no name.
-        bool Flush()
-        {
-            if (inPackage && string.IsNullOrEmpty(name))
-            {
-                problem = $"the package table on line {packageStart} has no name that can be read";
-                return false;
-            }
-            if (inPackage && !local && !string.IsNullOrEmpty(name))
-            {
-                if (result.Count >= MaxPackagesPerLockfile)
-                    return false;
-                result.Add(new LockedPackage(name, string.IsNullOrEmpty(version) ? "unknown" : version, null, line));
-            }
-            name = version = null;
-            line = null;
-            local = false;
-            return true;
-        }
-
+        var reader = new TomlPackageReader();
         var number = 0;
-        var skipped = 0;
-        string? openString = null; // the closing delimiter (""" or ''') of a multi-line string being read
-        var arrayDepth = 0;        // how many brackets of a multi-line array value are still open
         foreach (var raw in text.Split('\n'))
         {
             number++;
-            var trimmed = raw.Trim();
+            if (reader.ReadLine(raw.Trim(), number) is { } stopped)
+                return stopped;
+        }
+        return reader.Finish();
+    }
+
+    /// <summary>
+    /// Reads the <c>[[package]]</c> tables of a Poetry or uv lockfile line by line, for <see cref="ReadTomlPackages"/>. It keeps the package being
+    /// read and whether a multi-line string or array value is open, so a line inside such a value is never read as a header or a key.
+    /// </summary>
+    private sealed class TomlPackageReader
+    {
+        private readonly List<LockedPackage> _result = [];
+        private string? _name, _version;
+        private int? _line;
+        private bool _inPackage;
+        private bool _local;
+        private string? _problem;
+        private int _packageStart;
+        private int _skipped;
+        private string? _openString; // the closing delimiter (""" or ''') of a multi-line string being read
+        private int _arrayDepth;     // how many brackets of a multi-line array value are still open
+
+        // Reads one trimmed line. Null to read on; otherwise the read stops with the result given (a failure, or the packages read up to the cap).
+        public LockfileRead? ReadLine(string trimmed, int number)
+        {
             if (trimmed.Length > MaxLineLength)
             {
-                skipped++;
-                continue;
+                _skipped++;
+                return null;
             }
-            // Lines inside a multi-line string or array are values, never headers.
-            if (openString != null)
-            {
-                if (HasClosingDelimiter(trimmed, openString))
-                    openString = null;
-                continue;
-            }
-            if (arrayDepth > 0)
-            {
-                arrayDepth = Math.Max(0, arrayDepth + BracketDelta(trimmed));
-                continue;
-            }
+            if (InsideMultiLineValue(trimmed))
+                return null;
             // Any other line that starts with "[" is a table header, such as [[package]], [ package.dependencies ] or ["package"."extras"].
-            // A header that is not well-formed fails the read, so the packages after it are not lost unnoticed.
             if (trimmed.StartsWith('['))
-            {
-                var header = TomlHeader.Match(trimmed);
-                if (!header.Success || header.Groups[1].Value.Length != header.Groups[3].Value.Length || header.Groups[2].Value.Contains('\\'))
-                    return LockfileRead.Failed($"line {number} is not a well-formed table header");
-                if (!Flush())
-                    return problem == null ? new LockfileRead(result, Truncated: true) : LockfileRead.Failed(problem);
-                inPackage = header.Groups[1].Value == "[[" && TomlKey(header.Groups[2].Value) == "package";
-                packageStart = number;
-                continue;
-            }
+                return ReadHeader(trimmed, number);
             // A comment line holds no key and opens nothing, whatever it says.
             if (trimmed.StartsWith('#'))
-                continue;
-            var assign = trimmed.IndexOf('=');
-            if (assign > 0)
+                return null;
+            TrackMultiLineValue(trimmed);
+            return _inPackage ? ReadPackageKey(trimmed, number) : null;
+        }
+
+        // The result after the last line: the packages read, or the reason the read failed.
+        public LockfileRead Finish() => Flush() ? new LockfileRead(_result, LongLinesSkipped: _skipped) : Stopped();
+
+        // True for a line inside a multi-line string or array, which is a value, never a header; the open string or array is tracked.
+        private bool InsideMultiLineValue(string trimmed)
+        {
+            if (_openString != null)
             {
-                var assigned = trimmed[(assign + 1)..].Trim();
-                foreach (var delimiter in new[] { "\"\"\"", "'''" })
-                {
-                    if (assigned.StartsWith(delimiter, StringComparison.Ordinal) && !HasClosingDelimiter(assigned[3..], delimiter))
-                        openString = delimiter;
-                }
-                if (openString == null)
-                    arrayDepth = Math.Max(0, BracketDelta(assigned));
+                if (HasClosingDelimiter(trimmed, _openString))
+                    _openString = null;
+                return true;
             }
-            if (!inPackage)
-                continue;
+            if (_arrayDepth == 0)
+                return false;
+            _arrayDepth = Math.Max(0, _arrayDepth + BracketDelta(trimmed));
+            return true;
+        }
+
+        // A table header. One that is not well-formed fails the read, so the packages after it are not lost unnoticed.
+        private LockfileRead? ReadHeader(string trimmed, int number)
+        {
+            var header = TomlHeader.Match(trimmed);
+            if (!header.Success || header.Groups[1].Value.Length != header.Groups[3].Value.Length || header.Groups[2].Value.Contains('\\'))
+                return LockfileRead.Failed($"line {number} is not a well-formed table header");
+            if (!Flush())
+                return Stopped();
+            _inPackage = header.Groups[1].Value == "[[" && TomlKey(header.Groups[2].Value) == "package";
+            _packageStart = number;
+            return null;
+        }
+
+        // Notes a key whose value opens a multi-line string or array, so the lines that follow are read as part of the value.
+        private void TrackMultiLineValue(string trimmed)
+        {
+            var assign = trimmed.IndexOf('=');
+            if (assign <= 0)
+                return;
+            var assigned = trimmed[(assign + 1)..].Trim();
+            foreach (var delimiter in new[] { "\"\"\"", "'''" })
+            {
+                if (assigned.StartsWith(delimiter, StringComparison.Ordinal) && !HasClosingDelimiter(assigned[3..], delimiter))
+                    _openString = delimiter;
+            }
+            if (_openString == null)
+                _arrayDepth = Math.Max(0, BracketDelta(assigned));
+        }
+
+        // A key of the package table being read: its name, version and source. An escaped key, name or version fails the read.
+        private LockfileRead? ReadPackageKey(string trimmed, int number)
+        {
             var equals = trimmed.IndexOf('=');
             if (equals <= 0)
-                continue;
+                return null;
             var rawKey = trimmed[..equals].Trim();
             if (rawKey.Contains('\\'))
                 return LockfileRead.Failed($"line {number} has an escaped key, which is not read");
@@ -561,21 +630,42 @@ public static class DependencyLockfiles
                 return LockfileRead.Failed($"line {number} has an escaped {key}, which is not read");
             switch (key)
             {
-                case "name" when name == null: // the first name of a package table is kept, so a later key cannot rename it
-                    name = TomlString(value);
-                    line = number;
+                case "name" when _name == null: // the first name of a package table is kept, so a later key cannot rename it
+                    _name = TomlString(value);
+                    _line = number;
                     break;
                 case "version":
-                    version = TomlString(value);
+                    _version = TomlString(value);
                     break;
                 case "source":
-                    local = InlineTableKeys(value).Any(k => k is "editable" or "virtual");
+                    _local = InlineTableKeys(value).Any(k => k is "editable" or "virtual");
                     break;
             }
+            return null;
         }
-        if (!Flush())
-            return problem == null ? new LockfileRead(result, Truncated: true) : LockfileRead.Failed(problem);
-        return new LockfileRead(result, LongLinesSkipped: skipped);
+
+        // Adds the package being read. False when the package cap is reached, or (with the problem set) when a [[package]] table gave no name.
+        private bool Flush()
+        {
+            if (_inPackage && string.IsNullOrEmpty(_name))
+            {
+                _problem = $"the package table on line {_packageStart} has no name that can be read";
+                return false;
+            }
+            if (_inPackage && !_local)
+            {
+                if (_result.Count >= MaxPackagesPerLockfile)
+                    return false;
+                _result.Add(new LockedPackage(_name!, string.IsNullOrEmpty(_version) ? "unknown" : _version, null, _line));
+            }
+            _name = _version = null;
+            _line = null;
+            _local = false;
+            return true;
+        }
+
+        // The result when Flush stops the read: a failure when a package table gave no name, otherwise the packages read up to the cap.
+        private LockfileRead Stopped() => _problem == null ? new LockfileRead(_result, Truncated: true) : LockfileRead.Failed(_problem);
     }
 
     /// <summary>

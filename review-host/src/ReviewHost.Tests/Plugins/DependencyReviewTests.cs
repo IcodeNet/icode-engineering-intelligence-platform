@@ -920,4 +920,111 @@ public class DependencyReviewTests : IDisposable
         Assert.Contains("policy suppression with rule DependencyReview", finding.Suggestion);
         Assert.Contains("every dependency review finding in the lockfile", finding.Suggestion);
     }
+
+    // The wording of each message feeds the finding fingerprints, so these tests pin it in full.
+    [Fact]
+    public void FindingMessages_ArePinnedWordForWord()
+    {
+        var repo = Repo();
+        Write(repo, "package-lock.json", NpmLock(("acme-bsd", "1.0.0", "BSD-3-Clause"), ("acme-denied", "1.0.0", "MIT"), ("acme-gpl", "2.0.0", "GPL-3.0-only"),
+            ("acme-none", "1.0.0", null), ("acme-private", "1.0.0", "UNLICENSED")));
+        var baseFiles = new Dictionary<string, string> { ["package-lock.json"] = NpmLock(("acme-gpl", "1.0.0", "GPL-3.0-only"), ("acme-gone", "1.0.0", "MIT")) };
+        var context = Context(Policy(On + "  deniedPackages: [acme-denied]\n  deniedLicences: [GPL-3.0-only]\n  allowedLicences: [MIT]\n"), repo, "package-lock.json");
+
+        var findings = Skill(baseFiles).Evaluate(context);
+
+        Assert.Equal(
+        [
+            (DependencyReviewSkill.ChangesId, "Dependency changes in the npm lockfile 'package-lock.json': 4 added, 1 removed, 1 upgraded. Added: acme-bsd 1.0.0, acme-denied 1.0.0, acme-none 1.0.0, acme-private 1.0.0. Removed: acme-gone 1.0.0. Upgraded: acme-gpl 1.0.0 to 2.0.0."),
+            (DependencyReviewSkill.UnknownLicenceId, "The npm lockfile 'package-lock.json' does not give a licence that can be read for 1 added or changed package(s), so they could not be checked against the allowed licence list: acme-none."),
+            (DependencyReviewSkill.LicenceNotAllowedId, "The package 'acme-bsd' (1.0.0) has the licence 'BSD-3-Clause', which is not on the allowed licence list of the policy (dependencyReview.allowedLicences)."),
+            (DependencyReviewSkill.DeniedPackageId, "The package 'acme-denied' (1.0.0) is on the denied package list of the policy (dependencyReview.deniedPackages)."),
+            (DependencyReviewSkill.LicenceNotAllowedId, "The package 'acme-private' (1.0.0) gives 'UNLICENSED', npm's word for a package whose owner grants no licence to use it, so it is not allowed unless the allowed licence list of the policy (dependencyReview.allowedLicences) names UNLICENSED."),
+            (DependencyReviewSkill.DeniedLicenceId, "The package 'acme-gpl' (2.0.0) has the licence 'GPL-3.0-only', which the policy denies (dependencyReview.deniedLicences)."),
+        ], findings.Select(f => (f.Id, f.Message)));
+        Assert.All(findings, f => Assert.Equal("package-lock.json", f.File));
+        Assert.True(context.Limits.IsEmpty);
+    }
+
+    [Fact]
+    public void BaseTooLarge_AndBaseNotWellFormed_GiveTheirNotes_AndEveryPackageIsChecked()
+    {
+        var repo = Repo();
+        Write(repo, "package-lock.json", NpmLock(("acme-denied", "1.0.0", "MIT")));
+        var policy = Policy(On + "  deniedPackages: [acme-denied]\n");
+
+        var tooLarge = Context(policy, repo, "package-lock.json");
+        Assert.Single(Skill(missing: BaseFileStatus.TooLarge).Evaluate(tooLarge), f => f.Id == DependencyReviewSkill.DeniedPackageId);
+        Assert.Equal(["The base version of 'package-lock.json' is over the 20 MiB size cap, so the changes could not be listed; every package in the pull request's version was checked against the lists."],
+            tooLarge.Limits.Snapshot().Select(n => n.Detail));
+
+        var broken = Context(policy, repo, "package-lock.json");
+        var findings = Skill(new Dictionary<string, string> { ["package-lock.json"] = "{" }).Evaluate(broken);
+        Assert.Equal([DependencyReviewSkill.DeniedPackageId], findings.Select(f => f.Id));
+        Assert.Equal(
+        [
+            "The base version of the npm lockfile 'package-lock.json' could not be read (it is not well-formed JSON).",
+            "The changes in 'package-lock.json' could not be listed; every package in the pull request's version was checked against the lists.",
+        ], broken.Limits.Snapshot().Select(n => n.Detail));
+    }
+
+    [Fact]
+    public void DeletedLockfile_WithoutAReadableBase_GivesOnlyTheNote()
+    {
+        var repo = Repo();
+        var context = Context(Policy(On), repo, "package-lock.json");
+        Assert.Empty(Skill(missing: BaseFileStatus.BaseUnavailable).Evaluate(context));
+        Assert.Contains("base commit is not in the checkout", Assert.Single(context.Limits.Snapshot()).Detail);
+    }
+
+    [Theory]
+    [InlineData("[[package]]\nversion = \"1.0.0\"\n", "the package table on line 1 has no name that can be read")]
+    [InlineData("[[package]]\nname = \"acme-a\"\n\n[[package]]\nversion = \"1.0.0\"\n[package.dependencies]\n", "the package table on line 4 has no name that can be read")]
+    [InlineData("[[package]]\nna\\me = \"acme-a\"\n", "line 2 has an escaped key, which is not read")]
+    [InlineData("[[package]]\nname = \"acme\\-a\"\n", "line 2 has an escaped name, which is not read")]
+    [InlineData("[[package]]\nname = \"acme-a\"\nversion = \"1.0\\0\"\n", "line 3 has an escaped version, which is not read")]
+    public void Toml_TablesThatCannotBeRead_FailTheRead(string text, string problem)
+    {
+        var read = DependencyLockfiles.Read(LockfileKind.PoetryLock, text);
+        Assert.False(read.Ok);
+        Assert.Equal(problem, read.Problem);
+    }
+
+    [Fact]
+    public void TomlAndRequirements_StopAtThePackageCap_AndSaySo()
+    {
+        var count = DependencyLockfiles.MaxPackagesPerLockfile + 1;
+        var toml = new System.Text.StringBuilder();
+        var requirements = new System.Text.StringBuilder();
+        for (var i = 0; i < count; i++)
+        {
+            toml.Append("[[package]]\nname = \"acme-p").Append(i).Append("\"\nversion = \"1.0.0\"\n");
+            requirements.Append("acme-p").Append(i).Append("==1.0.0\n");
+        }
+        foreach (var read in new[] { DependencyLockfiles.Read(LockfileKind.UvLock, toml.ToString()), DependencyLockfiles.Read(LockfileKind.PipRequirements, requirements.ToString()) })
+        {
+            Assert.True(read.Ok);
+            Assert.True(read.Truncated);
+            Assert.Equal(DependencyLockfiles.MaxPackagesPerLockfile, read.Packages.Count);
+        }
+    }
+
+    [Fact]
+    public void Requirements_PackageFields_ArePinned()
+    {
+        var read = DependencyLockfiles.Read(LockfileKind.PipRequirements,
+            "# header\nAcme_HTTP[socks] == 1.2.3 ; python_version > \"3.8\" --hash=sha256:abc\nacme-json>=2.0 # comment\nacme-plain\nacme-url @ https://example.invalid/a.whl\n-r other.txt\n");
+        Assert.Equal([("Acme_HTTP", "1.2.3", 2), ("acme-json", ">=2.0", 3), ("acme-plain", "unpinned", 4)], read.Packages.Select(p => (p.Name, p.Version, p.Line ?? 0)));
+    }
+
+    [Fact]
+    public void NpmAndNuGet_PackageFields_ArePinned()
+    {
+        var npm = DependencyLockfiles.Read(LockfileKind.NpmPackageLock,
+            "{\n  \"lockfileVersion\": 3,\n  \"packages\": {\n    \"\": { \"name\": \"acme-orders-web\" },\n    \"node_modules/acme-a\": {\n      \"license\": \"MIT\"\n    },\n    \"node_modules/acme-b\": {\n      \"version\": \"2.0.0\"\n    }\n  }\n}\n");
+        Assert.Equal([("acme-a", "unknown", "MIT", 5), ("acme-b", "2.0.0", null, 8)], npm.Packages.Select(p => (p.Name, p.Version, p.Licence, p.Line ?? 0)));
+        var nuget = DependencyLockfiles.Read(LockfileKind.NuGetPackagesLock,
+            "{\n  \"version\": 1,\n  \"dependencies\": {\n    \"net8.0\": {\n      \"Acme.Http\": {\n        \"resolved\": \"1.0.0\"\n      },\n      \"Acme.Json\": {\n        \"type\": \"Transitive\"\n      }\n    },\n    \"net9.0\": []\n  }\n}\n");
+        Assert.Equal([("Acme.Http", "1.0.0", 5), ("Acme.Json", "unknown", 8)], nuget.Packages.Select(p => (p.Name, p.Version, p.Line ?? 0)));
+    }
 }
