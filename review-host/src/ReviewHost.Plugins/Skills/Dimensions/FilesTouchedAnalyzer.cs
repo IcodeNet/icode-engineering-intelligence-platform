@@ -88,23 +88,6 @@ public sealed class FilesTouchedAnalyzer : IDimensionAnalyzer
         };
     }
 
-    private static bool HasDeletesUnderPath(string unifiedDiff, string pathPrefix)
-    {
-        string? currentFile = null;
-        foreach (var line in unifiedDiff.Split('\n'))
-        {
-            if (line.StartsWith("--- a/"))
-                currentFile = line["--- a/".Length..].Trim();
-            else if (line.StartsWith("-") && !line.StartsWith("---") && currentFile != null)
-            {
-                var normalized = currentFile.Replace('\\', '/');
-                if (PathPrefix.Matches(normalized, pathPrefix))
-                    return true;
-            }
-        }
-        return false;
-    }
-
     private static PrRiskConfig LoadConfig(ReviewContext context) =>
         string.IsNullOrEmpty(context.PolicyPath) ? new PrRiskConfig() : PolicyLoader.LoadPrRisk(context.PolicyPath);
 }

@@ -103,7 +103,7 @@
     },
     "PrRisk-DeletesUnderPath": {
       "title": "Deletes under a watched path",
-      "checks": "Reports a pull request that deletes files under a path listed in `prRisk.warnIfDeletesUnderPaths`.",
+      "checks": "Reports a pull request that deletes a file under a path listed in `prRisk.warnIfDeletesUnderPaths`, or renames one from there to a place outside it. A file that is only edited, even with lines removed, does not count.",
       "fix": "Confirm the deletion is intended and that nothing still depends on the deleted files.",
       "doc": "docs/wiki/Policy-cookbook.md#risk-thresholds-and-critical-paths",
       "suppress": "PrRisk"
