@@ -70,7 +70,13 @@ public static class DependencyLockfiles
     /// </summary>
     public const int MaxLineLength = 4096;
 
+    /// <summary>Longest requirement read when its continued lines are joined, options included, before the options are cut off.</summary>
+    public const int MaxJoinedLength = 256 * 1024;
+
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(1);
+
+    // Where the options of a requirement line start: whitespace and then "--", as in "acme==1.0 --hash=sha256:...".
+    private static readonly Regex OptionStart = new(@"\s--", RegexOptions.CultureInvariant, RegexTimeout);
 
     // A requirement: a name (PEP 508), optional extras in brackets, then the rest (version specifier, markers, options).
     private static readonly Regex Requirement = new(@"^([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(\[[^\]]*\])?\s*(.*)$", RegexOptions.CultureInvariant, RegexTimeout);
@@ -277,15 +283,17 @@ public static class DependencyLockfiles
             var start = i + 1;
             var line = lines[i].TrimEnd('\r');
             // pip carries a line that ends in a backslash on to the next line by removing the backslash, with no space added, but never
-            // carries a full-line comment, so a comment cannot hide the next requirement. A --hash continuation line is left out: it names no
-            // package, and pip-compile writes one per file, so a pinned requirement can have dozens.
+            // carries a full-line comment, so a comment cannot hide the next requirement. The options after the requirement (such as the
+            // dozens of --hash values pip-compile writes, which may wrap) name no package, so they are cut off before the length is checked.
             var physical = line;
-            while (physical.EndsWith('\\') && !physical.TrimStart().StartsWith('#') && i + 1 < lines.Length && line.Length <= MaxLineLength)
+            while (physical.EndsWith('\\') && !physical.TrimStart().StartsWith('#') && i + 1 < lines.Length && line.Length <= MaxJoinedLength)
             {
                 physical = lines[++i].TrimEnd('\r');
-                var piece = physical.TrimStart().StartsWith("--hash", StringComparison.Ordinal) ? (physical.EndsWith('\\') ? "\\" : "") : physical;
-                line = line[..^1] + piece;
+                line = line[..^1] + physical;
             }
+            var options = OptionStart.Match(line);
+            if (options.Success)
+                line = line[..options.Index];
             if (line.Length > MaxLineLength)
             {
                 skipped++;
@@ -357,6 +365,8 @@ public static class DependencyLockfiles
 
         var number = 0;
         var skipped = 0;
+        string? openString = null; // the closing delimiter (""" or ''') of a multi-line string being read
+        var arrayDepth = 0;        // how many brackets of a multi-line array value are still open
         foreach (var raw in text.Split('\n'))
         {
             number++;
@@ -366,17 +376,41 @@ public static class DependencyLockfiles
                 skipped++;
                 continue;
             }
-            // A line that starts with "[[", or with "[" and a letter, is a table header. Any other "[" line, such as ["a", "b"], is a value inside a
-            // multi-line array. A header that is not well-formed fails the read, so the packages after it are not lost unnoticed.
-            if (trimmed.StartsWith("[[", StringComparison.Ordinal) || (trimmed.Length > 1 && trimmed[0] == '[' && char.IsAsciiLetter(trimmed[1])))
+            // Lines inside a multi-line string or array are values, never headers.
+            if (openString != null)
+            {
+                if (trimmed.Contains(openString, StringComparison.Ordinal))
+                    openString = null;
+                continue;
+            }
+            if (arrayDepth > 0)
+            {
+                arrayDepth = Math.Max(0, arrayDepth + BracketDelta(trimmed));
+                continue;
+            }
+            // Any other line that starts with "[" is a table header, such as [[package]], [ package.dependencies ] or ["package"."extras"].
+            // A header that is not well-formed fails the read, so the packages after it are not lost unnoticed.
+            if (trimmed.StartsWith('['))
             {
                 var header = TomlHeader.Match(trimmed);
                 if (!header.Success || header.Groups[1].Value.Length != header.Groups[3].Value.Length)
                     return LockfileRead.Failed($"line {number} is not a well-formed table header");
                 if (!Flush())
                     return new LockfileRead(result, Truncated: true);
-                inPackage = header.Groups[1].Value == "[[" && header.Groups[2].Value == "package";
+                inPackage = header.Groups[1].Value == "[[" && TomlKey(header.Groups[2].Value) == "package";
                 continue;
+            }
+            var assign = trimmed.IndexOf('=');
+            if (assign > 0)
+            {
+                var assigned = trimmed[(assign + 1)..].Trim();
+                foreach (var delimiter in new[] { "\"\"\"", "'''" })
+                {
+                    if (assigned.StartsWith(delimiter, StringComparison.Ordinal) && !assigned[3..].Contains(delimiter, StringComparison.Ordinal))
+                        openString = delimiter;
+                }
+                if (openString == null)
+                    arrayDepth = Math.Max(0, BracketDelta(assigned));
             }
             if (!inPackage)
                 continue;
@@ -403,6 +437,20 @@ public static class DependencyLockfiles
             return new LockfileRead(result, Truncated: true);
         return new LockfileRead(result, LongLinesSkipped: skipped);
     }
+
+    // The open brackets minus the closed ones in a TOML value, with quoted strings left out.
+    private static int BracketDelta(string value)
+    {
+        var bare = TomlQuoted.Replace(value, "\"\"");
+        var hash = bare.IndexOf('#');
+        if (hash >= 0)
+            bare = bare[..hash];
+        return bare.Count(c => c == '[') - bare.Count(c => c == ']');
+    }
+
+    // A dotted TOML key with the quotes and the spaces around the dots removed, so ["package"] and [ package ] both give "package".
+    private static string TomlKey(string key) =>
+        string.Join('.', key.Split('.').Select(part => part.Trim().Trim('"', '\'')));
 
     // A basic TOML string ("..." or '...'); escapes are not expanded, as package names and versions hold none.
     private static string? TomlString(string value)

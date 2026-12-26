@@ -228,6 +228,37 @@ public class DependencyReviewTests : IDisposable
     }
 
     [Fact]
+    public void Requirements_AWrappedHashValue_DoesNotChangeTheVersion()
+    {
+        var read = DependencyLockfiles.Read(LockfileKind.PipRequirements, "acme-http==1.0 \\\n    --hash=sha256:" + new string('a', 63) + "\\\n1\n");
+        var package = Assert.Single(read.Packages);
+        Assert.Equal("acme-http", package.Name);
+        Assert.Equal("1.0", package.Version);
+    }
+
+    [Theory]
+    [InlineData("[ package.dependencies ]")]
+    [InlineData("[\"package\".\"dependencies\"]")]
+    [InlineData("[package.dependencies] # pinned")]
+    public void Toml_SpacedOrQuotedSubTable_EndsThePackage(string header)
+    {
+        var read = DependencyLockfiles.Read(LockfileKind.PoetryLock, $"[[package]]\nname = \"acme-denied\"\nversion = \"1.0.0\"\n\n{header}\nname = \">=2\"\n");
+        Assert.True(read.Ok);
+        var package = Assert.Single(read.Packages);
+        Assert.Equal("acme-denied", package.Name);
+        Assert.Equal("1.0.0", package.Version);
+    }
+
+    [Fact]
+    public void Toml_BracketsInsideMultiLineStringsAndArrays_AreNotHeaders()
+    {
+        const string poetry = "[[package]]\nname = \"acme-denied\"\nversion = \"1.0.0\"\ndescription = \"\"\"\n[not a header\n\"\"\"\nfiles = [\n    [\"nested\"],\n    {file = \"acme-1.0.0.tar.gz\", hash = \"sha256:abc\"},\n]\n\n[[ \"package\" ]]\nname = \"acme-json\"\nversion = \"2.0.0\"\n\n[metadata.files]\nacme-json = [\n    {file = \"x\"},\n]\n";
+        var read = DependencyLockfiles.Read(LockfileKind.PoetryLock, poetry);
+        Assert.True(read.Ok);
+        Assert.Equal(["acme-denied", "acme-json"], read.Packages.Select(p => p.Name));
+    }
+
+    [Fact]
     public void LongLine_IsSkipped_AndSaidUnderAnalysisLimits()
     {
         var repo = Repo();
