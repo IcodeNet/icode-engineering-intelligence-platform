@@ -426,4 +426,19 @@ public class WalkthroughPolicyTests : IDisposable
         Assert.Equal("report.walkthrough.enabled: 'maybe' is not a boolean; using true", Assert.Single(PolicyLoader.GetBooleanWarnings(path)));
         Assert.Empty(PolicyDiagnostics.StructureWarnings(Write("report:\n  walkthrough:\n    enabled: false\n")));
     }
+
+    // The file list is literal (git diff --name-only -z): a file named "a.ts", quotes included, and a file named a.ts are two files.
+    [Fact]
+    public void AFileNamedWithQuotes_AndTheUnquotedName_AreBothListed()
+    {
+        var diff = string.Join('\n',
+            "diff --git \"a/\\\"a.ts\\\"\" \"b/\\\"a.ts\\\"\"", "new file mode 100644", "--- /dev/null", "+++ \"b/\\\"a.ts\\\"\"", "@@ -0,0 +1 @@", "+x",
+            "diff --git a/a.ts b/a.ts", "new file mode 100644", "--- /dev/null", "+++ b/a.ts", "@@ -0,0 +1,2 @@", "+y", "+z") + "\n";
+
+        var walkthrough = ChangeWalkthroughBuilder.Build(new[] { "\"a.ts\"", "a.ts" }, diff);
+
+        var files = walkthrough!.Areas.SelectMany(a => a.Files).ToDictionary(f => f.Path, f => f.Added);
+        Assert.Equal(1, files["\"a.ts\""]);
+        Assert.Equal(2, files["a.ts"]);
+    }
 }

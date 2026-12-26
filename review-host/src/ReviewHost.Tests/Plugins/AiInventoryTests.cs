@@ -1155,4 +1155,18 @@ public class AiInventoryTests : IDisposable
     {
         Assert.Contains("OpenAI", Single("src/acme.py", "import open\u200Bai").Message);
     }
+
+    // A quoted name with a backslash: the added-line reader and the created-file reader key it the same way, so the file gives one finding, and
+    // ".cursor\mcp.json" is a file in the repository root, not mcp.json in the .cursor folder.
+    [Fact]
+    public void AQuotedBackslashName_GivesOneFinding_UnderItsRealName()
+    {
+        var diff = "diff --git \"a/.cursor\\\\mcp.json\" \"b/.cursor\\\\mcp.json\"\nnew file mode 100644\n--- /dev/null\n+++ \"b/.cursor\\\\mcp.json\"\n"
+            + "@@ -0,0 +1,3 @@\n+{\n+  \"mcpServers\": {}\n+}\n";
+
+        Assert.Equal(new[] { ".cursor\\mcp.json" }, AiInventorySkill.CreatedFiles(diff));
+        var f = Assert.Single(Run(diff));
+        Assert.Equal(".cursor\\mcp.json", f.File);
+        Assert.DoesNotContain("The file name matches.", f.Message);
+    }
 }

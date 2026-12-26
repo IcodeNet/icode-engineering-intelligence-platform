@@ -711,4 +711,37 @@ public class SarifIngestSkillTests : IDisposable
             File.WriteAllText(Path.Combine(_ws.Ingest, $"x{i}.txt"), "");
         AssertIncomplete(Run(Policy("a.sarif", advisory), []), advisory);
     }
+
+    // A secret in a new file with a backslash in its name (git writes / between folders only). The scanner writes the name with its backslash,
+    // or percent-encoded; ingest reads a backslash in a location as /, so the result is matched to the changed file src\config.js, never dropped,
+    // and reported under that name, with the default changed-file scope and with line scope.
+    [Theory]
+    [InlineData("changed", "src\\\\config.js")]
+    [InlineData("lines", "src\\\\config.js")]
+    [InlineData("changed", "src%5Cconfig.js")]
+    [InlineData("lines", "src%5Cconfig.js")]
+    public void ASecretOnABackslashName_IsReportedUnderThatName(string scope, string uri)
+    {
+        _ws.WriteIngest("secrets.sarif", Sarif(Result("aws-access-key", "error", uri, 2)));
+        var diff = string.Join('\n', "diff --git \"a/src\\\\config.js\" \"b/src\\\\config.js\"", "new file mode 100644", "--- /dev/null",
+            "+++ \"b/src\\\\config.js\"", "@@ -0,0 +1,2 @@", "+const a = 1;", "+const key = process.env.KEY;") + "\n";
+
+        var findings = Run($"ingest:\n  - name: secrets\n    path: secrets.sarif\n    secrets: true\n    scope: {scope}\n", ["src\\config.js"], diff);
+
+        var finding = Assert.Single(Ingested(findings));
+        Assert.Equal("src\\config.js", finding.File);
+        Assert.Equal(2, finding.Line);
+        Assert.True(finding.IsSecret);
+    }
+
+    // When the slash path itself changed, a result on it stays on it.
+    [Fact]
+    public void AResultOnTheSlashPath_StaysThere_WhenThatFileChanged()
+    {
+        _ws.WriteIngest("a.sarif", Sarif(Result("r1", "error", "src/x.js", 3)));
+
+        var finding = Assert.Single(Ingested(Run("ingest:\n  - name: scan\n    path: a.sarif\n", ["src\\x.js", "src/x.js"])));
+
+        Assert.Equal("src/x.js", finding.File);
+    }
 }

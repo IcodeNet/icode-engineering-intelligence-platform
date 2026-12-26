@@ -47,19 +47,15 @@ public static class DiffService
     public static bool IsBinaryPath(string path) => BinaryExtensions.Contains(Path.GetExtension(path));
 
     /// <summary>
-    /// Returns list of changed file paths (<c>git diff --name-only base head</c>), with <c>core.quotepath=false</c> so that a non-ASCII path is written
-    /// as it is, the same as in <see cref="GetUnifiedDiff"/>.
+    /// Returns list of changed file paths (<c>git diff --name-only -z base head</c>). The paths are NUL-separated, so git writes every path as it is,
+    /// unquoted: a non-ASCII letter, a tab, a backslash and a trailing space stay part of the name, matching the decoded paths of <see cref="GetUnifiedDiff"/>.
     /// </summary>
     public static IReadOnlyList<string> GetChangedFiles(string repoRoot, string baseSha, string headSha)
     {
-        var output = RunGit(repoRoot, "-c", "core.quotepath=false", "diff", "--name-only", baseSha, headSha);
-        if (string.IsNullOrWhiteSpace(output))
+        var output = RunGit(repoRoot, "-c", "core.quotepath=false", "diff", "--name-only", "-z", baseSha, headSha);
+        if (string.IsNullOrEmpty(output))
             return Array.Empty<string>();
-        return output
-            .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
-            .Select(line => line.Trim())
-            .Where(line => line.Length > 0)
-            .ToList();
+        return output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
     }
 
     /// <summary>

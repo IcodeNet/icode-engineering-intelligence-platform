@@ -553,11 +553,43 @@ public class SuppressionEngineTests : IDisposable
     }
 
     [Fact]
-    public void FileMarker_WorksWithWindowsPaths()
+    public void FileMarker_WorksWithCrlf_AndAppliesOnlyToItsOwnFile()
     {
-        var result = ApplyFile("// eip-ignore-file: TestExpectation\r\nx\r\n", [MakeFinding("TestExpectation", "src\\a.ts")]);
+        // The marker is in src/a.ts; src\a.ts is another file (git separates folders with / only), so its finding stays.
+        var result = ApplyFile("// eip-ignore-file: TestExpectation\r\nx\r\n",
+            [MakeFinding("TestExpectation", "src/a.ts"), MakeFinding("TestExpectation", "src\\a.ts")]);
 
         Assert.True(result[0].IsSuppressed);
+        Assert.False(result[1].IsSuppressed);
+    }
+
+    [Fact]
+    public void PolicySuppression_DoesNotTakeABackslashForAFolder()
+    {
+        PolicySuppression[] policy = [new() { Rule = "*", FileGlob = "test/fixtures/**", Reason = "fixtures" }];
+        var findings = new[] { MakeFinding("SecretScan", "test\\fixtures\\leak.js", 1), MakeFinding("SecretScan", "test/fixtures/leak.js", 1) };
+
+        var result = SuppressionEngine.Apply(findings, _repoRoot, [], policy);
+
+        Assert.False(result.Single(f => f.File == "test\\fixtures\\leak.js").IsSuppressed);
+        Assert.True(result.Single(f => f.File == "test/fixtures/leak.js").IsSuppressed);
+        Assert.False(SuppressionEngine.GlobMatches("test/fixtures/**", "test\\fixtures\\leak.js"));
+    }
+
+    [Fact]
+    public void InlineMarker_InABackslashName_AppliesOnlyToThatFile()
+    {
+        if (OperatingSystem.IsWindows())
+            return; // On Windows a backslash separates folders; CI runs on Linux.
+        File.WriteAllText(Path.Combine(_repoRoot, "x\\a.ts"), "y // eip-ignore:PrRisk\n");
+        Directory.CreateDirectory(Path.Combine(_repoRoot, "x"));
+        File.WriteAllText(Path.Combine(_repoRoot, "x", "a.ts"), "y\n");
+        var findings = new[] { MakeFinding("PrRisk", "x\\a.ts", 1), MakeFinding("PrRisk", "x/a.ts", 1) };
+
+        var result = SuppressionEngine.Apply(findings, _repoRoot, ["x\\a.ts", "x/a.ts"], []);
+
+        Assert.True(result[0].IsSuppressed);
+        Assert.False(result[1].IsSuppressed);
     }
 
     [Fact]

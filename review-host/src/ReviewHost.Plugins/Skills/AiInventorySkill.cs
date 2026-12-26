@@ -152,7 +152,7 @@ public sealed class AiInventorySkill : IReviewSkill
         [
             ("diff --git ", (r, line) => r.StartSection(line)),
             ("similarity index ", (r, line) => r._unchanged = line.Trim() == "similarity index 100%"),
-            ("rename from ", (r, line) => r._renamedFrom = line["rename from ".Length..].Trim()),
+            ("rename from ", (r, line) => r._renamedFrom = Keyed(GitQuotedPath.LinePath(line["rename from ".Length..]))),
             ("new file mode", (r, _) => r.AddIfPlain(r._current)),
             ("rename to ", (r, line) => r.ReadTarget(line)),
             ("copy to ", (r, line) => r.ReadTarget(line)),
@@ -172,24 +172,28 @@ public sealed class AiInventorySkill : IReviewSkill
 
         private void StartSection(string line)
         {
-            var b = line.LastIndexOf(" b/", StringComparison.Ordinal);
-            _current = b < 0 ? null : line[(b + 3)..];
+            _current = Keyed(GitQuotedPath.GitHeaderPaths(line["diff --git ".Length..]).New);
             _renamedFrom = null;
             _unchanged = false;
         }
 
         private void ReadTarget(string line)
         {
-            var target = line[(line.IndexOf(" to ", StringComparison.Ordinal) + 4)..].Trim();
+            var target = Keyed(GitQuotedPath.LinePath(line[(line.IndexOf(" to ", StringComparison.Ordinal) + 4)..]));
+            if (target == null)
+                return;
             var rename = line.StartsWith("rename to ", StringComparison.Ordinal);
             if (!(rename && _unchanged && _renamedFrom is { } from && IsPlainMove(from, target)))
                 AddIfPlain(target);
         }
 
-        // A path that is not empty and not in quotes (git quotes unusual characters).
+        // A decoded path in the form UnifiedDiffLines keys it (GitQuotedPath.Normalise), so one file is one entry for both readers.
+        private static string? Keyed(string? path) => path == null ? null : GitQuotedPath.Normalise(path);
+
+        // A path that is not empty; a C-quoted path is already decoded (GitQuotedPath).
         private void AddIfPlain(string? path)
         {
-            if (path is { Length: > 0 } && path[0] != '"')
+            if (path is { Length: > 0 })
                 Created.Add(path);
         }
     }

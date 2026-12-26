@@ -45,9 +45,9 @@ public class FingerprintV2Tests
     }
 
     [Fact]
-    public void V2_NormalisesPathSeparators()
+    public void V2_KeepsABackslash_AsPartOfTheName()
     {
-        Assert.Equal(V2(Make(file: "src/a/b.ts")), V2(Make(file: "src\\a\\b.ts")));
+        Assert.NotEqual(V2(Make(file: "src/a/b.ts")), V2(Make(file: "src\\a\\b.ts")));
     }
 
     [Fact]
@@ -76,5 +76,18 @@ public class FingerprintV2Tests
         var f = V2(Make(message: "acme_live_Q7xT2mWk9LpR4vZs8NbY3cHd"));
         Assert.DoesNotContain("acme", f);
         Assert.Equal(32, f.Length);
+    }
+
+    // The occurrence index is counted with backslashes read as /, as on master: for the same findings in the same order, src/x.js gets the index
+    // (and so the fingerprint) that master gives it, here 1 after the earlier src\x.js finding; the two findings still get different fingerprints.
+    [Fact]
+    public void V2_ABackslashTwin_DoesNotMoveTheOccurrenceOfTheSlashPath()
+    {
+        var withTwin = FingerprintHelper.PopulateFingerprintsV2(new[] { Make(file: "src\\x.js", line: 1), Make(file: "src/x.js", line: 2) });
+        var slashOnly = FingerprintHelper.PopulateFingerprintsV2(new[] { Make(file: "src/x.js", line: 1), Make(file: "src/x.js", line: 2) });
+
+        Assert.Equal(slashOnly[1].FingerprintV2, withTwin[1].FingerprintV2);
+        Assert.NotEqual(slashOnly[0].FingerprintV2, withTwin[0].FingerprintV2);
+        Assert.NotEqual(withTwin[0].FingerprintV2, withTwin[1].FingerprintV2);
     }
 }

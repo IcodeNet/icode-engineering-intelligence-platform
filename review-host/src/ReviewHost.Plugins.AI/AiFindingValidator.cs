@@ -93,7 +93,12 @@ internal sealed class AiFindingValidator
         if (string.IsNullOrWhiteSpace(file))
             return null;
 
-        var path = file.Trim().Replace('\\', '/');
+        // The path as given first, so a real name with a space at its end or a backslash is found; then trimmed, with forward slashes.
+        return Lookup(file) ?? Lookup(file.Trim().Replace('\\', '/'));
+    }
+
+    private string? Lookup(string path)
+    {
         while (path.StartsWith("./", StringComparison.Ordinal))
             path = path[2..];
 

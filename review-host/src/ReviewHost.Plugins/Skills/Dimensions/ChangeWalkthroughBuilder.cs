@@ -98,23 +98,12 @@ public static class ChangeWalkthroughBuilder
         }
         if (!left.StartsWith("a/", StringComparison.Ordinal) || !right.StartsWith("b/", StringComparison.Ordinal) || left[2..] != right[2..])
             return null;
-        var path = DiffAnalysisHelpers.NormalizePath(left[2..]);
+        var path = GitQuotedPath.Normalise(left[2..]);
         return path.Length == 0 ? null : path;
     }
 
-    private static string? HeaderPath(string header, string prefix)
-    {
-        var text = header;
-        var tab = text.IndexOf('\t');
-        if (tab >= 0)
-            text = text[..tab];
-        text = GitQuotedPath.Unquote(text.Trim());
-        if (text.Length == 0 || text == "/dev/null")
-            return null;
-        if (text.StartsWith(prefix, StringComparison.Ordinal))
-            text = text[prefix.Length..];
-        return DiffAnalysisHelpers.NormalizePath(text);
-    }
+    private static string? HeaderPath(string header, string prefix) =>
+        GitQuotedPath.HeaderPath(header, prefix) is { } path ? GitQuotedPath.Normalise(path) : null;
 
     /// <summary>
     /// The paths read from the file headers of a diff. <c>Renamed</c> holds each rename (<c>rename from</c> and <c>rename to</c> lines) as its old and new
@@ -224,7 +213,7 @@ public static class ChangeWalkthroughBuilder
         // The path of a rename line has no a/ or b/ prefix, and may be C-quoted.
         private static string? RenamePath(string text)
         {
-            var path = DiffAnalysisHelpers.NormalizePath(GitQuotedPath.Unquote(text.Trim()));
+            var path = GitQuotedPath.LinePath(text) is { } decoded ? GitQuotedPath.Normalise(decoded) : "";
             return path.Length == 0 ? null : path;
         }
 
@@ -256,16 +245,16 @@ public static class ChangeWalkthroughBuilder
         private readonly List<WalkthroughFile> _docsDeleted = new();
         private readonly List<ReviewSkippedFile> _docsSkipped = new();
 
-        // The analysed files, each once; returns every path seen, also in its unquoted form when the file list has it C-quoted.
+        // The analysed files, each once; returns every path seen. The file list is literal (git diff --name-only -z), so it is never unquoted:
+        // a file named "a.ts" with its quotes and a file named a.ts are two files.
         public HashSet<string> AddAnalysed(IReadOnlyList<string> changedFiles, Dictionary<string, (int Added, int Removed)> lines, HashSet<string> added)
         {
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var file in changedFiles)
             {
-                var path = DiffAnalysisHelpers.NormalizePath(file);
+                var path = GitQuotedPath.Normalise(file);
                 if (path.Length == 0 || !seen.Add(path))
                     continue;
-                seen.Add(DiffAnalysisHelpers.NormalizePath(GitQuotedPath.Unquote(path)));
                 var count = lines.GetValueOrDefault(path);
                 var counted = ReviewEffortEstimator.Counts(path);
                 var entry = new WalkthroughFile(path, KindOf(path, counted), count.Added, count.Removed, added.Contains(path));
@@ -296,7 +285,7 @@ public static class ChangeWalkthroughBuilder
             var named = new HashSet<string>(StringComparer.Ordinal);
             foreach (var file in skipped.Where(f => f.Reason is ReviewSkipReason.Binary or ReviewSkipReason.OverSizeLimit))
             {
-                var path = DiffAnalysisHelpers.NormalizePath(file.Path);
+                var path = GitQuotedPath.Normalise(file.Path);
                 if (path.Length > 0 && !seen.Contains(path) && !deleted.Contains(path, StringComparer.Ordinal) && named.Add(path))
                     _docsSkipped.Add(file with { Path = path });
             }

@@ -138,12 +138,12 @@ public static class CoverageReportParser
             report.Sources.Add(trimmed);
     }
 
+    // The path as the report writes it, spaces included, as the diff reader keeps them: a file name may end with a space.
     private static string? KeptPath(string? path, Func<string, bool>? keep)
     {
-        var trimmed = path?.Trim();
-        if (string.IsNullOrEmpty(trimmed) || trimmed.Length > CoverageLimits.MaxPathLength)
+        if (string.IsNullOrWhiteSpace(path) || path.Length > CoverageLimits.MaxPathLength)
             return null;
-        return keep == null || keep(trimmed) ? trimmed : null;
+        return keep == null || keep(path) ? path : null;
     }
 
     private static void AddCoberturaLine(CoverageReport report, string file, string? number, string? hits)
@@ -155,34 +155,45 @@ public static class CoverageReportParser
     /// <summary>Parses an LCOV tracefile, or returns null when it has no <c>SF:</c> record.</summary>
     public static CoverageReport? ParseLcov(string text, Func<string, bool>? keep = null)
     {
-        var report = new CoverageReport(CoverageFormat.Lcov);
-        var sawRecord = false;
-        string? file = null;
+        var lcov = new LcovReader(keep);
         using var reader = new StringReader(text);
         while (reader.ReadLine() is { } raw)
+            lcov.Read(raw);
+        return lcov.SawRecord ? lcov.Report : null;
+    }
+
+    /// <summary>Reads an LCOV tracefile one line at a time for <see cref="ParseLcov"/>.</summary>
+    private sealed class LcovReader(Func<string, bool>? keep)
+    {
+        private string? _file;
+
+        public CoverageReport Report { get; } = new(CoverageFormat.Lcov);
+        public bool SawRecord { get; private set; }
+
+        public void Read(string raw)
         {
             if (raw.Length > CoverageLimits.MaxLcovLineLength)
             {
                 // An over-long SF: line still starts a new record, so the lines after it are not credited to the previous file.
                 if (raw.AsSpan().TrimStart().StartsWith("SF:", StringComparison.Ordinal))
-                {
-                    sawRecord = true;
-                    file = null;
-                }
-                continue;
+                    StartRecord(null);
+                return;
             }
             var line = raw.Trim();
+            // Only the line break goes from the path of an SF: line: a space at its end is part of the file name.
             if (line.StartsWith("SF:", StringComparison.Ordinal))
-            {
-                sawRecord = true;
-                file = KeptPath(line[3..], keep);
-            }
+                StartRecord(KeptPath(raw.TrimStart()[3..].TrimEnd('\r'), keep));
             else if (line == "end_of_record")
-                file = null;
-            else if (file != null && line.StartsWith("DA:", StringComparison.Ordinal))
-                AddLcovLine(report, file, line[3..]);
+                _file = null;
+            else if (_file != null && line.StartsWith("DA:", StringComparison.Ordinal))
+                AddLcovLine(Report, _file, line[3..]);
         }
-        return sawRecord ? report : null;
+
+        private void StartRecord(string? file)
+        {
+            SawRecord = true;
+            _file = file;
+        }
     }
 
     private static void AddLcovLine(CoverageReport report, string file, string data)

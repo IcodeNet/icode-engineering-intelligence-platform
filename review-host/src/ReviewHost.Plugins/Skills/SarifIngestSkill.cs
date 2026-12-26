@@ -43,7 +43,19 @@ public sealed class SarifIngestSkill : IReviewSkill
 
         var result = SarifIngest.Collect(config, _ingestDir(), context.RepoRoot, context.AllChangedFiles, context.FullUnifiedDiff, context.Limits);
         var findings = new List<Finding>(ConfigFindings.FromWarnings(result.Notes));
-        findings.AddRange(result.Findings);
+        findings.AddRange(result.Findings.Select(f => UnderChangedName(f, context.AllChangedFiles)));
         return findings;
+    }
+
+    /// <summary>
+    /// A result under the name of the changed file it is about. Ingest reads a backslash in a SARIF location as <c>/</c> (Windows scanners write
+    /// one), and counts a changed file with a backslash in its name under that slash form too, so a result on <c>src\config.js</c> is never
+    /// dropped. Its file is then the changed name, <c>src\config.js</c>, unless a changed file has the slash form itself or several names match.
+    /// </summary>
+    internal static Finding UnderChangedName(Finding finding, IReadOnlyList<string> changedFiles)
+    {
+        if (string.IsNullOrEmpty(finding.File) || changedFiles.Contains(finding.File, StringComparer.OrdinalIgnoreCase))
+            return finding;
+        return GitQuotedPath.SlashFormOf(changedFiles, finding.File) is { } name ? finding with { File = name } : finding;
     }
 }

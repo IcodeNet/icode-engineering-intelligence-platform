@@ -105,7 +105,7 @@ public static class ReviewEffortEstimator
         // The analysed files only: a file that the host did not read (deleted, binary or over the size limit) is in the diff but not counted.
         foreach (var file in changedFiles)
         {
-            var path = DiffAnalysisHelpers.NormalizePath(file);
+            var path = GitQuotedPath.Normalise(file);
             if (path.Length > 0 && seen.Add(path) && Counts(path))
                 counted.Add(path);
         }
@@ -269,19 +269,9 @@ public static class ReviewEffortEstimator
         result[file] = (current.Added + added, current.Removed + removed);
     }
 
-    private static string? HeaderPath(string header, string prefix)
-    {
-        var text = header.TrimEnd('\r');
-        var tab = text.IndexOf('\t');
-        if (tab >= 0)
-            text = text[..tab];
-        text = text.Trim();
-        if (text.Length == 0 || text == "/dev/null")
-            return null;
-        if (text.StartsWith(prefix, StringComparison.Ordinal))
-            text = text[prefix.Length..];
-        return DiffAnalysisHelpers.NormalizePath(text);
-    }
+    // The path of a "---" or "+++" header, C-quoted or not, decoded (GitQuotedPath.HeaderPath).
+    private static string? HeaderPath(string header, string prefix) =>
+        GitQuotedPath.HeaderPath(header, prefix) is { } path ? GitQuotedPath.Normalise(path) : null;
 
     private static Match? SafeHunk(string line)
     {

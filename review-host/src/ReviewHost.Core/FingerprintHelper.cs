@@ -26,7 +26,8 @@ public static class FingerprintHelper
         if (!string.IsNullOrEmpty(finding.Fingerprint))
             return finding.Fingerprint;
 
-        var normalizedFile = (finding.File ?? "").Replace('\\', '/');
+        // The path as written: a backslash is part of a file name from git, and a SARIF location is turned into forward slashes when it is read.
+        var normalizedFile = finding.File ?? "";
         var line = finding.Line.HasValue ? finding.Line.Value.ToString() : "";
         var stableMessage = StabilizeMessage(finding.Message, 100);
 
@@ -77,11 +78,15 @@ public static class FingerprintHelper
         foreach (var i in order)
         {
             var f = findings[i];
-            var file = (f.File ?? "").Replace('\\', '/');
+            var file = f.File ?? "";
             var textHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(NormaliseText(f.Message)))).ToLowerInvariant();
             var key = $"{f.Rule}:{file}:{textHash}";
-            seen.TryGetValue(key, out var occurrence);
-            seen[key] = occurrence + 1;
+            // Occurrences are counted with backslashes read as /, as on master, so for the same findings in the same order every occurrence index
+            // is the one master gives (an earlier matching finding on src\x.js still moves src/x.js from 0 to 1, as on master); the hash takes
+            // the path as written, so src\x.js and src/x.js never share a fingerprint.
+            var group = $"{f.Rule}:{file.Replace('\\', '/')}:{textHash}";
+            seen.TryGetValue(group, out var occurrence);
+            seen[group] = occurrence + 1;
             var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"v2:{key}:{occurrence}"));
             result[i] = f with { FingerprintV2 = Convert.ToHexString(hash)[..32].ToLowerInvariant() };
         }

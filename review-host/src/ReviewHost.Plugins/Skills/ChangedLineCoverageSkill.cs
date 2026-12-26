@@ -131,11 +131,12 @@ public sealed class ChangedLineCoverageSkill : IReviewSkill
     internal static HashSet<string> ChangedByPullRequest(ReviewContext context)
     {
         var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Paths as git writes them: a change to coverage\lcov.info (a backslash in the name) does not make coverage/lcov.info untrusted.
         foreach (var path in (context.PullRequestPaths ?? []).Concat(context.AllChangedFiles))
-            set.Add(path.Replace('\\', '/').TrimStart('/'));
+            set.Add(path.TrimStart('/'));
         var diff = context.FullUnifiedDiff;
         if (!string.IsNullOrEmpty(diff))
-            set.UnionWith(UnifiedDiffLines.ParseAddedLines(diff).Files.Select(f => f.Replace('\\', '/')));
+            set.UnionWith(UnifiedDiffLines.ParseAddedLines(diff).Files);
         return set;
     }
 

@@ -1335,4 +1335,40 @@ public class DependencyReviewTests : IDisposable
         var policy = new LicencePolicy([], ["GPL-3.0-only"]);
         Assert.Equal(LicenceVerdict.Denied, policy.Check(new string('(', LicencePolicy.MaxNesting) + "GPL-3.0-only" + new string(')', LicencePolicy.MaxNesting)));
     }
+
+    // A backslash is part of a name from git: src\lib/package-lock.json is read at that path, never as src/lib/package-lock.json.
+    [Fact]
+    public void ChangedLockfiles_KeepABackslashInThePath()
+    {
+        var context = new ReviewContext { RepoRoot = "/tmp", ChangedFiles = ["src\\lib/package-lock.json"] };
+
+        var lockfiles = DependencyReviewSkill.ChangedLockfiles(context, new DependencyReviewConfig());
+
+        Assert.Equal(new[] { "src\\lib/package-lock.json" }, lockfiles.Select(l => l.Path));
+    }
+
+    // The base reader refuses a path with a backslash (a path-safety check), so the changes of src\lib/package-lock.json cannot be listed. That
+    // fails safe: every package in the pull request's version is still checked against the lists, and the note says why.
+    [Fact]
+    public void ABackslashLockfile_WhoseBaseIsRefused_StillHasEveryPackageChecked()
+    {
+        if (OperatingSystem.IsWindows())
+            return; // On Windows a backslash separates folders; CI runs on Linux.
+        var repo = Repo();
+        const string path = "src\\lib/package-lock.json";
+        Directory.CreateDirectory(Path.Combine(repo, "src\\lib"));
+        File.WriteAllText(Path.Combine(repo, path), NpmLock(("acme-denied", "1.0.0", "MIT"), ("acme-ok", "2.0.0", "MIT")));
+        var context = Context(Policy(On + "  deniedPackages: [acme-denied]\n"), repo, path);
+        var reader = new GitBaseCommitReader(repo, new string('a', 40), DependencyReviewSkill.MaxLockfileBytes);
+
+        Assert.Equal(BaseFileStatus.Refused, reader.Read(path).Status);
+        var findings = new DependencyReviewSkill(_ => reader).Evaluate(context);
+
+        var denied = Assert.Single(findings, f => f.Id == DependencyReviewSkill.DeniedPackageId);
+        Assert.Equal(path, denied.File);
+        Assert.Contains("acme-denied", denied.Message);
+        Assert.DoesNotContain(findings, f => f.Id == DependencyReviewSkill.ChangesId);
+        var note = Assert.Single(context.Limits.Snapshot());
+        Assert.Contains("every package in the pull request's version was checked against the lists", note.Detail);
+    }
 }

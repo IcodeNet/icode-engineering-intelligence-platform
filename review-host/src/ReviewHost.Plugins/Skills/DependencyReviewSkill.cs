@@ -136,7 +136,8 @@ public sealed class DependencyReviewSkill : IReviewSkill
         var paths = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var raw in (context.PullRequestPaths ?? []).Concat(context.AllChangedFiles))
         {
-            var path = raw.Replace('\\', '/').TrimStart('/');
+            // The path as git writes it: a backslash is part of a name, so src\lib/package-lock.json is never read as src/lib/package-lock.json.
+            var path = raw.TrimStart('/');
             if (path.Length > 0)
                 paths.Add(path);
         }
@@ -163,8 +164,8 @@ public sealed class DependencyReviewSkill : IReviewSkill
                 isNew = false;
             else if (line.StartsWith("new file mode", StringComparison.Ordinal))
                 isNew = true;
-            else if (isNew && line.StartsWith("+++ b/", StringComparison.Ordinal))
-                result.Add(line["+++ b/".Length..]);
+            else if (isNew && line.StartsWith("+++ ", StringComparison.Ordinal) && GitQuotedPath.HeaderPath(line[4..], "b/") is { } path)
+                result.Add(path);
         }
         return result;
     }

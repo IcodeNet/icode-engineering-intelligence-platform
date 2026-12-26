@@ -134,13 +134,19 @@ public static class CustomRuleGlob
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Regex> Cache = new();
 
-    /// <summary>True when <paramref name="glob"/> matches the whole <paramref name="path"/>. A glob that exceeds its timeout does not match.</summary>
-    public static bool Matches(string glob, string path)
+    /// <summary>True when <paramref name="glob"/> matches the whole <paramref name="path"/>, read with back slashes as forward slashes. A glob that exceeds its timeout does not match.</summary>
+    public static bool Matches(string glob, string path) => MatchesGitPath(glob, path.Replace('\\', '/'));
+
+    /// <summary>
+    /// True when <paramref name="glob"/> matches the whole <paramref name="path"/> as git writes it: only <c>/</c> separates folders, so a backslash is
+    /// part of a name. A glob that exceeds its timeout does not match.
+    /// </summary>
+    public static bool MatchesGitPath(string glob, string path)
     {
         var regex = Cache.Count > 256 ? Build(glob, true) : Cache.GetOrAdd(glob, g => Build(g, true));
         try
         {
-            return regex.IsMatch(path.Replace('\\', '/'));
+            return regex.IsMatch(path);
         }
         catch (RegexMatchTimeoutException)
         {
@@ -155,38 +161,36 @@ public static class CustomRuleGlob
             g = g[2..];
         var sb = new StringBuilder("^");
         for (var i = 0; i < g.Length; i++)
+            i += AppendToken(sb, g, i);
+        // \z, not $: a path may end in a line feed (git writes such a name quoted), and $ would also match before it.
+        sb.Append("\\z");
+        // Singleline, so that the . of ** also matches a line feed in a name.
+        return new Regex(sb.ToString(), (ignoreCase ? RegexOptions.IgnoreCase : RegexOptions.None) | RegexOptions.CultureInvariant | RegexOptions.Singleline, CustomRuleLimits.GlobTimeout);
+    }
+
+    // Appends the pattern of the glob token at g[i] and returns how many characters after it the token also used.
+    private static int AppendToken(StringBuilder sb, string g, int i)
+    {
+        if (g[i] == '*')
+            return AppendStar(sb, g, i);
+        sb.Append(g[i] == '?' ? "[^/]" : Regex.Escape(g[i].ToString()));
+        return 0;
+    }
+
+    // "**/" is any number of folders (none included), "**" any text, and "*" any text inside one path segment.
+    private static int AppendStar(StringBuilder sb, string g, int i)
+    {
+        if (i + 1 >= g.Length || g[i + 1] != '*')
         {
-            var c = g[i];
-            if (c == '*')
-            {
-                if (i + 1 < g.Length && g[i + 1] == '*')
-                {
-                    i++;
-                    if (i + 1 < g.Length && g[i + 1] == '/')
-                    {
-                        i++;
-                        sb.Append("(?:.*/)?");
-                    }
-                    else
-                    {
-                        sb.Append(".*");
-                    }
-                }
-                else
-                {
-                    sb.Append("[^/]*");
-                }
-            }
-            else if (c == '?')
-            {
-                sb.Append("[^/]");
-            }
-            else
-            {
-                sb.Append(Regex.Escape(c.ToString()));
-            }
+            sb.Append("[^/]*");
+            return 0;
         }
-        sb.Append('$');
-        return new Regex(sb.ToString(), (ignoreCase ? RegexOptions.IgnoreCase : RegexOptions.None) | RegexOptions.CultureInvariant, CustomRuleLimits.GlobTimeout);
+        if (i + 2 < g.Length && g[i + 2] == '/')
+        {
+            sb.Append("(?:.*/)?");
+            return 2;
+        }
+        sb.Append(".*");
+        return 1;
     }
 }

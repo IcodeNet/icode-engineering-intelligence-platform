@@ -456,4 +456,56 @@ public class ChangedLineCoverageTests : IDisposable
         Assert.Equal(Severity.Major, config.Severity);
         Assert.Contains(config.Warnings, w => w.Contains("changedLineCoverage.severity"));
     }
+
+    [Theory]
+    [InlineData("\"b/src/Orders/Caf\\303\\251.cs\"", "src/Orders/Café.cs")]
+    [InlineData("\"b/src/Orders/Cart\\tOld.cs\"", "src/Orders/Cart\tOld.cs")]
+    [InlineData("b/src/Orders/Cart .cs\t", "src/Orders/Cart .cs")]
+    public void AFileGitWritesQuoted_HasItsChangedLinesCounted(string newHeader, string name)
+    {
+        var repo = Repo();
+        Write(repo, "coverage/lcov.info", Lcov(name, (1, 1), (2, 0), (3, 0), (4, 1)));
+        var diff = $"diff --git a/x b/x\nnew file mode 100644\n--- /dev/null\n+++ {newHeader}\n@@ -0,0 +1,4 @@\n+a\n+b\n+c\n+d\n";
+        var context = new ReviewContext { RepoRoot = repo, PolicyPath = Policy(Enabled), UnifiedDiff = diff, ChangedFiles = [name] };
+
+        var findings = new ChangedLineCoveragePlugin().Run(context);
+
+        Assert.Equal(ChangedLineCoverageSkill.BelowMinimumId, findings[0].Id);
+        Assert.Equal("The tests run 50% of the changed executable lines (2 of 4); the minimum is 80%.", findings[0].Message);
+        Assert.Equal(ChangedLineCoverageSkill.UncoveredId, findings[1].Id);
+        Assert.Equal(name, findings[1].File);
+        Assert.Equal(2, findings[1].Line);
+        Assert.Empty(Notes(context));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ANameEndingInASpace_MatchesItsReportEntry(bool cobertura)
+    {
+        var repo = Repo();
+        const string name = "src/Orders/acme.cs ";
+        Write(repo, name, "class Acme {}");
+        Write(repo, cobertura ? "coverage/unit/coverage.cobertura.xml" : "coverage/lcov.info",
+            cobertura ? Cobertura(".", name, (1, 1), (2, 0)) : Lcov(name, (1, 1), (2, 0)));
+        var diff = $"diff --git a/{name} b/{name}\nnew file mode 100644\n--- /dev/null\n+++ b/{name}\t\n@@ -0,0 +1,2 @@\n+a\n+b\n";
+        var context = new ReviewContext { RepoRoot = repo, PolicyPath = Policy(Enabled), UnifiedDiff = diff, ChangedFiles = [name] };
+
+        var findings = new ChangedLineCoveragePlugin().Run(context);
+
+        Assert.Equal("The tests run 50% of the changed executable lines (1 of 2); the minimum is 80%.", findings[0].Message);
+        Assert.Equal(name, findings[1].File);
+        Assert.Empty(Notes(context));
+    }
+
+    [Fact]
+    public void AChangeToABackslashName_DoesNotMakeTheSlashReportUntrusted()
+    {
+        var context = new ReviewContext { RepoRoot = "/tmp", ChangedFiles = ["coverage\\lcov.info"] };
+
+        var changed = ChangedLineCoverageSkill.ChangedByPullRequest(context);
+
+        Assert.Contains("coverage\\lcov.info", changed);
+        Assert.DoesNotContain("coverage/lcov.info", changed);
+    }
 }
