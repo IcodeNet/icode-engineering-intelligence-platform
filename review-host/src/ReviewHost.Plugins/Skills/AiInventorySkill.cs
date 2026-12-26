@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using ReviewHost.Contracts;
@@ -102,11 +103,23 @@ public sealed class AiInventorySkill : IReviewSkill
     {
         if (scanner.LongLines == 0)
             return;
-        limits.Record(
-            RuleName,
-            AnalysisLimitKinds.Cap,
-            $"{scanner.LongLines} line(s) are longer than {AiInventoryPatterns.MaxModelLineLength} characters and were not read for model names, so a model name on them may be missing from the inventory; SDK imports, packages and MCP configuration on them are still read.",
-            scanner.LongLines);
+        limits.Record(RuleName, AnalysisLimitKinds.Cap, LongLinesDetail(scanner), scanner.LongLines);
+    }
+
+    // The long-lines entry names the first file with such a line and counts the others, so a reader can find, for example, a minified bundle. The
+    // numbers are written the same way on every machine (invariant culture: 4,096, not 4.096 or 4 096).
+    private static string LongLinesDetail(AiInventoryPatterns.Scanner scanner)
+    {
+        var first = PolicyLoader.SanitiseForMessage(scanner.FirstLongLineFile);
+        var where = scanner.LongLineFiles switch
+        {
+            0 => "",
+            1 => $" in {first}",
+            var files => string.Create(CultureInfo.InvariantCulture, $" in {files} files ({first} and {files - 1} other{(files == 2 ? "" : "s")})"),
+        };
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"{scanner.LongLines} line(s){where} are longer than {AiInventoryPatterns.MaxModelLineLength:N0} characters and were not read for model names, so a model name on them may be missing from the inventory; SDK imports, packages and MCP configuration on them are still read, with each pattern tried at no more than {AiInventoryPatterns.MaxTriesPerLongLine} places on a line.");
     }
 
     /// <summary>
@@ -249,7 +262,7 @@ public sealed class AiInventorySkill : IReviewSkill
         foreach (var line in clean)
         {
             var place = places is not null && places.TryGetValue(line.Number, out var p) ? p : PyProjectPlace.Unknown;
-            AddLine(use, line.Number, scanner.Scan(line.Text, kind, readModels, place));
+            AddLine(use, line.Number, scanner.Scan(line.Text, kind, readModels, place, file));
         }
         return use;
     }
