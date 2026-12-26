@@ -37,21 +37,37 @@ internal static class DiffAnalysisHelpers
 
     /// <summary>
     /// True when the diff takes a file away from <paramref name="pathPrefix"/>: it deletes a file there (<c>deleted file mode</c>, or <c>+++ /dev/null</c>),
-    /// or renames a file from there to a path outside it. Only file headers are read, so a modified file with removed lines does not count, and nor does
+    /// or renames a file from there to a path outside it. <paramref name="headers"/> are the file headers of the diff, read once by
+    /// <see cref="ChangeWalkthroughBuilder.ReadHeaders"/> and shared by every prefix, so a modified file with removed lines does not count, and nor does
     /// a rename that keeps the file under the prefix (the file still exists there).
     /// </summary>
-    internal static bool HasDeletesUnderPath(string? unifiedDiff, string pathPrefix)
+    internal static bool HasDeletesUnderPath(ChangeWalkthroughBuilder.DiffHeaders headers, string pathPrefix)
     {
-        if (string.IsNullOrEmpty(unifiedDiff))
-            return false;
         var prefix = NormalizePath(pathPrefix).TrimEnd('/');
         if (prefix.Length == 0)
             return false;
-        var headers = ChangeWalkthroughBuilder.ReadHeaders(unifiedDiff);
         if (headers.Deleted.Any(p => PathPrefix.Matches(p, prefix)))
             return true;
-        return headers.Renamed.Any(r => PathPrefix.Matches(r.From, prefix) && !PathPrefix.Matches(r.To, prefix));
+        return headers.Renamed.Any(r => MovesOutOf(r.From, r.To, prefix));
     }
+
+    /// <summary>
+    /// True when a rename from <paramref name="from"/> under <paramref name="prefix"/> takes the file out of it. The old path is matched to the
+    /// prefix ignoring letter case, as every prefix is, but the new path stays under it only when it keeps the same letters exactly: the old path's
+    /// own spelling of the prefix, or the prefix as the policy writes it. Git and the file systems of most build machines tell letter case apart,
+    /// so a case-only move such as <c>config/rules/x.yml</c> to <c>Config/Rules/x.yml</c> leaves <c>config/rules/</c> without the file and counts
+    /// as a move out.
+    /// </summary>
+    internal static bool MovesOutOf(string from, string to, string prefix)
+    {
+        if (!PathPrefix.Matches(from, prefix))
+            return false;
+        return !IsUnderExactly(to, from[..prefix.Length]) && !IsUnderExactly(to, prefix);
+    }
+
+    // True when the path equals the prefix or lies beneath it, with the same letter case.
+    private static bool IsUnderExactly(string path, string prefix) =>
+        path.StartsWith(prefix, StringComparison.Ordinal) && (path.Length == prefix.Length || path[prefix.Length] == '/');
 
     // Extensions of files that are never counted as source, the parts of a path that mark a test, and the extensions of source files.
     private static readonly string[] NonSourceExtensions = [".md", ".json", ".yml", ".yaml", ".txt"];

@@ -88,6 +88,54 @@ public class PrRiskDeleteSignalTests : IDisposable
         "-enabled: true\n" +
         "+enabled: false\n";
 
+    // A rename out of the path that also edits the file (similarity below 100%): the file is still gone from the path.
+    private const string RenamedOutEditedDiff =
+        "diff --git a/config/rules/old.yml b/archive/old.yml\n" +
+        "similarity index 75%\n" +
+        "rename from config/rules/old.yml\n" +
+        "rename to archive/old.yml\n" +
+        "index 1111111..2222222 100644\n" +
+        "--- a/config/rules/old.yml\n" +
+        "+++ b/archive/old.yml\n" +
+        "@@ -1,2 +1,2 @@\n" +
+        "-enabled: true\n" +
+        "+enabled: false\n" +
+        " name: sample\n";
+
+    // A deleted binary file has no --- and +++ lines, only a "Binary files ... differ" line after the mode line.
+    private const string DeletedBinaryDiff =
+        "diff --git a/config/rules/logo.png b/config/rules/logo.png\n" +
+        "deleted file mode 100644\n" +
+        "index 1111111..0000000\n" +
+        "Binary files a/config/rules/logo.png and /dev/null differ\n";
+
+    // A changed binary file under the path: not a delete.
+    private const string ModifiedBinaryDiff =
+        "diff --git a/config/rules/logo.png b/config/rules/logo.png\n" +
+        "index 1111111..2222222 100644\n" +
+        "Binary files a/config/rules/logo.png and b/config/rules/logo.png differ\n";
+
+    // A case-only move: git and most build machines tell config/rules/ and Config/Rules/ apart, so the file leaves config/rules/.
+    private const string CaseOnlyMoveDiff =
+        "diff --git a/config/rules/old.yml b/Config/Rules/old.yml\n" +
+        "similarity index 100%\n" +
+        "rename from config/rules/old.yml\n" +
+        "rename to Config/Rules/old.yml\n";
+
+    // A rename within the path that changes only the case of the file name: the folder keeps its spelling, so the file stays under the path.
+    private const string CaseOnlyFileNameDiff =
+        "diff --git a/config/rules/old.yml b/config/rules/Old.yml\n" +
+        "similarity index 100%\n" +
+        "rename from config/rules/old.yml\n" +
+        "rename to config/rules/Old.yml\n";
+
+    // A file under a differently spelt folder moves to the path as the policy writes it: it arrives under the watched path, so it does not count.
+    private const string CaseOnlyMoveIntoPolicySpellingDiff =
+        "diff --git a/Config/Rules/old.yml b/config/rules/old.yml\n" +
+        "similarity index 100%\n" +
+        "rename from Config/Rules/old.yml\n" +
+        "rename to config/rules/old.yml\n";
+
     // A modified file under the path is followed by a deleted file outside it: the delete outside must not count.
     private const string ModifiedThenDeletedElsewhereDiff =
         ModifiedDiff +
@@ -107,6 +155,12 @@ public class PrRiskDeleteSignalTests : IDisposable
         { "renamed within the path, no content change", RenamedWithinDiff, false },
         { "renamed within the path, edited", RenamedWithinEditedDiff, false },
         { "modified under the path, deleted elsewhere", ModifiedThenDeletedElsewhereDiff, false },
+        { "renamed out of the path, edited", RenamedOutEditedDiff, true },
+        { "deleted binary file", DeletedBinaryDiff, true },
+        { "modified binary file", ModifiedBinaryDiff, false },
+        { "case-only move of the folder", CaseOnlyMoveDiff, true },
+        { "case-only rename of the file name within the path", CaseOnlyFileNameDiff, false },
+        { "case-only move into the path as the policy writes it", CaseOnlyMoveIntoPolicySpellingDiff, false },
     };
 
     private ReviewContext Context(string diff) => new()
@@ -151,6 +205,51 @@ public class PrRiskDeleteSignalTests : IDisposable
         var message = Assert.Single(result.Findings).Message;
         Assert.Contains("Critical path(s) touched: `config/rules/rules.yml`", message, StringComparison.Ordinal);
         Assert.DoesNotContain("Sensitive deletes under", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FilesTouched_DeleteFinding_SaysDeletesOrMoves()
+    {
+        var result = new FilesTouchedAnalyzer().Analyze(Context(RenamedOutDiff));
+
+        var finding = Assert.Single(result.Findings, f => f.Id == "PrRisk-DeletesUnderPath");
+        Assert.Equal("PR deletes or moves files out of 'config/rules/'. Verify this is intentional.", finding.Message);
+    }
+
+    // The changed-file list holds only the new path of a rename, so a rename out of a critical path gives no "Critical path(s) touched" note.
+    [Fact]
+    public void RiskUnknowns_RenameOutOfCriticalPath_HasDeleteNoteButNoCriticalPathNote()
+    {
+        var result = new RiskUnknownsAnalyzer().Analyze(Context(RenamedOutDiff));
+
+        var message = Assert.Single(result.Findings).Message;
+        Assert.Contains("Sensitive deletes under: `config/rules`", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Critical path(s) touched", message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("config/rules/a.yml", "Config/Rules/a.yml", "config/rules", true)]
+    [InlineData("config/rules/a.yml", "config/rules/A.yml", "config/rules", false)]
+    [InlineData("Config/Rules/a.yml", "config/rules/a.yml", "config/rules", false)]
+    [InlineData("Config/Rules/a.yml", "Config/Rules/b.yml", "config/rules", false)]
+    [InlineData("config/rules/a.yml", "config/rules-old/a.yml", "config/rules", true)]
+    [InlineData("config/rules/a.yml", "config/rules", "config/rules", false)]
+    [InlineData("docs/a.md", "config/rules/a.md", "config/rules", false)]
+    public void MovesOutOf_KeepsLetterCaseOfTheNewPath(string from, string to, string prefix, bool expected)
+    {
+        Assert.Equal(expected, DiffAnalysisHelpers.MovesOutOf(from, to, prefix));
+    }
+
+    [Fact]
+    public void HasDeletesUnderPath_ReadsHeadersOnceForEveryPrefix()
+    {
+        var headers = ChangeWalkthroughBuilder.ReadHeaders(RenamedOutDiff + DeletedBinaryDiff);
+
+        Assert.True(DiffAnalysisHelpers.HasDeletesUnderPath(headers, "config/rules/"));
+        Assert.True(DiffAnalysisHelpers.HasDeletesUnderPath(headers, "config"));
+        Assert.False(DiffAnalysisHelpers.HasDeletesUnderPath(headers, "archive"));
+        Assert.False(DiffAnalysisHelpers.HasDeletesUnderPath(headers, "config/rule"));
+        Assert.False(DiffAnalysisHelpers.HasDeletesUnderPath(headers, "  "));
     }
 
     [Fact]
