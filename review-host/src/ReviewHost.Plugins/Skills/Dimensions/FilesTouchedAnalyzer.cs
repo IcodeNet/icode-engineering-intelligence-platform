@@ -54,28 +54,9 @@ public sealed class FilesTouchedAnalyzer : IDimensionAnalyzer
             }
         }
 
-        foreach (var pathPrefix in config.WarnIfDeletesUnderPaths)
-        {
-            if (string.IsNullOrWhiteSpace(pathPrefix))
-                continue;
-            var prefix = pathPrefix.Replace('\\', '/').TrimEnd('/');
-            if (!string.IsNullOrEmpty(context.UnifiedDiff) && HasDeletesUnderPath(context.UnifiedDiff, prefix))
-            {
-                findings.Add(new Finding
-                {
-                    Id = "PrRisk-DeletesUnderPath",
-                    Severity = Severity.Minor,
-                    Rule = "PrRisk",
-                    Message = $"PR deletes files under '{pathPrefix}'. Verify this is intentional.",
-                    File = "",
-                    Category = "Risk",
-                    Suggestion = "Confirm deletions under sensitive paths are intended.",
-                    Confidence = 1.0,
-                    RuleDocUrl = PrRiskRuleDocs.GetUrl("PrRisk-DeletesUnderPath")
-                });
-                break;
-            }
-        }
+        var deleteFinding = DeleteUnderPathFinding(context.UnifiedDiff, config.WarnIfDeletesUnderPaths);
+        if (deleteFinding != null)
+            findings.Add(deleteFinding);
 
         return new DimensionResult
         {
@@ -85,6 +66,29 @@ public sealed class FilesTouchedAnalyzer : IDimensionAnalyzer
             Level = level,
             Summary = $"{count} file(s) changed, {lineCount} diff lines.",
             Findings = findings
+        };
+    }
+
+    // One finding for the first watched path that the diff deletes or moves files out of; the diff's file headers are read once for every path.
+    private static Finding? DeleteUnderPathFinding(string? unifiedDiff, IReadOnlyList<string> pathPrefixes)
+    {
+        if (string.IsNullOrEmpty(unifiedDiff))
+            return null;
+        var headers = ChangeWalkthroughBuilder.ReadHeaders(unifiedDiff);
+        var pathPrefix = pathPrefixes.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p) && HasDeletesUnderPath(headers, p));
+        if (pathPrefix == null)
+            return null;
+        return new Finding
+        {
+            Id = "PrRisk-DeletesUnderPath",
+            Severity = Severity.Minor,
+            Rule = "PrRisk",
+            Message = $"PR deletes or moves files out of '{pathPrefix}'. Verify this is intentional.",
+            File = "",
+            Category = "Risk",
+            Suggestion = "Confirm that deleting or moving files out of sensitive paths is intended.",
+            Confidence = 1.0,
+            RuleDocUrl = PrRiskRuleDocs.GetUrl("PrRisk-DeletesUnderPath")
         };
     }
 
