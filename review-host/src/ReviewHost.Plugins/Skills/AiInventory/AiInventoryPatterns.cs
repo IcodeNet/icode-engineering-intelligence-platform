@@ -142,8 +142,10 @@ internal static class AiInventoryPatterns
     private const string ModelPart =
         @"(?:\d{1,3}(?:\.\d)?[bBkKmM]|\d{1,2}x\d{1,3}[bB]|[aA]\d{1,2}[bB]|\d{1,4}(?:\.\d{1,2})?|[vV]\d{1,2}(?:\.\d{1,2})?|(?i:" + ModelWord + "))";
 
-    // A part that names a size or a variant, not a number: the first part after a bare phi-N must be one, as phi-3-1 is a sum.
-    private const string ModelWordPart = @"(?:\d{1,3}(?:\.\d)?[bBkKmM]|(?i:" + ModelWord + "))";
+    // A part that names a size or one of Phi's own variants, not a number or another word: the first part after a bare phi-N must be one, as phi-3-1
+    // is a sum and phi-3-max(a, b) or phi-4-long is maths with a function or type name (max and long are model words of other families).
+    private const string PhiWord = "mini|small|medium|vision|reasoning|multimodal|instruct|moe|flash";
+    private const string ModelWordPart = @"(?:\d{1,3}(?:\.\d)?[bBkKmM]|(?i:" + PhiWord + "))";
 
     // Up to six parts, after a dash, then at most one whole date with up to three parts after it; and the same after a dash or a colon, for the families
     // Ollama tags as name:tag (llama3.1:8b, qwen2.5:7b).
@@ -153,13 +155,13 @@ internal static class AiInventoryPatterns
     // Model ids, in the lower-case shape the providers' APIs take (some also with a capital, as Hugging Face names them). Each needs a version, size or
     // family word after the name, so the bare word (claude, gemini, llama, mistral, deepseek, grok, qwen, phi) is never a match. A provider prefix such
     // as `anthropic.` or `meta-llama/` may come before the id. Phi needs version 3 or later, and a bare phi-N reads as a sum (w = phi-3), so it needs a
-    // minor version (phi-3.5), a size or variant after it (phi-3-mini, phi-4-reasoning) or, straight before it, a quote ("phi-4"),
+    // minor version (phi-3.5), a size or one of Phi's own variants after it (phi-3-mini, phi-4-reasoning; see PhiWord) or, straight before it, a quote ("phi-4"),
     // the microsoft/ prefix, an Azure /models/ path, a key whose name contains "model" in any letter case (model: phi-4, MODEL=phi-4, chat_model = phi-3)
     // or --model; an Ollama tag (phi4:14b) counts.
     private static readonly Regex ModelName = new(
         @"(?<![A-Za-z0-9_\-])(?<model>"
         + @"gpt-(?:3\.5|4(?:\.\d)?o?|5(?:\.\d)?|oss)" + DashParts
-        + @"|o[134]-(?:mini|preview|pro)" + DashParts
+        + @"|o[134]-(?:mini|preview|pro|20\d{2}-\d{2}-\d{2})" + DashParts
         + @"|claude-(?:(?:\d(?:[.-]\d)?-)?(?:opus|sonnet|haiku|instant)(?:-\d{1,2}(?:[.-]\d{1,2})?)?|\d(?:\.\d)?)(?:-\d{8}|-latest)?(?:-v\d{1,2}(?::\d{1,2})?)?"
         + @"|gemini-(?:\d(?:\.\d)?|pro|ultra|nano|flash|exp)" + DashParts
         + @"|[Ll]lama-?\d(?:\.\d)?" + TagParts
@@ -434,8 +436,12 @@ internal static class AiInventoryPatterns
 
         // The package names a pyproject.toml line gives at its place: every string in a dependency list (also a list on one line), the key in a Poetry
         // dependency table, nothing elsewhere; where the table is not known, a string or key at the start of the line and every string of a list on it.
+        // A comment line gives none.
         private List<string> PyProjectNames(string text, PyProjectPlace place)
         {
+            // A comment line names no package, even when it holds a quoted name ("# 'openai',") or a whole list.
+            if (text.TrimStart().StartsWith('#'))
+                return [];
             switch (place)
             {
                 case PyProjectPlace.DependencyList:
@@ -462,8 +468,8 @@ internal static class AiInventoryPatterns
         /// <c>[tool.uv]</c>, and every key under <c>[project.optional-dependencies]</c>, <c>[dependency-groups]</c> and <c>[tool.pdm.dev-dependencies]</c>;
         /// the dependency tables are Poetry's <c>[tool.poetry.dependencies]</c>, <c>[tool.poetry.dev-dependencies]</c> and
         /// <c>[tool.poetry.group.&lt;name&gt;.dependencies]</c>. Hatch's <c>dependencies</c> and <c>extra-dependencies</c> under
-        /// <c>[tool.hatch.envs.&lt;name&gt;]</c> are dependency lists too. <c>[build-system] requires</c> lists build tools, not what the code uses, so it
-        /// is not read. Multi-line strings (<c>"""</c> and <c>'''</c>) are not followed, so a line inside one that looks like a table header or a key is
+        /// <c>[tool.hatch.envs.&lt;name&gt;]</c> are dependency lists too; a quoted environment name with a dot, such as
+        /// <c>[tool.hatch.envs."py3.11"]</c>, is one name. <c>[build-system] requires</c> lists build tools, not what the code uses, so it is not read. Multi-line strings (<c>"""</c> and <c>'''</c>) are not followed, so a line inside one that looks like a table header or a key is
         /// read as one; that is rare, and it can only report more, never less.
         /// </summary>
         public IReadOnlyDictionary<int, PyProjectPlace> PyProjectPlaces(IEnumerable<ScanLine> lines, bool wholeFile)
@@ -567,8 +573,36 @@ internal static class AiInventoryPatterns
             || string.Equals(table, "tool.poetry.dev-dependencies", StringComparison.OrdinalIgnoreCase)
             || (table.StartsWith("tool.poetry.group.", StringComparison.OrdinalIgnoreCase) && table.EndsWith(".dependencies", StringComparison.OrdinalIgnoreCase));
 
-        // A TOML table or key name without its quotes and the spaces around its dots.
-        private static string TomlName(string name) => string.Concat(name.Where(c => c != '"' && c != '\'' && !char.IsWhiteSpace(c)));
+            // A dot inside a quoted name ([tool.hatch.envs."py3.11"]), kept apart from the dots that separate names, so "py3.11" stays one name.
+        private const char QuotedDot = '\u0001';
+
+        // A TOML table or key name without its quotes and the spaces around its dots; a dot inside quotes becomes QuotedDot.
+        private static string TomlName(string name)
+        {
+            var result = new System.Text.StringBuilder(name.Length);
+            char? quote = null;
+            foreach (var c in name)
+                quote = TomlNameChar(c, quote, result);
+            return result.ToString();
+        }
+
+        // Adds one character of a name to the result and gives the quote that is open after it: inside quotes every character but the closing quote
+        // is kept (a dot as QuotedDot); outside them a quote opens a string and white space is dropped.
+        private static char? TomlNameChar(char c, char? quote, System.Text.StringBuilder result)
+        {
+            if (quote is { } q)
+            {
+                if (c == q)
+                    return null;
+                result.Append(c == '.' ? QuotedDot : c);
+                return q;
+            }
+            if (c is '"' or '\'')
+                return c;
+            if (!char.IsWhiteSpace(c))
+                result.Append(c);
+            return null;
+        }
 
         // How many brackets ([ and {) the text opens less those it closes, outside strings and before a comment.
         private static int Brackets(string text)
@@ -579,24 +613,32 @@ internal static class AiInventoryPatterns
             {
                 var c = text[i];
                 if (quote is { } q)
-                {
-                    if (c == '\\' && q == '"')
-                        i++;
-                    else if (c == q)
-                        quote = null;
-                    continue;
-                }
-                if (c == '#')
+                    (quote, i) = InString(c, i, q);
+                else if (c == '#')
                     break;
-                if (c is '"' or '\'')
+                else if (c is '"' or '\'')
                     quote = c;
-                else if (c is '[' or '{')
-                    depth++;
-                else if (c is ']' or '}')
-                    depth--;
+                else
+                    depth += BracketStep(c);
             }
             return depth;
         }
+
+        // Inside a string opened by q: a backslash in a double-quoted string skips the next character, and q closes the string.
+        private static (char? Quote, int Index) InString(char c, int i, char q)
+        {
+            if (c == '\\' && q == '"')
+                return (q, i + 1);
+            return (c == q ? null : q, i);
+        }
+
+        // +1 for a bracket that opens ([ or {), -1 for one that closes, 0 for any other character.
+        private static int BracketStep(char c) => c switch
+        {
+            '[' or '{' => 1,
+            ']' or '}' => -1,
+            _ => 0,
+        };
 
         private List<string> Models(string text)
         {

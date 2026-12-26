@@ -417,6 +417,9 @@ public class AiInventoryTests : IDisposable
     [InlineData("OpenAI", "[tool.hatch.envs.default]", "dependencies = [", "  \"openai>=1.0\",", "]")]
     [InlineData("Anthropic", "[tool.hatch.envs.test]", "extra-dependencies = [\"anthropic\"]")]
     [InlineData("Mistral", "[tool.hatch.envs]", "lint.dependencies = [\"mistralai\"]")]
+    [InlineData("OpenAI", "[tool.hatch.envs.\"py3.11\"]", "dependencies = [\"openai\"]")]
+    [InlineData("Anthropic", "[tool.hatch.envs.'py3.12']", "extra-dependencies = [", "  \"anthropic\",", "]")]
+    [InlineData("Groq", "[tool.hatch.envs . \"test.unit\"]", "dependencies = [\"groq\"]")]
     public void PyProject_DependencyListsAndTables_Count(string providers, params string[] lines)
     {
         Assert.Contains("AI provider SDK or package: " + providers + ".", Single("pyproject.toml", lines).Message);
@@ -433,6 +436,9 @@ public class AiInventoryTests : IDisposable
     [InlineData("[tool.hatch.envs.default]", "features = [\"openai\"]")]
     [InlineData("[tool.hatch.envs.default.scripts]", "dependencies = [\"openai\"]")]
     [InlineData("[tool.hatch.envs]", "dependencies = [\"openai\"]")]
+    [InlineData("[tool.hatch.envs.\"py3.11\".scripts]", "dependencies = [\"openai\"]")]
+    [InlineData("[tool.hatch.envs.py3.11]", "dependencies = [\"openai\"]")]
+    [InlineData("[tool.hatch.envs.\"py3.11\"]", "features = [\"openai\"]")]
     public void PyProject_OtherTables_DoNotCount(params string[] lines)
     {
         None("pyproject.toml", lines);
@@ -445,6 +451,36 @@ public class AiInventoryTests : IDisposable
     public void PyProject_EnvironmentMarkers_AreNotPackages(params string[] lines)
     {
         None("pyproject.toml", lines);
+    }
+
+    // A commented line inside a dependency list names no package, whatever quoted names it holds.
+    [Theory]
+    [InlineData("[project]", "dependencies = [", "  \"requests\",", "  # 'openai',", "]")]
+    [InlineData("[project]", "dependencies = [", "  # \"anthropic\", \"openai>=1.0\"", "]")]
+    [InlineData("[project.optional-dependencies]", "ai = [", "#'mistralai',", "]")]
+    [InlineData("[tool.poetry.dependencies]", "# openai = \"^1.0\"")]
+    [InlineData("# dependencies = [\"openai\"]")]
+    public void PyProject_CommentedLineInADependencyList_DoesNotCount(params string[] lines)
+    {
+        None("pyproject.toml", lines);
+    }
+
+    // Brackets inside strings (also after an escaped quote) and after a comment do not open or close the list, so the list ends at its own ].
+    [Fact]
+    public void PyProject_BracketsInStringsAndComments_DoNotMoveTheEndOfTheList()
+    {
+        var f = Single("pyproject.toml", "[project]", "dependencies = [ \"acme-orders\\\"[x\", 'acme-web[{', # [ {", "  \"openai\",", "]",
+            "[tool.acme]", "plugins = [\"anthropic\"]");
+        Assert.Contains("AI provider SDK or package: OpenAI.", f.Message);
+        Assert.DoesNotContain("Anthropic", f.Message);
+    }
+
+    [Fact]
+    public void PyProject_LineAfterACommentedLine_StillCounts()
+    {
+        var f = Single("pyproject.toml", "[project]", "dependencies = [", "  # 'openai',", "  \"anthropic\",", "]");
+        Assert.Contains("AI provider SDK or package: Anthropic.", f.Message);
+        Assert.DoesNotContain("OpenAI", f.Message);
     }
 
     [Fact]
@@ -553,6 +589,14 @@ public class AiInventoryTests : IDisposable
     [InlineData("args: --model phi-4", "phi-4")]
     [InlineData("model: phi-4", "phi-4")]
     [InlineData("chat_model = phi-3", "phi-3")]
+    [InlineData("model: o1-2024-12-17", "o1-2024-12-17")]
+    [InlineData("model: o3-2025-04-16", "o3-2025-04-16")]
+    [InlineData("model: o1-pro-2025-03-19", "o1-pro-2025-03-19")]
+    [InlineData("model: phi-3-vision-128k-instruct", "phi-3-vision-128k-instruct")]
+    [InlineData("model: phi-4-multimodal-instruct", "phi-4-multimodal-instruct")]
+    [InlineData("model: phi-4-reasoning-plus", "phi-4-reasoning-plus")]
+    [InlineData("model: phi-3-14b", "phi-3-14b")]
+    [InlineData("model: \"phi-4-max\"", "phi-4-max")]
     public void ModelNames(string line, string model)
     {
         var f = Single("config/assistant.yaml", line);
@@ -592,6 +636,16 @@ public class AiInventoryTests : IDisposable
     [InlineData("ratio = a/phi-3")]
     [InlineData("half = 2/phi-4")]
     [InlineData("w = phi-3 # model")]
+    [InlineData("y = phi-3-max(a, b)")]
+    [InlineData("y = phi-4-long")]
+    [InlineData("z = phi-3-plus * 2")]
+    [InlineData("t = phi-4-turbo")]
+    [InlineData("x = o1-2")]
+    [InlineData("x = o1-2024")]
+    [InlineData("x = o1-2024-12")]
+    [InlineData("x = o3-20241-12-17")]
+    [InlineData("x = o1-2024-12-170")]
+    [InlineData("release: o2-2024-12-17")]
     public void ModelName_NearMisses(string line)
     {
         None("config/assistant.yaml", line);
@@ -702,9 +756,12 @@ public class AiInventoryTests : IDisposable
     }
 
     [Theory]
-    [InlineData("tools/.mcp.json", ".mcp.json")]
     [InlineData(".cursor/mcp.json", "examples/mcp.json")]
     [InlineData("examples/mcp.json", "docs/examples/mcp.json")]
+    [InlineData("tools/.mcp.json", "examples/.mcp.json")]
+    [InlineData(".mcp.json", "tools/.mcp.json")]
+    [InlineData("tools/mcp.json", "mcp.json")]
+    [InlineData("tools/claude_desktop_config.json", "claude_desktop_config.json")]
     public void McpConfigFile_MovedUnchanged_DoesNotCount(string from, string to)
     {
         var diff = $"diff --git a/{from} b/{to}\nsimilarity index 100%\nrename from {from}\nrename to {to}\n";
@@ -722,9 +779,24 @@ public class AiInventoryTests : IDisposable
         Assert.Equal(folder, AiInventorySkill.AssistantFolder(path));
     }
 
+    // Claude Code reads a project's .mcp.json only at the repository root.
+    [Theory]
+    [InlineData(".mcp.json", "")]
+    [InlineData(".MCP.json", "")]
+    [InlineData(".cursor/mcp.json", ".cursor")]
+    [InlineData("tools/.mcp.json", null)]
+    [InlineData("mcp.json", null)]
+    [InlineData(".mcp.json.bak", null)]
+    public void AssistantLocation_IsAnAssistantFolderOrTheRootMcpFile(string path, string? location)
+    {
+        Assert.Equal(location, AiInventorySkill.AssistantLocation(path));
+    }
+
     [Theory]
     [InlineData("diff --git a/tools/.mcp.json b/.mcp.json\nsimilarity index 92%\nrename from tools/.mcp.json\nrename to .mcp.json\n")]
     [InlineData("diff --git a/tools/.mcp.json b/.cursor/mcp.json\nsimilarity index 100%\nrename from tools/.mcp.json\nrename to .cursor/mcp.json\n")]
+    [InlineData("diff --git a/tools/.mcp.json b/.mcp.json\nsimilarity index 100%\nrename from tools/.mcp.json\nrename to .mcp.json\n")]
+    [InlineData("diff --git a/apps/acme-orders-web/.mcp.json b/.mcp.json\nsimilarity index 100%\nrename from apps/acme-orders-web/.mcp.json\nrename to .mcp.json\n")]
     [InlineData("diff --git a/examples/mcp.json b/.cursor/mcp.json\nsimilarity index 100%\nrename from examples/mcp.json\nrename to .cursor/mcp.json\n")]
     [InlineData("diff --git a/mcp.json b/.VSCode/mcp.json\nsimilarity index 100%\nrename from mcp.json\nrename to .VSCode/mcp.json\n")]
     [InlineData("diff --git a/.cursor/mcp.json b/.vscode/mcp.json\nsimilarity index 100%\nrename from .cursor/mcp.json\nrename to .vscode/mcp.json\n")]

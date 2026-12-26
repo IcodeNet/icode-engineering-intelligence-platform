@@ -100,9 +100,10 @@ public sealed class AiInventorySkill : IReviewSkill
     /// <summary>
     /// The paths the diff creates: the new path of a section with <c>new file mode</c>, and the target of <c>rename to</c> or <c>copy to</c>. Paths in quotes
     /// (git quotes unusual characters) are left out, as <see cref="UnifiedDiffLines"/> leaves them out of a rename. A rename with <c>similarity index 100%</c>
-    /// whose old and new file names are the same (a move of <c>tools/.mcp.json</c> to <c>.mcp.json</c>, unchanged) creates nothing new, so it is left out,
-    /// unless the target is in an assistant folder (<see cref="AssistantFolder"/>) the source was not in: a move of <c>examples/mcp.json</c> to
-    /// <c>.cursor/mcp.json</c>, or of <c>.cursor/mcp.json</c> to <c>.vscode/mcp.json</c>, is what makes an assistant start the servers, so it counts.
+    /// whose old and new file names are the same (a move of <c>tools/.mcp.json</c> to <c>examples/.mcp.json</c>, unchanged) creates nothing new, so it is
+    /// left out, unless the target is in an assistant location (<see cref="AssistantLocation"/>) the source was not in: a move of <c>examples/mcp.json</c>
+    /// to <c>.cursor/mcp.json</c>, of <c>.cursor/mcp.json</c> to <c>.vscode/mcp.json</c>, or of <c>tools/.mcp.json</c> to the repository root, is what
+    /// makes an assistant start the servers, so it counts.
     /// </summary>
     internal static IReadOnlyList<string> CreatedFiles(string diff)
     {
@@ -168,10 +169,23 @@ public sealed class AiInventorySkill : IReviewSkill
         }
     }
 
-    // An unchanged move that creates nothing new: the file name stays the same, and the target is not in an assistant folder the source was not in.
+    // An unchanged move that creates nothing new: the file name stays the same, and the target is not in an assistant location the source was not in.
     private static bool IsPlainMove(string from, string to) =>
         string.Equals(FileName(from), FileName(to), StringComparison.OrdinalIgnoreCase)
-        && !(AssistantFolder(to) is { } folder && !string.Equals(folder, AssistantFolder(from), StringComparison.OrdinalIgnoreCase));
+        && !(AssistantLocation(to) is { } location && !string.Equals(location, AssistantLocation(from), StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Where an assistant reads the MCP configuration at <paramref name="path"/>, else null: the assistant folder (<see cref="AssistantFolder"/>), or the
+    /// empty string for <c>.mcp.json</c> at the repository root, the only place Claude Code reads a project's <c>.mcp.json</c>.
+    /// </summary>
+    internal static string? AssistantLocation(string path)
+    {
+        if (string.Equals(path, RootMcpFile, StringComparison.OrdinalIgnoreCase))
+            return "";
+        return AssistantFolder(path);
+    }
+
+    private const string RootMcpFile = ".mcp.json";
 
     /// <summary>The folder names whose MCP configuration an assistant reads: Cursor's <c>.cursor</c> and VS Code's <c>.vscode</c>. Letter case is ignored.</summary>
     internal static IReadOnlySet<string> AssistantFolderNames { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".cursor", ".vscode" };
