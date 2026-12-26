@@ -84,12 +84,13 @@ public static class SafeFileReader
     {
         if ((File.GetAttributes(full) & (FileAttributes.Directory | FileAttributes.Device)) != 0)
             return SafeReadStatus.NotRegularFile;
-        return UnixFileTypes.Supported ? UnixStatus(full) : SafeReadStatus.Ok;
+        return UnixFileTypes.Supported ? UnixStatus(UnixFileTypes.KindOf(full)) : SafeReadStatus.Ok;
     }
 
-    private static SafeReadStatus UnixStatus(string full) => UnixFileTypes.KindOf(full) switch
+    /// <summary>The status for what lstat says a path is. An unknown kind (the call failed) is Ok, so the attribute checks decide and a regular file is still read.</summary>
+    internal static SafeReadStatus UnixStatus(UnixFileKind kind) => kind switch
     {
-        UnixFileKind.Regular => SafeReadStatus.Ok,
+        UnixFileKind.Regular or UnixFileKind.Unknown => SafeReadStatus.Ok,
         UnixFileKind.Missing => SafeReadStatus.Missing,
         UnixFileKind.SymbolicLink => SafeReadStatus.SymbolicLink,
         _ => SafeReadStatus.NotRegularFile,
@@ -98,16 +99,18 @@ public static class SafeFileReader
     /// <summary>
     /// Opens a path that <see cref="Check"/> accepted, for reading. On Linux and macOS the open never waits (a named pipe put in place
     /// after the check does not block it), does not follow a symbolic link at the last part of the path, and is refused unless the
-    /// open file is a regular file; null is returned with the reason in <paramref name="status"/>. Elsewhere the file is opened as usual.
+    /// open file is a regular file; null is returned with the reason in <paramref name="status"/>. Elsewhere, and when the native open
+    /// cannot be made or fails for an unexpected reason, the file is opened as .NET opens it, so an unusable native call never refuses a file.
     /// </summary>
     internal static FileStream? OpenForRead(string fullPath, out SafeReadStatus status)
     {
-        if (!UnixFileTypes.Supported)
-        {
-            status = SafeReadStatus.Ok;
+        var handle = null as Microsoft.Win32.SafeHandles.SafeFileHandle;
+        var ordinary = !UnixFileTypes.Supported;
+        status = SafeReadStatus.Ok;
+        if (!ordinary)
+            handle = UnixFileTypes.OpenRegular(fullPath, out status, out ordinary);
+        if (ordinary)
             return new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        }
-        var handle = UnixFileTypes.OpenRegular(fullPath, out status);
         if (handle == null)
             return null;
         try
@@ -136,40 +139,72 @@ public static class SafeFileReader
             using var stream = OpenForRead(full, out var opened);
             if (stream == null)
                 return SafeReadResult.Skipped(opened);
-            var lines = new List<SafeLine>();
             using var reader = new StreamReader(stream);
-            var buffer = new char[4096];
-            var line = new StringBuilder();
-            var number = 1;
-            var charsRead = 0L;
-            int read;
-            while ((read = reader.Read(buffer, 0, buffer.Length)) > 0)
-            {
-                charsRead += read;
-                if (charsRead > MaxFileBytes)
-                    return SafeReadResult.Skipped(SafeReadStatus.TooLarge);
-                for (var i = 0; i < read; i++)
-                {
-                    var c = buffer[i];
-                    if (c == '\n')
-                    {
-                        lines.Add(new SafeLine(number++, Finish(line)));
-                        if (maxLines < int.MaxValue && number > maxLines + 1)
-                            return new SafeReadResult(SafeReadStatus.Ok, lines, "");
-                    }
-                    else if (line.Length < MaxLineLength + 1)
-                    {
-                        line.Append(c);
-                    }
-                }
-            }
-            if (line.Length > 0)
-                lines.Add(new SafeLine(number, Finish(line)));
-            return new SafeReadResult(SafeReadStatus.Ok, lines, "");
+            return ReadLinesFrom(reader, maxLines);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             return SafeReadResult.Skipped(SafeReadStatus.Missing);
+        }
+    }
+
+    // Reads the lines in chunks, stopping at the size cap or one line past maxLines.
+    private static SafeReadResult ReadLinesFrom(StreamReader reader, int maxLines)
+    {
+        var collector = new LineCollector(maxLines);
+        var buffer = new char[4096];
+        var charsRead = 0L;
+        int read;
+        while ((read = reader.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            charsRead += read;
+            if (charsRead > MaxFileBytes)
+                return SafeReadResult.Skipped(SafeReadStatus.TooLarge);
+            if (collector.AddChunk(buffer, read))
+                return new SafeReadResult(SafeReadStatus.Ok, collector.Lines, "");
+        }
+        collector.FinishLastLine();
+        return new SafeReadResult(SafeReadStatus.Ok, collector.Lines, "");
+    }
+
+    /// <summary>Splits characters into numbered lines at <c>\n</c>, keeping at most <see cref="MaxLineLength"/> + 1 characters of a line.</summary>
+    private sealed class LineCollector(int maxLines)
+    {
+        private readonly StringBuilder _line = new();
+        private int _number = 1;
+
+        public List<SafeLine> Lines { get; } = new();
+
+        // Adds the first count characters of the chunk; true when the lines reach one past maxLines.
+        public bool AddChunk(char[] chunk, int count)
+        {
+            for (var i = 0; i < count; i++)
+            {
+                if (chunk[i] != '\n')
+                    AppendCapped(chunk[i]);
+                else if (EndLine())
+                    return true;
+            }
+            return false;
+        }
+
+        // A line with no closing newline at the end of the file.
+        public void FinishLastLine()
+        {
+            if (_line.Length > 0)
+                Lines.Add(new SafeLine(_number, Finish(_line)));
+        }
+
+        private void AppendCapped(char c)
+        {
+            if (_line.Length < MaxLineLength + 1)
+                _line.Append(c);
+        }
+
+        private bool EndLine()
+        {
+            Lines.Add(new SafeLine(_number++, Finish(_line)));
+            return maxLines < int.MaxValue && _number > maxLines + 1;
         }
     }
 

@@ -8,7 +8,9 @@ namespace ReviewHost.Core;
 /// <summary>What a path names, read without following a symbolic link.</summary>
 internal enum UnixFileKind
 {
-    /// <summary>The path does not exist, or the file system could not say what it is.</summary>
+    /// <summary>The call could not be made or failed for another reason, so the type is not known; the attribute checks decide.</summary>
+    Unknown,
+    /// <summary>The path does not exist (or a part of it is not a folder).</summary>
     Missing,
     /// <summary>A regular file.</summary>
     Regular,
@@ -27,7 +29,10 @@ internal enum UnixFileKind
 /// (<c>statx</c> on Linux), which does not follow a symbolic link, and <see cref="OpenRegular"/>, which opens without waiting
 /// (<c>O_NONBLOCK</c>), without following a symbolic link at the last part of the path (<c>O_NOFOLLOW</c>), and then confirms with
 /// <c>fstat</c> that the open file is a regular file. <see cref="Supported"/> is false on Windows, on other systems, and where the C library
-/// lacks these calls; <see cref="SafeFileReader"/> then keeps its attribute checks only.
+/// lacks these calls or they fail on the root folder; <see cref="SafeFileReader"/> then keeps its attribute checks only.
+/// A call that cannot be made or fails for an unexpected reason never refuses a file on its own: <see cref="KindOf"/> gives
+/// <see cref="UnixFileKind.Unknown"/>, so the attribute checks decide; a failed <c>fstat</c> keeps the file, which is open without waiting,
+/// so a read cannot wait on it; and an <c>open</c> that fails for an unexpected reason asks for the ordinary .NET open.
 /// </summary>
 internal static class UnixFileTypes
 {
@@ -38,6 +43,9 @@ internal static class UnixFileTypes
 
     private const int ErrorNoEntry = 2;
     private const int ErrorNotDirectory = 20;
+    private const int ErrorPermission = 1;
+    private const int ErrorNoDevice = 6;
+    private const int ErrorAccess = 13;
 
     private static readonly Lazy<bool> Available = new(Probe);
 
@@ -47,71 +55,110 @@ internal static class UnixFileTypes
     /// <summary>What <paramref name="path"/> names, without following a symbolic link at its last part.</summary>
     public static UnixFileKind KindOf(string path)
     {
-        var mode = OperatingSystem.IsLinux() ? Linux.LinkMode(path) : MacOs.LinkMode(path);
-        return Kind(mode);
+        try
+        {
+            var mode = OperatingSystem.IsLinux() ? Linux.LinkMode(path) : MacOs.LinkMode(path);
+            return mode >= 0 ? Kind(mode) : KindAfterFailure(Marshal.GetLastPInvokeError());
+        }
+        catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException)
+        {
+            return UnixFileKind.Unknown;
+        }
     }
 
     /// <summary>
     /// Opens <paramref name="path"/> for reading without waiting and without following a symbolic link at its last part, and returns the
-    /// handle only when the open file is a regular file. Otherwise returns null with the reason: <see cref="SafeReadStatus.SymbolicLink"/>,
-    /// <see cref="SafeReadStatus.NotRegularFile"/> (a directory, a named pipe, a socket or a device) or <see cref="SafeReadStatus.Missing"/>.
+    /// handle when the open file is a regular file, or when <c>fstat</c> fails and the type is not known. Otherwise returns null with the
+    /// reason: <see cref="SafeReadStatus.SymbolicLink"/>, <see cref="SafeReadStatus.NotRegularFile"/> (a directory, a named pipe, a socket
+    /// or a device) or <see cref="SafeReadStatus.Missing"/>. <paramref name="useOrdinaryOpen"/> is true, with a null handle, when the
+    /// <c>open</c> call cannot be made or fails for an unexpected reason; the caller then opens the file as .NET does.
     /// </summary>
-    public static SafeFileHandle? OpenRegular(string path, out SafeReadStatus status)
+    public static SafeFileHandle? OpenRegular(string path, out SafeReadStatus status, out bool useOrdinaryOpen)
     {
         var linux = OperatingSystem.IsLinux();
-        var fd = linux ? Linux.OpenNonBlocking(path) : MacOs.OpenNonBlocking(path);
-        if (fd < 0)
+        status = SafeReadStatus.Ok;
+        useOrdinaryOpen = false;
+        int fd;
+        try
         {
-            status = OpenFailure(Marshal.GetLastPInvokeError(), linux);
+            fd = linux ? Linux.OpenNonBlocking(path) : MacOs.OpenNonBlocking(path);
+        }
+        catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException)
+        {
+            useOrdinaryOpen = true;
             return null;
         }
-        var handle = new SafeFileHandle(fd, ownsHandle: true);
-        var kind = Kind(linux ? Linux.HandleMode(handle) : MacOs.HandleMode(handle));
-        status = kind switch
+        if (fd < 0)
         {
-            UnixFileKind.Regular => SafeReadStatus.Ok,
-            UnixFileKind.Missing => SafeReadStatus.Missing,
-            _ => SafeReadStatus.NotRegularFile,
-        };
+            var failure = OpenFailure(Marshal.GetLastPInvokeError(), linux);
+            useOrdinaryOpen = failure == null;
+            status = failure ?? SafeReadStatus.Ok;
+            return null;
+        }
+        return Confirm(new SafeFileHandle(fd, ownsHandle: true), linux, out status);
+    }
+
+    // Keeps the handle of a regular file, or of a file whose type fstat could not give; closes it otherwise.
+    private static SafeFileHandle? Confirm(SafeFileHandle handle, bool linux, out SafeReadStatus status)
+    {
+        status = HandleStatus(HandleKind(handle, linux));
         if (status == SafeReadStatus.Ok)
             return handle;
         handle.Dispose();
         return null;
     }
 
-    private static SafeReadStatus OpenFailure(int error, bool linux)
-    {
-        // ELOOP is 40 on Linux and 62 on macOS: O_NOFOLLOW met a symbolic link at the last part of the path.
-        if (error == (linux ? 40 : 62))
-            return SafeReadStatus.SymbolicLink;
-        return SafeReadStatus.Missing;
-    }
-
-    private static UnixFileKind Kind(int mode)
-    {
-        if (mode < 0)
-            return UnixFileKind.Missing;
-        return (mode & TypeMask) switch
-        {
-            TypeRegular => UnixFileKind.Regular,
-            TypeDirectory => UnixFileKind.Directory,
-            TypeLink => UnixFileKind.SymbolicLink,
-            _ => UnixFileKind.Special,
-        };
-    }
-
-    // True when the C library has the calls; an older C library without statx (glibc before 2.28) gives false.
-    private static bool Probe()
+    private static UnixFileKind HandleKind(SafeFileHandle handle, bool linux)
     {
         try
         {
-            return KindOf("/") == UnixFileKind.Directory;
+            var mode = linux ? Linux.HandleMode(handle) : MacOs.HandleMode(handle);
+            return mode >= 0 ? Kind(mode) : UnixFileKind.Unknown;
         }
         catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException)
         {
-            return false;
+            return UnixFileKind.Unknown;
         }
     }
+
+    /// <summary>The status of an open file of the given kind. An unknown kind keeps the file: it is open without waiting, so a read cannot wait on it.</summary>
+    internal static SafeReadStatus HandleStatus(UnixFileKind kind) => kind switch
+    {
+        UnixFileKind.Regular or UnixFileKind.Unknown => SafeReadStatus.Ok,
+        _ => SafeReadStatus.NotRegularFile,
+    };
+
+    /// <summary>The kind for a failed <c>lstat</c>: missing for a path that does not exist, otherwise not known.</summary>
+    internal static UnixFileKind KindAfterFailure(int error) =>
+        error is ErrorNoEntry or ErrorNotDirectory ? UnixFileKind.Missing : UnixFileKind.Unknown;
+
+    /// <summary>
+    /// The status for a failed <c>open</c>, or null when the failure is unexpected and the caller should open the file as .NET does.
+    /// ELOOP (40 on Linux, 62 on macOS) is a symbolic link at the last part of the path; ENXIO (6) is a socket.
+    /// </summary>
+    internal static SafeReadStatus? OpenFailure(int error, bool linux)
+    {
+        if (error == (linux ? 40 : 62))
+            return SafeReadStatus.SymbolicLink;
+        return error switch
+        {
+            ErrorNoEntry or ErrorNotDirectory or ErrorAccess or ErrorPermission => SafeReadStatus.Missing,
+            ErrorNoDevice => SafeReadStatus.NotRegularFile,
+            _ => null,
+        };
+    }
+
+    private static UnixFileKind Kind(int mode) => (mode & TypeMask) switch
+    {
+        TypeRegular => UnixFileKind.Regular,
+        TypeDirectory => UnixFileKind.Directory,
+        TypeLink => UnixFileKind.SymbolicLink,
+        _ => UnixFileKind.Special,
+    };
+
+    // True when the calls work here: lstat of the root folder says it is a folder. A C library without statx (glibc before 2.28), or a
+    // sandbox that blocks the call, gives false, so the attribute checks alone decide.
+    private static bool Probe() => KindOf("/") == UnixFileKind.Directory;
 
     // A path as the C library takes it: UTF-8 with a closing zero byte.
     private static byte[] CPath(string path) => Encoding.UTF8.GetBytes(path + "\0");

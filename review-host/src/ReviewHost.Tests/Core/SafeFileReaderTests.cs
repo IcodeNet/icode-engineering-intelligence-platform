@@ -257,4 +257,42 @@ public class SafeFileReaderTests : IDisposable
         Assert.NotNull(stream);
         Assert.Equal("hello", new StreamReader(stream).ReadToEnd());
     }
+
+    [Fact]
+    public void AnUnusableTypeCall_NeverRefusesAFile_AndTheKnownKindsKeepTheirStatus()
+    {
+        // statx or lstat failing for an unexpected reason gives Unknown, which leaves the decision to the attribute checks.
+        Assert.Equal(UnixFileKind.Unknown, UnixFileTypes.KindAfterFailure(38)); // ENOSYS on Linux: the call is not there
+        Assert.Equal(UnixFileKind.Unknown, UnixFileTypes.KindAfterFailure(1)); // EPERM: a sandbox blocks the call
+        Assert.Equal(UnixFileKind.Missing, UnixFileTypes.KindAfterFailure(2)); // ENOENT: no such file
+        Assert.Equal(SafeReadStatus.Ok, SafeFileReader.UnixStatus(UnixFileKind.Unknown));
+        Assert.Equal(SafeReadStatus.Ok, SafeFileReader.UnixStatus(UnixFileKind.Regular));
+        Assert.Equal(SafeReadStatus.NotRegularFile, SafeFileReader.UnixStatus(UnixFileKind.Special));
+        Assert.Equal(SafeReadStatus.SymbolicLink, SafeFileReader.UnixStatus(UnixFileKind.SymbolicLink));
+
+        // fstat failing after the open keeps the file: it is open without waiting, so a read cannot wait on it.
+        Assert.Equal(SafeReadStatus.Ok, UnixFileTypes.HandleStatus(UnixFileKind.Unknown));
+        Assert.Equal(SafeReadStatus.NotRegularFile, UnixFileTypes.HandleStatus(UnixFileKind.Special));
+
+        // open failing for an unexpected reason (null) falls back to the ordinary .NET open.
+        Assert.Null(UnixFileTypes.OpenFailure(22, linux: true)); // EINVAL, for example a flag the system does not know
+        Assert.Equal(SafeReadStatus.SymbolicLink, UnixFileTypes.OpenFailure(40, linux: true));
+        Assert.Equal(SafeReadStatus.SymbolicLink, UnixFileTypes.OpenFailure(62, linux: false));
+        Assert.Equal(SafeReadStatus.Missing, UnixFileTypes.OpenFailure(2, linux: true));
+        Assert.Equal(SafeReadStatus.NotRegularFile, UnixFileTypes.OpenFailure(6, linux: true)); // ENXIO: a socket
+    }
+
+    [FifoFact]
+    public async Task WhereTheTypeCallsWork_ARegularFileIsRead_AndANamedPipeIsRefused()
+    {
+        Assert.True(UnixFileTypes.Supported);
+        Write("src/a.ts", "x\n");
+        Fifo.Create(Path.Combine(_root, "src", "pipe.ts"));
+
+        var (regular, pipe) = await Fifo.RunQuickly(() => (UnixFileTypes.KindOf(Path.Combine(_root, "src", "a.ts")), UnixFileTypes.KindOf(Path.Combine(_root, "src", "pipe.ts"))));
+
+        Assert.Equal(UnixFileKind.Regular, regular);
+        Assert.Equal(UnixFileKind.Special, pipe);
+        Assert.Equal(SafeReadStatus.Ok, SafeFileReader.ReadText(_root, "src/a.ts").Status);
+    }
 }
