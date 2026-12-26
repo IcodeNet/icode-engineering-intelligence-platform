@@ -1081,6 +1081,67 @@ public class DependencyReviewTests : IDisposable
         Assert.Equal(1, read.LongLinesSkipped);
     }
 
+    // Outside a multi-line value, a line that starts with "[" is a table header. Skipping a long one would add the keys of the next table to the
+    // table before it, so the read fails, as it does for a short header that is not well-formed.
+    [Theory]
+    [InlineData("[[package]] # ")]
+    [InlineData("[package.dependencies] # ")]
+    [InlineData("[not a header ")]
+    public void Toml_AnOverlongLineThatStartsATableHeader_FailsTheRead(string start)
+    {
+        var read = DependencyLockfiles.Read(LockfileKind.PoetryLock, "[[package]]\nname = \"acme-denied\"\nversion = \"1.0.0\"\n" + start + OverlongText + "\nname = \"acme-json\"\nversion = \"2.0.0\"\n");
+        Assert.False(read.Ok);
+        Assert.Equal("line 4 is a table header too long to read", read.Problem);
+    }
+
+    [Theory]
+    [InlineData("description = \"\"\"\n")]
+    [InlineData("files = [\n")]
+    public void Toml_AnOverlongLineThatStartsWithABracketInsideAMultiLineValue_IsSkippedAndCounted(string opening)
+    {
+        var closing = opening.StartsWith("files", StringComparison.Ordinal) ? "]\n" : "\"\"\"\n";
+        var read = DependencyLockfiles.Read(LockfileKind.PoetryLock, "[[package]]\nname = \"acme-denied\"\nversion = \"1.0.0\"\n" + opening + "[\"" + OverlongText + "\"],\n" + closing + "\n[[package]]\nname = \"acme-json\"\nversion = \"2.0.0\"\n");
+        Assert.True(read.Ok);
+        Assert.Equal(["acme-denied", "acme-json"], read.Packages.Select(p => p.Name));
+        Assert.Equal(1, read.LongLinesSkipped);
+    }
+
+    // A """ or ''' string inside a multi-line array is followed, so no line inside it is read as a header or a key, and the array goes on after
+    // the line that closes the string.
+    [Theory]
+    [InlineData("files = [\n    \"\"\"\n[[package]]\nname = \"acme-ghost\"\n] still inside\n\"\"\",\n    [\"nested\"],\n]\n")]
+    [InlineData("files = [ '''first\n[[package]]\nname = \"acme-ghost\"\n''' ]\n")]
+    [InlineData("files = [\n    \"\"\"escaped \\\"\"\" still inside\n[[package]]\nname = \"acme-ghost\"\nan escaped backslash closes it: \\\\\"\"\",\n    [\"nested\"],\n]\n")]
+    [InlineData("files = [ '''it's ] here''',\n    [\"nested\"],\n]\n")]
+    [InlineData("files = [ \"\"\"a \"\"\"\" , \"b]\",\n    [\"nested\"],\n]\n")]
+    [InlineData("files = [\n    \"\"\"one\"\"\", '''two\n[[package]]\n''', \"\"\"three ] # \"\"\",\n    [\"nested\"],\n]\n")]
+    public void Toml_AMultiLineStringInsideAMultiLineArray_IsFollowed(string files)
+    {
+        var read = DependencyLockfiles.Read(LockfileKind.UvLock, "[[package]]\nname = \"acme-denied\"\nversion = \"1.0.0\"\n" + files + "\n[[package]]\nname = \"acme-json\"\nversion = \"2.0.0\"\n");
+        Assert.True(read.Ok, read.Problem);
+        Assert.Equal(["acme-denied", "acme-json"], read.Packages.Select(p => p.Name));
+        Assert.Equal(0, read.LongLinesSkipped);
+    }
+
+    // One line that closes one value and opens another is read the same whether it is short or over MaxLineLength (only the count differs):
+    // inside an array, the next string is followed; after a top-level string closes, the rest of its line opens nothing.
+    [Theory]
+    [InlineData("files = [\n    \"\"\"first\n", "\"\"\", \"\"\"second\n[[package]]\nname = \"acme-ghost\"\n\"\"\",\n]\n")]
+    [InlineData("description = \"\"\"first\n", "\"\"\" more = \"\"\"\n")]
+    public void Toml_ALineThatClosesOneValueAndOpensAnother_IsReadTheSameWhenItIsOverlong(string before, string after)
+    {
+        const string Head = "[[package]]\nname = \"acme-denied\"\nversion = \"1.0.0\"\n";
+        const string Tail = "\n[[package]]\nname = \"acme-json\"\nversion = \"2.0.0\"\n";
+        var shortRead = DependencyLockfiles.Read(LockfileKind.PoetryLock, Head + before + "short" + after + Tail);
+        var longRead = DependencyLockfiles.Read(LockfileKind.PoetryLock, Head + before + OverlongText + after + Tail);
+        Assert.True(shortRead.Ok, shortRead.Problem);
+        Assert.True(longRead.Ok, longRead.Problem);
+        Assert.Equal(["acme-denied", "acme-json"], shortRead.Packages.Select(p => p.Name));
+        Assert.Equal(shortRead.Packages.Select(p => (p.Name, p.Version, p.Line)), longRead.Packages.Select(p => (p.Name, p.Version, p.Line)));
+        Assert.Equal(0, shortRead.LongLinesSkipped);
+        Assert.Equal(1, longRead.LongLinesSkipped);
+    }
+
     [Fact]
     public void Requirements_ARequirementTooLongToJoin_IsSkippedAndCounted_WithItsContinuedLines()
     {

@@ -549,11 +549,7 @@ public static class DependencyLockfiles
         public LockfileRead? ReadLine(string trimmed, int number)
         {
             if (trimmed.Length > MaxLineLength)
-            {
-                _skipped++;
-                TrackSkippedLine(trimmed);
-                return null;
-            }
+                return ReadLongLine(trimmed, number);
             if (InsideMultiLineValue(trimmed))
                 return null;
             // Any other line that starts with "[" is a table header, such as [[package]], [ package.dependencies ] or ["package"."extras"].
@@ -569,27 +565,42 @@ public static class DependencyLockfiles
         // The result after the last line: the packages read, or the reason the read failed.
         public LockfileRead Finish() => Flush() ? new LockfileRead(_result, LongLinesSkipped: _skipped) : Stopped();
 
-        // True for a line inside a multi-line string or array, which is a value, never a header; the open string or array is tracked.
+        // True for a line inside a multi-line string or array, which is a value, never a header; the open string or array is tracked. A """
+        // or ''' string inside an array is followed too, so the array goes on after the line that closes the string.
         private bool InsideMultiLineValue(string trimmed)
         {
             if (_openString != null)
             {
-                if (HasClosingDelimiter(trimmed, _openString))
+                var end = MultiLineStringEnd(trimmed, 0, _openString);
+                if (end >= 0)
+                {
                     _openString = null;
+                    if (_arrayDepth > 0)
+                        _arrayDepth = ScanArrayText(trimmed, end, _arrayDepth, out _openString);
+                }
                 return true;
             }
             if (_arrayDepth == 0)
                 return false;
-            _arrayDepth = Math.Max(0, _arrayDepth + BracketDelta(trimmed));
+            _arrayDepth = ScanArrayText(trimmed, 0, _arrayDepth, out _openString);
             return true;
         }
 
-        // A line too long to read is not read as a header or a key, but it can still open or close a multi-line string or array, so the
-        // state is kept up to date from it the same way as from a line that is read. Every step is a single pass over the line.
-        private void TrackSkippedLine(string trimmed)
+        // A line too long to read is skipped and counted, and never read as a key, but it can still open or close a multi-line string or
+        // array, so the state is kept up to date from it the same way as from a line that is read. Outside a multi-line value, a long line
+        // that starts with "[" would be a table header; skipping it would add the keys of the next table to the table before, so it fails
+        // the read, as a short header that is not well-formed does. Every step is a single pass over the line.
+        private LockfileRead? ReadLongLine(string trimmed, int number)
         {
-            if (!InsideMultiLineValue(trimmed) && !trimmed.StartsWith('[') && !trimmed.StartsWith('#'))
-                TrackMultiLineValue(trimmed);
+            if (!InsideMultiLineValue(trimmed))
+            {
+                if (trimmed.StartsWith('['))
+                    return LockfileRead.Failed($"line {number} is a table header too long to read");
+                if (!trimmed.StartsWith('#'))
+                    TrackMultiLineValue(trimmed);
+            }
+            _skipped++;
+            return null;
         }
 
         // A table header. One that is not well-formed fails the read, so the packages after it are not lost unnoticed.
@@ -618,7 +629,7 @@ public static class DependencyLockfiles
                     _openString = delimiter;
             }
             if (_openString == null)
-                _arrayDepth = Math.Max(0, BracketDelta(assigned));
+                _arrayDepth = ScanArrayText(assigned, 0, 0, out _openString);
         }
 
         // A key of the package table being read: its name, version and source. An escaped key, name or version fails the read.
@@ -770,25 +781,58 @@ public static class DependencyLockfiles
     };
 
     /// <summary>
-    /// The open brackets minus the closed ones in a TOML value, with quoted strings and a trailing comment (a <c>#</c> outside quotes) left out.
-    /// A basic string (<c>"..."</c>) steps over each backslash escape; a literal string (<c>'...'</c>) has none. A quote that is never closed counts
-    /// as a plain character, and so does every later quote of the same kind, as none of them can be closed either. Each character is looked at a
-    /// fixed number of times, so a very long line costs linear time.
+    /// Reads a TOML array value from <paramref name="start"/> and gives the bracket depth after it (at least 0), starting from
+    /// <paramref name="depth"/>: the open brackets minus the closed ones, with quoted strings and a trailing comment (a <c>#</c> outside quotes)
+    /// left out. A basic string (<c>"..."</c>) steps over each backslash escape; a literal string (<c>'...'</c>) has none. A quote that is never
+    /// closed counts as a plain character, and so does every later quote of the same kind, as none of them can be closed either. While the array
+    /// is open, a multi-line string (<c>"""</c> or <c>'''</c>) is stepped over whole, so no bracket or <c>#</c> inside it counts;
+    /// <paramref name="open"/> is its delimiter when it runs past the end of the text, so the lines after it are read as the string. Each
+    /// character is looked at a fixed number of times, so a very long line costs linear time.
     /// </summary>
-    private static int BracketDelta(string value)
+    private static int ScanArrayText(string text, int start, int depth, out string? open)
     {
-        var delta = 0;
+        open = null;
         var doubleCanClose = true;
         var singleCanClose = true;
-        for (var i = 0; i < value.Length && value[i] != '#'; i++)
+        for (var i = start; i < text.Length && text[i] != '#'; i++)
         {
-            var c = value[i];
-            if (c is '"' or '\'' && SkipClosedQuote(value, ref i, ref doubleCanClose, ref singleCanClose))
+            var c = text[i];
+            if (c is '"' or '\'' && (SkipMultiLineString(text, ref i, depth, ref open) || SkipClosedQuote(text, ref i, ref doubleCanClose, ref singleCanClose)))
                 continue;
-            delta += c == '[' ? 1 : c == ']' ? -1 : 0;
+            depth += c == '[' ? 1 : c == ']' ? -1 : 0;
         }
-        return delta;
+        return Math.Max(0, depth);
     }
+
+    // Steps i over a """ or ''' string that opens at i while an array is open (depth above 0), and returns true: to its last character, or to
+    // the end of the text with open set to the delimiter when the string is not closed on this line. False for any other quote.
+    private static bool SkipMultiLineString(string text, ref int i, int depth, ref string? open)
+    {
+        if (depth <= 0 || MultiLineDelimiterAt(text, i) is not { } delimiter)
+            return false;
+        var end = MultiLineStringEnd(text, i + delimiter.Length, delimiter);
+        if (end < 0)
+        {
+            open = delimiter;
+            i = text.Length;
+            return true;
+        }
+        i = end - 1;
+        return true;
+    }
+
+    // The multi-line string delimiter (""" or ''') that starts at index i of text, or null.
+    private static string? MultiLineDelimiterAt(string text, int i)
+    {
+        foreach (var delimiter in MultiLineDelimiters)
+        {
+            if (text.AsSpan(i).StartsWith(delimiter, StringComparison.Ordinal))
+                return delimiter;
+        }
+        return null;
+    }
+
+    private static readonly string[] MultiLineDelimiters = ["\"\"\"", "'''"];
 
     // Steps i to the closing quote of the string that opens at i, and returns true, when it is closed. A quote that is never closed returns false
     // and marks its kind as unclosable, so each later quote of that kind is a plain character and the rest of the line is not scanned again.
@@ -810,21 +854,33 @@ public static class DependencyLockfiles
         return false;
     }
 
-    // True when text holds the closing delimiter of a multi-line string. In a basic string (""") a quote after an odd number of backslashes is
-    // escaped and closes nothing; a literal string (''') has no escapes.
-    private static bool HasClosingDelimiter(string text, string delimiter)
+    // True when text holds the closing delimiter of a multi-line string (see MultiLineStringEnd).
+    private static bool HasClosingDelimiter(string text, string delimiter) => MultiLineStringEnd(text, 0, delimiter) >= 0;
+
+    // The index just past the closing delimiter of a multi-line string, searched for from start, or -1 when the text holds none. In a basic
+    // string (""") a quote after an odd number of backslashes is escaped and closes nothing; a literal string (''') has no escapes. Up to two
+    // quotes of the same kind straight after the delimiter are still part of the string, as TOML reads them, so the end is after them.
+    private static int MultiLineStringEnd(string text, int start, string delimiter)
     {
-        for (var at = text.IndexOf(delimiter, StringComparison.Ordinal); at >= 0; at = text.IndexOf(delimiter, at + 1, StringComparison.Ordinal))
+        for (var at = text.IndexOf(delimiter, start, StringComparison.Ordinal); at >= 0; at = text.IndexOf(delimiter, at + 1, StringComparison.Ordinal))
         {
-            if (delimiter[0] == '\'')
-                return true;
-            var backslashes = 0;
-            for (var k = at - 1; k >= 0 && text[k] == '\\'; k--)
-                backslashes++;
-            if (backslashes % 2 == 0)
-                return true;
+            if (delimiter[0] == '"' && BackslashesBefore(text, at) % 2 == 1)
+                continue;
+            var end = at + delimiter.Length;
+            for (var extra = 0; extra < 2 && end < text.Length && text[end] == delimiter[0]; extra++)
+                end++;
+            return end;
         }
-        return false;
+        return -1;
+    }
+
+    // How many backslashes come straight before index at of text.
+    private static int BackslashesBefore(string text, int at)
+    {
+        var count = 0;
+        for (var k = at - 1; k >= 0 && text[k] == '\\'; k--)
+            count++;
+        return count;
     }
 
     // A dotted TOML key with the quotes and the spaces around the dots removed, so ["package"] and [ package ] both give "package".
