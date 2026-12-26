@@ -96,9 +96,6 @@ public static class DependencyLockfiles
     // A TOML table header, [name] or [[name]], with bare or quoted dotted keys and an optional trailing comment.
     private static readonly Regex TomlHeader = new(@"^(\[\[|\[)\s*((?:[A-Za-z0-9_-]+|""[^""]*""|'[^']*')(?:\s*\.\s*(?:[A-Za-z0-9_-]+|""[^""]*""|'[^']*'))*)\s*(\]\]|\])\s*(?:#.*)?$", RegexOptions.CultureInvariant, RegexTimeout);
 
-    // A quoted TOML string, removed before an inline table's keys are read so that text inside a value cannot look like a key.
-    private static readonly Regex TomlQuoted = new(@"""(?:[^""\\]|\\.)*""|'[^']*'", RegexOptions.CultureInvariant, RegexTimeout);
-
     /// <summary>The kind of lockfile at <paramref name="path"/> (repository-relative), or null when the file is not one the review reads.</summary>
     public static LockfileKind? KindOf(string path)
     {
@@ -554,6 +551,7 @@ public static class DependencyLockfiles
             if (trimmed.Length > MaxLineLength)
             {
                 _skipped++;
+                TrackSkippedLine(trimmed);
                 return null;
             }
             if (InsideMultiLineValue(trimmed))
@@ -584,6 +582,14 @@ public static class DependencyLockfiles
                 return false;
             _arrayDepth = Math.Max(0, _arrayDepth + BracketDelta(trimmed));
             return true;
+        }
+
+        // A line too long to read is not read as a header or a key, but it can still open or close a multi-line string or array, so the
+        // state is kept up to date from it the same way as from a line that is read. Every step is a single pass over the line.
+        private void TrackSkippedLine(string trimmed)
+        {
+            if (!InsideMultiLineValue(trimmed) && !trimmed.StartsWith('[') && !trimmed.StartsWith('#'))
+                TrackMultiLineValue(trimmed);
         }
 
         // A table header. One that is not well-formed fails the read, so the packages after it are not lost unnoticed.
@@ -763,11 +769,45 @@ public static class DependencyLockfiles
         _ => 0,
     };
 
-    // The open brackets minus the closed ones in a TOML value, with quoted strings and a trailing comment left out.
+    /// <summary>
+    /// The open brackets minus the closed ones in a TOML value, with quoted strings and a trailing comment (a <c>#</c> outside quotes) left out.
+    /// A basic string (<c>"..."</c>) steps over each backslash escape; a literal string (<c>'...'</c>) has none. A quote that is never closed counts
+    /// as a plain character, and so does every later quote of the same kind, as none of them can be closed either. Each character is looked at a
+    /// fixed number of times, so a very long line costs linear time.
+    /// </summary>
     private static int BracketDelta(string value)
     {
-        var bare = WithoutComment(TomlQuoted.Replace(value, "\"\""));
-        return bare.Count(c => c == '[') - bare.Count(c => c == ']');
+        var delta = 0;
+        var doubleCanClose = true;
+        var singleCanClose = true;
+        for (var i = 0; i < value.Length && value[i] != '#'; i++)
+        {
+            var c = value[i];
+            if (c is '"' or '\'' && SkipClosedQuote(value, ref i, ref doubleCanClose, ref singleCanClose))
+                continue;
+            delta += c == '[' ? 1 : c == ']' ? -1 : 0;
+        }
+        return delta;
+    }
+
+    // Steps i to the closing quote of the string that opens at i, and returns true, when it is closed. A quote that is never closed returns false
+    // and marks its kind as unclosable, so each later quote of that kind is a plain character and the rest of the line is not scanned again.
+    private static bool SkipClosedQuote(string value, ref int i, ref bool doubleCanClose, ref bool singleCanClose)
+    {
+        var isDouble = value[i] == '"';
+        if (isDouble ? !doubleCanClose : !singleCanClose)
+            return false;
+        var close = SkipQuoted(value, i);
+        if (close < value.Length)
+        {
+            i = close;
+            return true;
+        }
+        if (isDouble)
+            doubleCanClose = false;
+        else
+            singleCanClose = false;
+        return false;
     }
 
     // True when text holds the closing delimiter of a multi-line string. In a basic string (""") a quote after an odd number of backslashes is
@@ -785,13 +825,6 @@ public static class DependencyLockfiles
                 return true;
         }
         return false;
-    }
-
-    // A TOML value whose quoted strings are already removed, without its trailing comment.
-    private static string WithoutComment(string bare)
-    {
-        var hash = bare.IndexOf('#');
-        return hash >= 0 ? bare[..hash] : bare;
     }
 
     // A dotted TOML key with the quotes and the spaces around the dots removed, so ["package"] and [ package ] both give "package".

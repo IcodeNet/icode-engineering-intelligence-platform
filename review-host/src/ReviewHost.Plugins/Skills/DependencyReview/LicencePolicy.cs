@@ -145,35 +145,49 @@ public sealed class LicencePolicy
         return left;
     }
 
+    // One term: a bracketed expression, or a licence identifier with an optional "WITH exception". Null when the tokens do not make one.
     private LicenceVerdict? ParseTerm(List<string> tokens, ref int position, int depth)
     {
         if (position >= tokens.Count)
             return null;
         var token = tokens[position];
         if (token == "(")
-        {
-            if (depth >= MaxNesting)
-                return null;
-            position++;
-            var inner = ParseOr(tokens, ref position, depth + 1);
-            if (inner == null || position >= tokens.Count || tokens[position] != ")")
-                return null;
-            position++;
-            return inner;
-        }
-        if (token == ")" || IsOperator(token, "OR") || IsOperator(token, "AND") || IsOperator(token, "WITH"))
+            return ParseGroup(tokens, ref position, depth);
+        if (IsBracketOrOperator(token))
             return null;
         position++;
-        if (position < tokens.Count && IsOperator(tokens[position], "WITH"))
-        {
-            position++;
-            if (position >= tokens.Count || tokens[position] is "(" or ")"
-                || IsOperator(tokens[position], "OR") || IsOperator(tokens[position], "AND") || IsOperator(tokens[position], "WITH"))
-                return null;
-            position++; // the exception adds rights; the licence is checked as the identifier before WITH
-        }
-        return Leaf(token);
+        return SkipException(tokens, ref position) ? Leaf(token) : null;
     }
+
+    // A bracketed expression that starts at position, which holds "(". Null when it nests deeper than MaxNesting or is not closed.
+    private LicenceVerdict? ParseGroup(List<string> tokens, ref int position, int depth)
+    {
+        if (depth >= MaxNesting)
+            return null;
+        position++;
+        var inner = ParseOr(tokens, ref position, depth + 1);
+        if (inner == null || position >= tokens.Count || tokens[position] != ")")
+            return null;
+        position++;
+        return inner;
+    }
+
+    // Steps over "WITH exception" after an identifier, when it is there. False when WITH is not followed by an exception name. The exception
+    // adds rights, so the licence is checked as the identifier before WITH.
+    private static bool SkipException(List<string> tokens, ref int position)
+    {
+        if (position >= tokens.Count || !IsOperator(tokens[position], "WITH"))
+            return true;
+        position++;
+        if (position >= tokens.Count || IsBracketOrOperator(tokens[position]))
+            return false;
+        position++;
+        return true;
+    }
+
+    // True for a bracket or one of the operators OR, AND and WITH, none of which can be a licence or exception name.
+    private static bool IsBracketOrOperator(string token) =>
+        token is "(" or ")" || IsOperator(token, "OR") || IsOperator(token, "AND") || IsOperator(token, "WITH");
 
     // GNU licence identifiers that SPDX has deprecated. Many packages still give them, so each is read as its current form:
     // the bare name as "-only" and the name with "+" as "-or-later".
