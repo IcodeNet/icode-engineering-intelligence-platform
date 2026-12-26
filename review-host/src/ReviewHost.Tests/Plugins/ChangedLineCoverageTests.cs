@@ -2,6 +2,7 @@ using ReviewHost.Contracts;
 using ReviewHost.Core;
 using ReviewHost.Plugins;
 using ReviewHost.Skills;
+using ReviewHost.Tests.Skills;
 
 namespace ReviewHost.Tests.Plugins;
 
@@ -176,6 +177,36 @@ public class ChangedLineCoverageTests : IDisposable
         Assert.Contains(notes, n => n.Contains("'coverage/lcov.info' could not be understood as Cobertura XML or LCOV"));
         Assert.Contains(notes, n => n.Contains("'coverage/broken.cobertura.xml' could not be understood"));
         Assert.Contains(notes, n => n.StartsWith("No coverage report could be used"));
+    }
+
+    [FifoFact]
+    public async Task ANamedPipeReport_IsRefusedWithoutWaiting_AndSaysSo()
+    {
+        var repo = Repo();
+        Fifo.Create(Path.Combine(repo, "coverage", "lcov.info"));
+        var context = Context(Policy(Enabled), NewFileDiff("src/Orders/Cart.cs", 3), repo);
+
+        var findings = await Fifo.RunQuickly(() => new ChangedLineCoveragePlugin().Run(context));
+
+        Assert.Empty(findings);
+        var notes = Notes(context);
+        Assert.Contains("The coverage report 'coverage/lcov.info' was not read (it is not a regular file).", notes);
+        Assert.Contains(notes, n => n.StartsWith("No coverage report could be used"));
+    }
+
+    [FifoFact]
+    public async Task ANamedPipeReport_BesideARealReport_DoesNotStopTheRealOne()
+    {
+        var repo = Repo();
+        Write(repo, "src/Orders/Cart.cs", "class Cart {}");
+        Fifo.Create(Path.Combine(repo, "coverage", "a", "lcov.info"));
+        Write(repo, "coverage/b/lcov.info", Lcov("src/Orders/Cart.cs", (1, 1), (2, 1), (3, 1)));
+        var context = Context(Policy(Enabled), NewFileDiff("src/Orders/Cart.cs", 3), repo);
+
+        var findings = await Fifo.RunQuickly(() => new ChangedLineCoveragePlugin().Run(context));
+
+        Assert.NotEmpty(findings);
+        Assert.Contains("The coverage report 'coverage/a/lcov.info' was not read (it is not a regular file).", Notes(context));
     }
 
     [Fact]

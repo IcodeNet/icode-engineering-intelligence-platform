@@ -15,7 +15,9 @@ public sealed record SafeReadResult(SafeReadStatus Status, IReadOnlyList<SafeLin
 /// <summary>
 /// Reads files from a pull request checkout without trusting the checkout. A changed path must stay inside the repository root,
 /// no component of it may be a symbolic link or reparse point, and it must be a regular file of at most
-/// <see cref="MaxFileBytes"/> bytes (a git checkout holds only regular files, symbolic links and submodule directories).
+/// <see cref="MaxFileBytes"/> bytes (a git checkout holds only regular files, symbolic links and submodule directories). A named pipe (FIFO),
+/// a socket and a character or block device are not regular files: on Linux and macOS the type is read with <c>lstat</c>, and the open
+/// itself never waits and confirms the type of the open file (see <see cref="OpenForRead"/>), so such a file is refused without waiting.
 /// Anything else is skipped with a <see cref="SafeReadStatus"/> and no content. Lines split on <c>\n</c> only, as git counts them,
 /// and at most <see cref="MaxLineLength"/> + 1 characters of a line are kept (the extra character tells a caller that the line is longer than <see cref="MaxLineLength"/>), so a very long line is never held in memory.
 /// </summary>
@@ -62,9 +64,9 @@ public static class SafeFileReader
                     return SafeReadStatus.SymbolicLink;
             }
 
-            var attrs = File.GetAttributes(full);
-            if ((attrs & (FileAttributes.Directory | FileAttributes.Device)) != 0)
-                return SafeReadStatus.NotRegularFile;
+            var type = TypeStatus(full);
+            if (type != SafeReadStatus.Ok)
+                return type;
             if (new FileInfo(full).Length > maxBytes)
                 return SafeReadStatus.TooLarge;
 
@@ -74,6 +76,48 @@ public static class SafeFileReader
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             return SafeReadStatus.Missing;
+        }
+    }
+
+    // Ok for a regular file. On Linux and macOS, .NET gives a named pipe, a socket and a device the attributes of a regular file, so the type comes from lstat there.
+    private static SafeReadStatus TypeStatus(string full)
+    {
+        if ((File.GetAttributes(full) & (FileAttributes.Directory | FileAttributes.Device)) != 0)
+            return SafeReadStatus.NotRegularFile;
+        return UnixFileTypes.Supported ? UnixStatus(full) : SafeReadStatus.Ok;
+    }
+
+    private static SafeReadStatus UnixStatus(string full) => UnixFileTypes.KindOf(full) switch
+    {
+        UnixFileKind.Regular => SafeReadStatus.Ok,
+        UnixFileKind.Missing => SafeReadStatus.Missing,
+        UnixFileKind.SymbolicLink => SafeReadStatus.SymbolicLink,
+        _ => SafeReadStatus.NotRegularFile,
+    };
+
+    /// <summary>
+    /// Opens a path that <see cref="Check"/> accepted, for reading. On Linux and macOS the open never waits (a named pipe put in place
+    /// after the check does not block it), does not follow a symbolic link at the last part of the path, and is refused unless the
+    /// open file is a regular file; null is returned with the reason in <paramref name="status"/>. Elsewhere the file is opened as usual.
+    /// </summary>
+    internal static FileStream? OpenForRead(string fullPath, out SafeReadStatus status)
+    {
+        if (!UnixFileTypes.Supported)
+        {
+            status = SafeReadStatus.Ok;
+            return new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        }
+        var handle = UnixFileTypes.OpenRegular(fullPath, out status);
+        if (handle == null)
+            return null;
+        try
+        {
+            return new FileStream(handle, FileAccess.Read);
+        }
+        catch
+        {
+            handle.Dispose();
+            throw;
         }
     }
 
@@ -89,8 +133,10 @@ public static class SafeFileReader
 
         try
         {
+            using var stream = OpenForRead(full, out var opened);
+            if (stream == null)
+                return SafeReadResult.Skipped(opened);
             var lines = new List<SafeLine>();
-            using var stream = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             using var reader = new StreamReader(stream);
             var buffer = new char[4096];
             var line = new StringBuilder();
@@ -136,7 +182,9 @@ public static class SafeFileReader
 
         try
         {
-            using var stream = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var stream = OpenForRead(full, out var opened);
+            if (stream == null)
+                return SafeReadResult.Skipped(opened);
             using var reader = new StreamReader(stream);
             var buffer = new char[4096];
             var text = new StringBuilder();
