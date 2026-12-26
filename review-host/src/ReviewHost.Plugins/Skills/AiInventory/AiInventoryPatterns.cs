@@ -118,8 +118,9 @@ internal static class AiInventoryPatterns
         Options, MatchTimeout);
 
     // pyproject.toml: a table header, [x.y] or [[x.y]], and a key with the first character of its value. Quotes and spaces are dropped from both names.
+    // A header may hold a backslash, for an escaped quote inside a quoted name ([tool.hatch.envs."a\"b.c"]).
     private static readonly Regex TomlHeader = new(
-        @"^\s*\[\[?(?<t>[A-Za-z0-9_.\-""' ]{1,200})\]\]?\s*(?:#.{0,2000})?$",
+        @"^\s*\[\[?(?<t>[A-Za-z0-9_.\-""'\\ ]{1,200})\]\]?\s*(?:#.{0,2000})?$",
         Options, MatchTimeout);
     private static readonly Regex TomlKey = new(
         @"^\s*(?<k>[A-Za-z0-9_\-""'][A-Za-z0-9_.\-""' ]{0,200}?)\s*=\s*(?<v>\S)",
@@ -155,13 +156,25 @@ internal static class AiInventoryPatterns
     // Model ids, in the lower-case shape the providers' APIs take (some also with a capital, as Hugging Face names them). Each needs a version, size or
     // family word after the name, so the bare word (claude, gemini, llama, mistral, deepseek, grok, qwen, phi) is never a match. A provider prefix such
     // as `anthropic.` or `meta-llama/` may come before the id. Phi needs version 3 or later, and a bare phi-N reads as a sum (w = phi-3), so it needs a
-    // minor version (phi-3.5), a size or one of Phi's own variants after it (phi-3-mini, phi-4-reasoning; see PhiWord) or, straight before it, a quote ("phi-4"),
-    // the microsoft/ prefix, an Azure /models/ path, a key whose name contains "model" in any letter case (model: phi-4, MODEL=phi-4, chat_model = phi-3)
-    // or --model; an Ollama tag (phi4:14b) counts.
+    // minor version (phi-3.5), a size or one of Phi's own variants after it (phi-3-mini, phi-4-reasoning; see PhiWord) or, straight before it, a quote
+    // ("phi-4"), the microsoft/ prefix, an Azure /models/ path, a key whose name contains "model" in any letter case (model: phi-4, MODEL=phi-4,
+    // chat_model = phi-3) or --model; an Ollama tag (phi4:14b) counts.
+    // OpenAI's o-series: o1 and o3 with -mini, -preview, -pro or a whole date, and o4 only as o4-mini, the only o4 id there is (so o4-2025-04-16 does
+    // not count). A bare o1, o3 or o4 is a common variable name (o1 = 2), so alone it counts only straight after the same model key or --model as a
+    // bare phi-N (model: o3, MODEL=o1, --model o4) and not when a -, . or : with a letter or digit follows (model: o1-2 is a sum), or inside matching
+    // quotes ("o3", 'o1'), so "o3 notation" in prose does not count.
+    // What may stand straight before a bare phi-N or o-series id: a key whose name contains "model" in any letter case, then : or =, or --model. The
+    // id is matched first and this is checked behind it, and every repeat is bounded (a key name of up to 40 characters each side of "model", up to 20
+    // spaces), so a long run of spaces or word characters cannot make the look back run for every position of the line.
+    private const string ModelKey = @"(?i:\w{0,40}model\w{0,40})[""']?\s{0,20}[:=]\s{0,20}|--model\s{1,20}";
+
     private static readonly Regex ModelName = new(
         @"(?<![A-Za-z0-9_\-])(?<model>"
         + @"gpt-(?:3\.5|4(?:\.\d)?o?|5(?:\.\d)?|oss)" + DashParts
-        + @"|o[134]-(?:mini|preview|pro|20\d{2}-\d{2}-\d{2})" + DashParts
+        + @"|o[13]-(?:mini|preview|pro|20\d{2}-\d{2}-\d{2})" + DashParts
+        + @"|o4-mini" + DashParts
+        + @"|o[134](?<=(?:" + ModelKey + @")o[134])(?![-.:]?[A-Za-z0-9_])"
+        + @"|o[134](?<=(?<oq>[""'`])o[134])(?=\k<oq>)"
         + @"|claude-(?:(?:\d(?:[.-]\d)?-)?(?:opus|sonnet|haiku|instant)(?:-\d{1,2}(?:[.-]\d{1,2})?)?|\d(?:\.\d)?)(?:-\d{8}|-latest)?(?:-v\d{1,2}(?::\d{1,2})?)?"
         + @"|gemini-(?:\d(?:\.\d)?|pro|ultra|nano|flash|exp)" + DashParts
         + @"|[Ll]lama-?\d(?:\.\d)?" + TagParts
@@ -173,7 +186,7 @@ internal static class AiInventoryPatterns
         + @"|[Qq]wen(?:\d(?:\.\d)?|-(?i:max|plus|turbo|long|vl|coder|math|audio|omni))" + TagParts
         + @"|[Pp]hi-[3-9]\.\d" + TagParts
         + @"|[Pp]hi-[3-9][-:]" + ModelWordPart + TagParts
-        + @"|(?<=[""'`]|(?i:microsoft)/|/models/|(?i:\w*model\w*)[""']?\s*[:=]\s*|--model\s+)[Pp]hi-[3-9]" + TagParts
+        + @"|[Pp]hi-[3-9](?<=(?:[""'`]|(?i:microsoft)/|/models/|" + ModelKey + @")[Pp]hi-[3-9])" + TagParts
         + @"|[Pp]hi[3-9](?:\.\d)?:" + ModelPart + TagParts
         + @")(?![A-Za-z0-9_])",
         Options, MatchTimeout);
@@ -185,7 +198,9 @@ internal static class AiInventoryPatterns
 
     /// <summary>
     /// File names that are MCP server configuration files wherever they are: Claude Code's <c>.mcp.json</c>, Cursor's <c>.cursor/mcp.json</c>, VS Code's
-    /// <c>.vscode/mcp.json</c> (both <c>mcp.json</c>), Claude Desktop's <c>claude_desktop_config.json</c> and Windsurf's <c>mcp_config.json</c>. Letter case is ignored.
+    /// <c>.vscode/mcp.json</c> (both <c>mcp.json</c>), Claude Desktop's <c>claude_desktop_config.json</c> and Windsurf's <c>mcp_config.json</c>.
+    /// Letter case is ignored here, so a file named <c>.MCP.JSON</c> is still MCP configuration; where an assistant reads one is matched exactly
+    /// (<c>AiInventorySkill.AssistantLocation</c>).
     /// </summary>
     public static IReadOnlySet<string> McpConfigFileNames { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
@@ -469,8 +484,10 @@ internal static class AiInventoryPatterns
         /// the dependency tables are Poetry's <c>[tool.poetry.dependencies]</c>, <c>[tool.poetry.dev-dependencies]</c> and
         /// <c>[tool.poetry.group.&lt;name&gt;.dependencies]</c>. Hatch's <c>dependencies</c> and <c>extra-dependencies</c> under
         /// <c>[tool.hatch.envs.&lt;name&gt;]</c> are dependency lists too; a quoted environment name with a dot, such as
-        /// <c>[tool.hatch.envs."py3.11"]</c>, is one name. <c>[build-system] requires</c> lists build tools, not what the code uses, so it is not read. Multi-line strings (<c>"""</c> and <c>'''</c>) are not followed, so a line inside one that looks like a table header or a key is
-        /// read as one; that is rare, and it can only report more, never less.
+        /// <c>[tool.hatch.envs."py3.11"]</c>, is one name, also with an escaped quote in it (<c>[tool.hatch.envs."a\"b.c"]</c>).
+        /// <c>[build-system] requires</c> lists build tools, not what the code uses, so it is not read. Multi-line strings (<c>"""</c> and
+        /// <c>'''</c>) are not followed, so a line inside one that looks like a table header or a key is read as one; that is rare, and it can only
+        /// report more, never less.
         /// </summary>
         public IReadOnlyDictionary<int, PyProjectPlace> PyProjectPlaces(IEnumerable<ScanLine> lines, bool wholeFile)
         {
@@ -573,18 +590,27 @@ internal static class AiInventoryPatterns
             || string.Equals(table, "tool.poetry.dev-dependencies", StringComparison.OrdinalIgnoreCase)
             || (table.StartsWith("tool.poetry.group.", StringComparison.OrdinalIgnoreCase) && table.EndsWith(".dependencies", StringComparison.OrdinalIgnoreCase));
 
-            // A dot inside a quoted name ([tool.hatch.envs."py3.11"]), kept apart from the dots that separate names, so "py3.11" stays one name.
+        // A dot inside a quoted name ([tool.hatch.envs."py3.11"]), kept apart from the dots that separate names, so "py3.11" stays one name.
         private const char QuotedDot = '\u0001';
 
-        // A TOML table or key name without its quotes and the spaces around its dots; a dot inside quotes becomes QuotedDot.
+        // A TOML table or key name without its quotes and the spaces around its dots; a dot inside quotes becomes QuotedDot. Inside double quotes a
+        // backslash escapes the next character, so "a\"b.c" is the one name a"b.c, and its \" does not close the quotes.
         private static string TomlName(string name)
         {
             var result = new System.Text.StringBuilder(name.Length);
             char? quote = null;
-            foreach (var c in name)
-                quote = TomlNameChar(c, quote, result);
+            for (var i = 0; i < name.Length; i++)
+            {
+                if (quote == '"' && name[i] == '\\' && i + 1 < name.Length)
+                    AppendQuoted(name[++i], result);
+                else
+                    quote = TomlNameChar(name[i], quote, result);
+            }
             return result.ToString();
         }
+
+        // A character inside quotes is kept, a dot as QuotedDot.
+        private static void AppendQuoted(char c, System.Text.StringBuilder result) => result.Append(c == '.' ? QuotedDot : c);
 
         // Adds one character of a name to the result and gives the quote that is open after it: inside quotes every character but the closing quote
         // is kept (a dot as QuotedDot); outside them a quote opens a string and white space is dropped.
@@ -594,7 +620,7 @@ internal static class AiInventoryPatterns
             {
                 if (c == q)
                     return null;
-                result.Append(c == '.' ? QuotedDot : c);
+                AppendQuoted(c, result);
                 return q;
             }
             if (c is '"' or '\'')
