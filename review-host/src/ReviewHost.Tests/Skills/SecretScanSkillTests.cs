@@ -424,7 +424,9 @@ public class SecretScanSkillTests : IDisposable
         Directory.CreateDirectory(Path.Combine(dir, "src"));
         try
         {
-            File.WriteAllText(Path.Combine(dir, "src", "x.js"), "c\nkey AKIA1234567890ABCDEF\n");
+            // The fake key is built at run time, so no key-shaped text is in the source.
+            var fakeKey = "AKIA" + new string('7', 16);
+            File.WriteAllText(Path.Combine(dir, "src", "x.js"), "c\nkey " + fakeKey + "\n");
             File.WriteAllText(Path.Combine(dir, "src\\x.js"), "c\nsafe\n");
             // A truncated hunk, so src\x.js is in UnparsedFiles and read whole.
             var diff = string.Join("\n", "diff --git \"a/src\\\\x.js\" \"b/src\\\\x.js\"", "--- \"a/src\\\\x.js\"", "+++ \"b/src\\\\x.js\"", "@@ -1,1 +1,9 @@", " c", "+safe", "");
