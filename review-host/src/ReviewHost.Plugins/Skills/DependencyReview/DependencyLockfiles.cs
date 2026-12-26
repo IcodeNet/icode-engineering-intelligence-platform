@@ -35,8 +35,11 @@ public enum LockfileKind
 /// <summary>One package entry of a lockfile: its name as written, its version, the licence the lockfile gives (null when it gives none) and its 1-based line, when known.</summary>
 public sealed record LockedPackage(string Name, string Version, string? Licence, int? Line);
 
-/// <summary>The packages read from one lockfile, or the reason it could not be read.</summary>
-public sealed record LockfileRead(IReadOnlyList<LockedPackage> Packages, string? Problem = null, bool Truncated = false)
+/// <summary>
+/// The packages read from one lockfile, or the reason it could not be read. <see cref="Truncated"/> is true when the package cap was reached, and
+/// <see cref="LongLinesSkipped"/> counts lines over <see cref="DependencyLockfiles.MaxLineLength"/> that were not read, so a caller can say so.
+/// </summary>
+public sealed record LockfileRead(IReadOnlyList<LockedPackage> Packages, string? Problem = null, bool Truncated = false, int LongLinesSkipped = 0)
 {
     /// <summary>True when the file was read; <see cref="Problem"/> is then null.</summary>
     public bool Ok => Problem == null;
@@ -60,7 +63,11 @@ public static class DependencyLockfiles
     /// </summary>
     public const int MaxJsonDepth = 64;
 
-    /// <summary>Longest requirements or TOML line read, in characters. A longer line is not a package entry that people write, so it is skipped.</summary>
+    /// <summary>
+    /// Longest requirements or TOML line read, in characters. In a requirements file, <c>--hash</c> continuation lines are left out before the
+    /// length is measured, so a pinned requirement with many hashes is still read. A longer line is skipped and counted in
+    /// <see cref="LockfileRead.LongLinesSkipped"/>.
+    /// </summary>
     public const int MaxLineLength = 4096;
 
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(1);
@@ -68,6 +75,15 @@ public static class DependencyLockfiles
     // A requirement: a name (PEP 508), optional extras in brackets, then the rest (version specifier, markers, options).
     private static readonly Regex Requirement = new(@"^([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(\[[^\]]*\])?\s*(.*)$", RegexOptions.CultureInvariant, RegexTimeout);
     private static readonly Regex PipSeparators = new("[-_.]+", RegexOptions.CultureInvariant, RegexTimeout);
+
+    // A TOML table header, [name] or [[name]], with bare or quoted dotted keys and an optional trailing comment.
+    private static readonly Regex TomlHeader = new(@"^(\[\[|\[)\s*((?:[A-Za-z0-9_-]+|""[^""]*""|'[^']*')(?:\s*\.\s*(?:[A-Za-z0-9_-]+|""[^""]*""|'[^']*'))*)\s*(\]\]|\])\s*(?:#.*)?$", RegexOptions.CultureInvariant, RegexTimeout);
+
+    // A quoted TOML string, removed before an inline table's keys are read so that text inside a value cannot look like a key.
+    private static readonly Regex TomlQuoted = new(@"""(?:[^""\\]|\\.)*""|'[^']*'", RegexOptions.CultureInvariant, RegexTimeout);
+
+    // The editable or virtual key of a uv source inline table, such as { editable = "." }.
+    private static readonly Regex LocalSourceKey = new(@"(?:^|[{,])\s*(?:editable|virtual)\s*=", RegexOptions.CultureInvariant, RegexTimeout);
 
     /// <summary>The kind of lockfile at <paramref name="path"/> (repository-relative), or null when the file is not one the review reads.</summary>
     public static LockfileKind? KindOf(string path)
@@ -254,20 +270,27 @@ public static class DependencyLockfiles
     private static LockfileRead ReadRequirements(string text)
     {
         var result = new List<LockedPackage>();
+        var skipped = 0;
         var lines = text.Split('\n');
         for (var i = 0; i < lines.Length; i++)
         {
             var start = i + 1;
             var line = lines[i].TrimEnd('\r');
-            // pip carries a line that ends in a backslash on to the next line, but never a full-line comment, so a comment cannot hide the next requirement.
+            // pip carries a line that ends in a backslash on to the next line by removing the backslash, with no space added, but never
+            // carries a full-line comment, so a comment cannot hide the next requirement. A --hash continuation line is left out: it names no
+            // package, and pip-compile writes one per file, so a pinned requirement can have dozens.
             var physical = line;
             while (physical.EndsWith('\\') && !physical.TrimStart().StartsWith('#') && i + 1 < lines.Length && line.Length <= MaxLineLength)
             {
                 physical = lines[++i].TrimEnd('\r');
-                line = line[..^1] + " " + physical;
+                var piece = physical.TrimStart().StartsWith("--hash", StringComparison.Ordinal) ? (physical.EndsWith('\\') ? "\\" : "") : physical;
+                line = line[..^1] + piece;
             }
             if (line.Length > MaxLineLength)
+            {
+                skipped++;
                 continue;
+            }
             var hash = line.IndexOf('#');
             if (hash == 0 || (hash > 0 && char.IsWhiteSpace(line[hash - 1])))
                 line = line[..hash];
@@ -291,7 +314,7 @@ public static class DependencyLockfiles
                 return new LockfileRead(result, Truncated: true);
             result.Add(new LockedPackage(match.Groups[1].Value, PipVersion(rest), null, start));
         }
-        return new LockfileRead(result);
+        return new LockfileRead(result, LongLinesSkipped: skipped);
     }
 
     private static string PipVersion(string specifier)
@@ -308,7 +331,7 @@ public static class DependencyLockfiles
 
     /// <summary>
     /// Poetry and uv: every <c>[[package]]</c> table, with the <c>name</c> and <c>version</c> keys written before its first sub-table. A package
-    /// whose <c>source</c> is <c>editable</c> or <c>virtual</c> is the project itself (uv writes one), not a package. Neither format carries a licence.
+    /// whose <c>source</c> inline table has an <c>editable</c> or <c>virtual</c> key is the project itself (uv writes one), not a package. Neither format carries a licence.
     /// </summary>
     private static LockfileRead ReadTomlPackages(string text)
     {
@@ -333,24 +356,26 @@ public static class DependencyLockfiles
         }
 
         var number = 0;
+        var skipped = 0;
         foreach (var raw in text.Split('\n'))
         {
             number++;
             var trimmed = raw.Trim();
             if (trimmed.Length > MaxLineLength)
-                continue;
-            if (trimmed == "[[package]]")
             {
-                if (!Flush())
-                    return new LockfileRead(result, Truncated: true);
-                inPackage = true;
+                skipped++;
                 continue;
             }
-            if (trimmed.StartsWith('['))
+            // A line that starts with "[[", or with "[" and a letter, is a table header. Any other "[" line, such as ["a", "b"], is a value inside a
+            // multi-line array. A header that is not well-formed fails the read, so the packages after it are not lost unnoticed.
+            if (trimmed.StartsWith("[[", StringComparison.Ordinal) || (trimmed.Length > 1 && trimmed[0] == '[' && char.IsAsciiLetter(trimmed[1])))
             {
+                var header = TomlHeader.Match(trimmed);
+                if (!header.Success || header.Groups[1].Value.Length != header.Groups[3].Value.Length)
+                    return LockfileRead.Failed($"line {number} is not a well-formed table header");
                 if (!Flush())
                     return new LockfileRead(result, Truncated: true);
-                inPackage = false;
+                inPackage = header.Groups[1].Value == "[[" && header.Groups[2].Value == "package";
                 continue;
             }
             if (!inPackage)
@@ -370,13 +395,13 @@ public static class DependencyLockfiles
                     version = TomlString(value);
                     break;
                 case "source":
-                    local = value.Contains("editable", StringComparison.Ordinal) || value.Contains("virtual", StringComparison.Ordinal);
+                    local = LocalSourceKey.IsMatch(TomlQuoted.Replace(value, "\"\""));
                     break;
             }
         }
         if (!Flush())
             return new LockfileRead(result, Truncated: true);
-        return new LockfileRead(result);
+        return new LockfileRead(result, LongLinesSkipped: skipped);
     }
 
     // A basic TOML string ("..." or '...'); escapes are not expanded, as package names and versions hold none.

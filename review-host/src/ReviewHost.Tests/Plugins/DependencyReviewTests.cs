@@ -217,6 +217,53 @@ public class DependencyReviewTests : IDisposable
     }
 
     [Fact]
+    public void Requirements_ContinuationIsJoinedWithoutASpace_AndHashLinesAreLeftOut()
+    {
+        Assert.Equal(["acme-denied"], DependencyLockfiles.Read(LockfileKind.PipRequirements, "acme-\\\ndenied==1.0\n").Packages.Select(p => p.Name));
+        var hashes = string.Concat(Enumerable.Range(0, 60).Select(n => $" \\\n    --hash=sha256:{new string((char)('a' + n % 6), 64)}"));
+        var read = DependencyLockfiles.Read(LockfileKind.PipRequirements, "acme-http==2.31.0" + hashes + "\nacme-json==1.0\n");
+        Assert.Equal(["acme-http", "acme-json"], read.Packages.Select(p => p.Name));
+        Assert.Equal(["2.31.0", "1.0"], read.Packages.Select(p => p.Version));
+        Assert.Equal(0, read.LongLinesSkipped);
+    }
+
+    [Fact]
+    public void LongLine_IsSkipped_AndSaidUnderAnalysisLimits()
+    {
+        var repo = Repo();
+        Write(repo, "requirements.txt", "acme-ok==1.0\nacme-long==1.0 ; " + new string('x', DependencyLockfiles.MaxLineLength) + "\n");
+        var context = Context(Policy(On), repo, "requirements.txt");
+        Skill().Evaluate(context);
+        Assert.Contains(context.Limits.Snapshot(), n => n.Detail.Contains("longer than", StringComparison.Ordinal));
+        Assert.Equal(1, DependencyLockfiles.Read(LockfileKind.PipRequirements, "acme-long==1.0 ; " + new string('x', DependencyLockfiles.MaxLineLength) + "\n").LongLinesSkipped);
+    }
+
+    [Fact]
+    public void Uv_RegistryUrlHoldingTheWordVirtual_IsStillAPackage_AndAMalformedHeaderFailsTheRead()
+    {
+        const string uv = "version = 1\n\n[[package]]\nname = \"acme-root\"\nversion = \"0.1.0\"\nsource = { virtual = \".\" }\n\n[[package]]\nname = \"acme-http\"\nversion = \"2.0.0\"\nsource = { registry = \"https://repo.example.invalid/pypi-virtual/editable/simple\" }\n\n[[package]] # trailing comment\nname = \"acme-json\"\nversion = \"1.0.0\"\ndependencies = [\n    [\"not-a-header\"],\n]\n";
+        var read = DependencyLockfiles.Read(LockfileKind.UvLock, uv);
+        Assert.True(read.Ok);
+        Assert.Equal(["acme-http", "acme-json"], read.Packages.Select(p => p.Name));
+        var broken = DependencyLockfiles.Read(LockfileKind.UvLock, "version = 1\n\n[[package]\nname = \"acme-denied\"\nversion = \"1.0.0\"\n");
+        Assert.False(broken.Ok);
+        Assert.Contains("line 3", broken.Problem);
+    }
+
+    [Fact]
+    public void NestedNpmCopy_WithoutALicence_IsListedAsUnknown_WhenAnotherCopyGivesOne()
+    {
+        var repo = Repo();
+        var head = "{\n  \"lockfileVersion\": 3,\n  \"packages\": {\n    \"\": { \"name\": \"acme-root\" },\n"
+            + "    \"node_modules/acme-x\": { \"version\": \"1.0.0\", \"license\": \"MIT\" },\n"
+            + "    \"node_modules/acme-y/node_modules/acme-x\": { \"version\": \"2.0.0\" }\n  }\n}\n";
+        Write(repo, "package-lock.json", head);
+        var baseFiles = new Dictionary<string, string> { ["package-lock.json"] = NpmLock(("acme-x", "1.0.0", "MIT")) };
+        var findings = Skill(baseFiles).Evaluate(Context(Policy(On + "  allowedLicences: [MIT]\n"), repo, "package-lock.json"));
+        Assert.Contains("acme-x", Assert.Single(findings, f => f.Id == DependencyReviewSkill.UnknownLicenceId).Message);
+    }
+
+    [Fact]
     public void Requirements_DeniedPackage_MatchesThePep503Name()
     {
         var repo = Repo();
@@ -390,11 +437,11 @@ public class DependencyReviewTests : IDisposable
 
     [Theory]
     [InlineData("MIT", false)]
-    [InlineData("MIT", true)]
+    [InlineData("GPL-3.0-only", true)]
     public void NestedNpmCopy_UnderADeniedLicence_IsReported_EvenWhenAnotherCopyIsAllowed(string nestedLicence, bool expectDenied)
     {
         var repo = Repo();
-        var copyleft = expectDenied ? "GPL-3.0-only" : nestedLicence;
+        var copyleft = nestedLicence;
         var head = "{\n  \"lockfileVersion\": 3,\n  \"packages\": {\n    \"\": { \"name\": \"acme-root\" },\n"
             + "    \"node_modules/acme-x\": { \"version\": \"1.0.0\", \"license\": \"MIT\" },\n"
             + $"    \"node_modules/acme-y/node_modules/acme-x\": {{ \"version\": \"2.0.0\", \"license\": \"{copyleft}\" }}\n  }}\n}}\n";
@@ -446,6 +493,9 @@ public class DependencyReviewTests : IDisposable
     [InlineData("SEE LICENSE IN LICENSE.md", LicenceVerdict.Unreadable)]
     [InlineData("(MIT", LicenceVerdict.Unreadable)]
     [InlineData("MIT OR", LicenceVerdict.Unreadable)]
+    [InlineData("MIT WITH OR", LicenceVerdict.Unreadable)]
+    [InlineData("MIT WITH AND", LicenceVerdict.Unreadable)]
+    [InlineData("MIT WITH WITH", LicenceVerdict.Unreadable)]
     [InlineData("", LicenceVerdict.Unknown)]
     [InlineData(null, LicenceVerdict.Unknown)]
     public void LicenceExpressions_AreCheckedAgainstTheLists(string? licence, LicenceVerdict expected)

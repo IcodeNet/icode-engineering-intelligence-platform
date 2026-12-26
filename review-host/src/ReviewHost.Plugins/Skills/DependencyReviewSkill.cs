@@ -70,7 +70,6 @@ public sealed class DependencyReviewSkill : IReviewSkill
     /// <summary>How a package differs between the base commit and the pull request.</summary>
     internal enum ChangeKind { Added, Removed, Upgraded, Downgraded, Changed }
 
-    /// <summary>One package of one lockfile: every version the file holds of it, the first licence given and the first line.</summary>
     /// <summary>
     /// One package name in a lockfile. A name can appear more than once (for example nested npm copies), so <see cref="Versions"/> holds every version
     /// and <see cref="Licences"/> every distinct licence given; <see cref="Licence"/> is the first licence given, or null when no copy gives one.
@@ -79,6 +78,9 @@ public sealed class DependencyReviewSkill : IReviewSkill
     {
         /// <summary>Every distinct licence that a copy of the package gives, so a copy under a denied licence is not hidden by another copy.</summary>
         public SortedSet<string> Licences { get; init; } = Licence == null ? new(StringComparer.Ordinal) : new([Licence], StringComparer.Ordinal);
+
+        /// <summary>True when at least one copy of the package gives no licence, so that copy is reported as unknown, not hidden by a sibling.</summary>
+        public bool AnyCopyWithoutLicence { get; set; } = Licence == null;
     }
 
     /// <summary>One difference between the two versions of a lockfile.</summary>
@@ -284,7 +286,7 @@ public sealed class DependencyReviewSkill : IReviewSkill
     {
         if (package.Licences.Count == 0)
             return (licences.Check(null), null);
-        (LicenceVerdict Verdict, string? Licence)? worst = null;
+        (LicenceVerdict Verdict, string? Licence)? worst = package.AnyCopyWithoutLicence ? (licences.Check(null), null) : null;
         foreach (var licence in package.Licences)
         {
             var verdict = licences.Check(licence);
@@ -312,6 +314,8 @@ public sealed class DependencyReviewSkill : IReviewSkill
         }
         if (read.Truncated)
             Note(context, AnalysisLimitKinds.Cap, $"{Capitalise(which)} of '{shown}' holds more than {DependencyLockfiles.MaxPackagesPerLockfile} package entries; only the first {DependencyLockfiles.MaxPackagesPerLockfile} were read.");
+        if (read.LongLinesSkipped > 0)
+            Note(context, AnalysisLimitKinds.Cap, $"{Capitalise(which)} of '{shown}' has {read.LongLinesSkipped} line(s) longer than {DependencyLockfiles.MaxLineLength} characters, which were not read; a package on such a line is not checked.");
         var ecosystem = DependencyLockfiles.EcosystemOf(kind);
         var result = new Dictionary<string, PackageState>(StringComparer.Ordinal);
         foreach (var package in read.Packages)
@@ -322,6 +326,8 @@ public sealed class DependencyReviewSkill : IReviewSkill
                 state.Versions.Add(package.Version);
                 if (package.Licence != null)
                     state.Licences.Add(package.Licence);
+                else
+                    state.AnyCopyWithoutLicence = true;
                 if (state.Licence == null && package.Licence != null)
                     result[key] = state with { Licence = package.Licence };
             }

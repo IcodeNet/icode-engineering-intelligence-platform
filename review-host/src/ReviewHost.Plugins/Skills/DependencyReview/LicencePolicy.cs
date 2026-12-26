@@ -147,7 +147,8 @@ public sealed class LicencePolicy
         if (position < tokens.Count && IsOperator(tokens[position], "WITH"))
         {
             position++;
-            if (position >= tokens.Count || tokens[position] is "(" or ")")
+            if (position >= tokens.Count || tokens[position] is "(" or ")"
+                || IsOperator(tokens[position], "OR") || IsOperator(tokens[position], "AND") || IsOperator(tokens[position], "WITH"))
                 return null;
             position++; // the exception adds rights; the licence is checked as the identifier before WITH
         }
