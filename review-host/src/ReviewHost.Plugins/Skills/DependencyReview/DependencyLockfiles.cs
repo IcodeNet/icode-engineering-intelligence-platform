@@ -547,6 +547,7 @@ public static class DependencyLockfiles
         private string? _openString; // the closing delimiter (""" or ''') of a multi-line string being read
         private int _arrayDepth;     // how many brackets (and braces) of a multi-line array value are still open
         private int _valueStart;     // the line that opened the multi-line string or array that is still open
+        private StringBuilder? _sourceText; // the text so far of a source inline table that runs over several lines
 
         // Reads one trimmed line. Null to read on; otherwise the read stops with the result given (a failure, or the packages read up to the cap).
         public LockfileRead? ReadLine(string trimmed, int number)
@@ -555,8 +556,27 @@ public static class DependencyLockfiles
             var stopped = ReadOneLine(trimmed, number);
             if (!wasOpen && ValueOpen)
                 _valueStart = number;
+            if (wasOpen)
+                FollowSource(trimmed);
             return stopped;
         }
+
+        // A source inline table written over several lines (TOML 1.1) is gathered line by line, up to MaxJoinedLength, and its top-level keys
+        // are read once it closes, so an editable or virtual key on a later line still marks the project itself.
+        private void FollowSource(string trimmed)
+        {
+            if (_sourceText == null)
+                return;
+            if (_sourceText.Length + trimmed.Length < MaxJoinedLength)
+                _sourceText.Append('\n').Append(trimmed);
+            if (ValueOpen)
+                return;
+            _local = IsLocalSource(_sourceText.ToString());
+            _sourceText = null;
+        }
+
+        // True when a source inline table has an editable or virtual key of its own: the project itself, not a package.
+        private static bool IsLocalSource(string value) => InlineTableKeys(value).Any(k => k is "editable" or "virtual");
 
         // True while a multi-line string or array is open, so the next line is part of its value.
         private bool ValueOpen => _openString != null || _arrayDepth > 0;
@@ -619,11 +639,19 @@ public static class DependencyLockfiles
             {
                 if (trimmed.StartsWith('['))
                     return LockfileRead.Failed($"line {number} is a table header longer than {MaxLineLength.ToString("N0", CultureInfo.InvariantCulture)} characters, so it cannot be read");
-                if (!trimmed.StartsWith('#'))
-                    TrackMultiLineValue(trimmed);
+                if (!trimmed.StartsWith('#') && TrackLongKeyLine(trimmed, number) is { } stopped)
+                    return stopped;
             }
             _skipped++;
             return null;
+        }
+
+        // A long key line still opens or closes a multi-line value, and before the first table header one that gives packages fails the read
+        // as a short one does, so a long comment after package = [...] cannot hide the packages in it.
+        private LockfileRead? TrackLongKeyLine(string trimmed, int number)
+        {
+            TrackMultiLineValue(trimmed);
+            return _beforeFirstHeader ? ReadRootKey(trimmed, number) : null;
         }
 
         // A table header. One that is not well-formed fails the read, so the packages after it are not lost unnoticed.
@@ -650,9 +678,9 @@ public static class DependencyLockfiles
             _arrayDepth = ScanArrayText(trimmed, assign + 1, 0, out _openString);
         }
 
-        // A key of the whole file, written before the first table header. Packages are read only from [[package]] tables, so a package key
-        // here, such as package = [{ name = "acme-a" }], which TOML reads as the same list, fails the read instead of being missed. So does an
-        // escaped key, which could spell the same word.
+        // A key of the whole file, written before the first table header. Packages are read only from [[package]] tables, so a key whose first
+        // part is package, such as package = [{ name = "acme-a" }], which TOML reads as the same list, fails the read instead of being missed.
+        // So does an escaped key, which could spell the same word. A quoted key such as "package.note" is another key, and is read on.
         private static LockfileRead? ReadRootKey(string trimmed, int number)
         {
             var equals = KeyEnd(trimmed);
@@ -661,8 +689,7 @@ public static class DependencyLockfiles
             var rawKey = trimmed[..equals].Trim();
             if (rawKey.Contains('\\'))
                 return LockfileRead.Failed($"line {number} has an escaped key, which is not read");
-            var key = TomlKey(rawKey);
-            return key == "package" || key.StartsWith("package.", StringComparison.Ordinal)
+            return FirstKeyPart(rawKey) == "package"
                 ? LockfileRead.Failed($"line {number} gives packages outside a [[package]] table, which are not read")
                 : null;
         }
@@ -690,7 +717,8 @@ public static class DependencyLockfiles
                     _version = TomlString(value);
                     break;
                 case "source":
-                    _local = InlineTableKeys(value).Any(k => k is "editable" or "virtual");
+                    _local = IsLocalSource(value);
+                    _sourceText = ValueOpen ? new StringBuilder(value) : null;
                     break;
             }
             return null;
@@ -713,11 +741,22 @@ public static class DependencyLockfiles
             _name = _version = null;
             _line = null;
             _local = false;
+            _sourceText = null;
             return true;
         }
 
         // The result when Flush stops the read: a failure when a package table gave no name, otherwise the packages read up to the cap.
         private LockfileRead Stopped() => _problem == null ? new LockfileRead(_result, Truncated: true) : LockfileRead.Failed(_problem);
+    }
+
+    // The first part of a dotted key, with its quotes removed: "package" for package, package.name and "package".name, but "package.note"
+    // for the quoted key "package.note", whose dot is part of the key.
+    private static string FirstKeyPart(string key)
+    {
+        if (key.Length > 0 && key[0] is '"' or '\'')
+            return key[1..SkipQuoted(key, 0)];
+        var dot = key.IndexOf('.');
+        return (dot < 0 ? key : key[..dot]).Trim();
     }
 
     // The index of the "=" that ends the key of a key line, or -1 when there is none. A quoted part of the key is stepped over, so an "=" inside
@@ -757,13 +796,28 @@ public static class DependencyLockfiles
         return keys;
     }
 
-    // The index of the first character at or after start that is not white space or a comma.
+    // The index of the first character at or after start that is not white space, a comma or a comment (a "#" up to the end of its line, as
+    // an inline table written over several lines can hold).
     private static int SkipSeparators(string text, int start)
     {
         var i = start;
-        while (i < text.Length && (char.IsWhiteSpace(text[i]) || text[i] == ','))
-            i++;
+        while (i < text.Length)
+        {
+            if (text[i] == '#')
+                i = LineEnd(text, i);
+            else if (char.IsWhiteSpace(text[i]) || text[i] == ',')
+                i++;
+            else
+                break;
+        }
         return i;
+    }
+
+    // The index of the line break at or after start, or text.Length when the text has none.
+    private static int LineEnd(string text, int start)
+    {
+        var end = text.IndexOf('\n', start);
+        return end < 0 ? text.Length : end;
     }
 
     // One inline table key that starts at i, up to its "=": bare parts and quoted parts, with the quotes and white space removed. On return i is
@@ -801,7 +855,7 @@ public static class DependencyLockfiles
     }
 
     // The index just past one TOML value that starts at or after start: a quoted string, a bracketed table or array (nesting followed), or bare
-    // text up to "," or "}". A "#" outside brackets starts a comment, which runs to the end of the text.
+    // text up to "," or "}". A "#" outside quotes starts a comment, which runs to the end of its line, so no bracket inside it counts.
     private static int SkipInlineValue(string text, int start)
     {
         var depth = 0;
@@ -809,17 +863,29 @@ public static class DependencyLockfiles
         {
             var c = text[i];
             if (c is '"' or '\'')
-                i = SkipQuoted(text, i);
+                i = SkipString(text, i);
+            else if (c == '#')
+                i = LineEnd(text, i);
             else if (depth == 0 && EndsInlineValue(c))
-                return c == '#' ? text.Length : i;
+                return i;
             else
                 depth += BracketStep(c);
         }
         return text.Length;
     }
 
-    // True for a character that ends a value written outside brackets: the "," before the next key, the "}" or "]" that closes the table, or a "#".
-    private static bool EndsInlineValue(char c) => c is ',' or '}' or ']' or '#';
+    // The index of the last character of the string that opens at open: a multi-line string (MultiLineStringEnd) or a one-line string
+    // (SkipQuoted), or text.Length when it is not closed.
+    private static int SkipString(string text, int open)
+    {
+        if (MultiLineDelimiterAt(text, open) is not { } delimiter)
+            return SkipQuoted(text, open);
+        var end = MultiLineStringEnd(text, open + delimiter.Length, delimiter);
+        return end < 0 ? text.Length : end - 1;
+    }
+
+    // True for a character that ends a value written outside brackets: the "," before the next key, or the "}" or "]" that closes the table.
+    private static bool EndsInlineValue(char c) => c is ',' or '}' or ']';
 
     // 1 for a bracket that opens a nested table or array, -1 for one that closes it, 0 for any other character.
     private static int BracketStep(char c) => c switch

@@ -1204,13 +1204,57 @@ public class DependencyReviewTests : IDisposable
     [InlineData("\"package\" = [\n  { name = \"acme-denied\" },\n]\n", "line 2 gives packages outside a [[package]] table, which are not read")]
     [InlineData("package.name = \"acme-denied\"\n", "line 2 gives packages outside a [[package]] table, which are not read")]
     [InlineData("\"pack\\u0061ge\" = [ { name = \"acme-denied\" } ]\n", "line 2 has an escaped key, which is not read")]
+    [InlineData("\"package\".name = \"acme-denied\"\n", "line 2 gives packages outside a [[package]] table, which are not read")]
     public void Toml_PackagesBeforeTheFirstTableHeader_FailTheRead(string text, string problem)
     {
         var read = DependencyLockfiles.Read(LockfileKind.UvLock, "version = 1\n" + text);
         Assert.False(read.Ok);
         Assert.Equal(problem, read.Problem);
-        var inATable = DependencyLockfiles.Read(LockfileKind.UvLock, "version = 1\n[options]\npackage = 1\n[[package]]\nname = \"acme-a\"\n");
-        Assert.True(inATable.Ok, inATable.Problem);
+    }
+
+    // A package list before the first table header fails the read also on a line over MaxLineLength, which is otherwise skipped and counted,
+    // so a long comment after it cannot hide the packages in it.
+    [Fact]
+    public void Toml_PackagesOnAnOverlongLineBeforeTheFirstTableHeader_FailTheRead()
+    {
+        var read = DependencyLockfiles.Read(LockfileKind.UvLock, "version = 1\npackage = [{ name = \"acme-denied\", version = \"1\" }] # " + OverlongText + "\n");
+        Assert.False(read.Ok);
+        Assert.Equal("line 2 gives packages outside a [[package]] table, which are not read", read.Problem);
+        var other = DependencyLockfiles.Read(LockfileKind.UvLock, "version = 1\nnote = 1 # " + OverlongText + "\n[[package]]\nname = \"acme-a\"\n");
+        Assert.True(other.Ok, other.Problem);
+        Assert.Equal(1, other.LongLinesSkipped);
+    }
+
+    // A key before the first table header whose first part is not package is read on: a key inside another table, a quoted key whose dot is
+    // part of the key, and a longer word.
+    [Theory]
+    [InlineData("[options]\npackage = 1\n")]
+    [InlineData("\"package.note\" = \"metadata\"\n")]
+    [InlineData("'package.note'.x = 1\n")]
+    [InlineData("packages = 1\n")]
+    public void Toml_OtherKeysBeforeTheFirstTableHeader_AreReadOn(string text)
+    {
+        var read = DependencyLockfiles.Read(LockfileKind.UvLock, "version = 1\n" + text + "[[package]]\nname = \"acme-a\"\n");
+        Assert.True(read.Ok, read.Problem);
+        Assert.Equal(["acme-a"], read.Packages.Select(p => p.Name));
+    }
+
+    // A source inline table written over several lines (TOML 1.1) is read whole once it closes: an editable or virtual key of the table on a
+    // later line marks the project itself, but the same word in a nested table, in a string or in a comment does not.
+    [Theory]
+    [InlineData("source = {\n    editable = \".\",\n}\n", false)]
+    [InlineData("source = {\n    # a comment\n    virtual = \".\"\n}\n", false)]
+    [InlineData("source = { registry = \"\"\"a\"}\"\"\",\n    editable = \".\" }\n", false)]
+    [InlineData("source = {\n    registry = \"https://example.invalid/simple\",\n    extra = { editable = true },\n}\n", true)]
+    [InlineData("source = {\n    registry = \"editable\",\n}\n", true)]
+    [InlineData("source = {\n    # editable = true\n    registry = \"r\",\n}\n", true)]
+    [InlineData("source = {\n    extra = { # }\n        editable = true },\n}\n", true)]
+    [InlineData("source = {\n    extra = '''\n} editable = true\n''',\n}\n", true)]
+    public void Toml_ASourceTableOverSeveralLines_IsReadWhole(string source, bool isPackage)
+    {
+        var read = DependencyLockfiles.Read(LockfileKind.UvLock, "version = 1\n[[package]]\nname = \"acme-orders\"\nversion = \"0.1.0\"\n" + source + "\n[[package]]\nname = \"acme-http\"\nversion = \"2.0.0\"\n");
+        Assert.True(read.Ok, read.Problem);
+        Assert.Equal(isPackage ? ["acme-orders", "acme-http"] : ["acme-http"], read.Packages.Select(p => p.Name));
     }
 
     // The overlong header reaches the review as a skip note under Analysis limits, with its line and the length limit.
