@@ -780,25 +780,34 @@ public static class DependencyLockfiles
         var delta = 0;
         var doubleCanClose = true;
         var singleCanClose = true;
-        for (var i = 0; i < value.Length; i++)
+        for (var i = 0; i < value.Length && value[i] != '#'; i++)
         {
             var c = value[i];
-            if (c == '#')
-                break;
-            if ((c == '"' && doubleCanClose) || (c == '\'' && singleCanClose))
-            {
-                var close = SkipQuoted(value, i);
-                if (close < value.Length)
-                {
-                    i = close;
-                    continue;
-                }
-                doubleCanClose &= c != '"';
-                singleCanClose &= c != '\'';
-            }
+            if (c is '"' or '\'' && SkipClosedQuote(value, ref i, ref doubleCanClose, ref singleCanClose))
+                continue;
             delta += c == '[' ? 1 : c == ']' ? -1 : 0;
         }
         return delta;
+    }
+
+    // Steps i to the closing quote of the string that opens at i, and returns true, when it is closed. A quote that is never closed returns false
+    // and marks its kind as unclosable, so each later quote of that kind is a plain character and the rest of the line is not scanned again.
+    private static bool SkipClosedQuote(string value, ref int i, ref bool doubleCanClose, ref bool singleCanClose)
+    {
+        var isDouble = value[i] == '"';
+        if (isDouble ? !doubleCanClose : !singleCanClose)
+            return false;
+        var close = SkipQuoted(value, i);
+        if (close < value.Length)
+        {
+            i = close;
+            return true;
+        }
+        if (isDouble)
+            doubleCanClose = false;
+        else
+            singleCanClose = false;
+        return false;
     }
 
     // True when text holds the closing delimiter of a multi-line string. In a basic string (""") a quote after an odd number of backslashes is
