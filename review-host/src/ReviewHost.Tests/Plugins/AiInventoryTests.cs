@@ -1072,13 +1072,15 @@ public class AiInventoryTests : IDisposable
         Assert.Equal(15, length);
     }
 
-    // A long line gives the same results with or without white space at its end, also when a match ends where the text of the line ends, so a
-    // try that reads up to there is not cut.
+    // A long line gives the same results with or without white space at its end. In the cases that stop straight after the closing quote, the
+    // match ends exactly where the text of the line ends, so a try that reads up to there must not count it as cut by the white space after it.
     [Theory]
     [InlineData("src/app.js", "require(\"openai\")", "OpenAI")]
     [InlineData("src/app.js", "import(\"@anthropic-ai/sdk\")", "Anthropic")]
     [InlineData("src/Acme.Orders.csproj", "<PackageReference Include=\"OpenAI\" />", "OpenAI")]
     [InlineData("src/Acme.Orders.csproj", "<PackageReference Include=\"Acme.Orders\" />", null)]
+    [InlineData("src/Acme.Orders.csproj", "<PackageReference Include=\"OpenAI\"", "OpenAI")]
+    [InlineData("src/app.js", "require(\"openai\"", "OpenAI")]
     public void LongLines_GiveTheSameResults_WithOrWithoutWhiteSpaceAtTheEnd(string file, string tail, string? provider)
     {
         var kind = AiInventoryPatterns.KindOf(file);
