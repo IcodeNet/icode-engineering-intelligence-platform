@@ -179,7 +179,7 @@ Ranked by value to a buyer for the effort, favouring features that run offline i
 - **Who has it.** SonarQube, CodeScene, Semgrep, Snyk, DeepSource, Codacy and CodeRabbit all offer an MCP server [S1, C1, M1, K1, D1, Y1, R1].
 - **Why a buyer cares.** Coding agents are where code is now written; tools that talk to them catch issues earlier.
 - **How it fits.** The Review Host can already run locally; a server mode would wrap it with no network access.
-- **Risk.** High effort and a new attack surface (an agent passing untrusted input), so it needs a design note first.
+- **Risk.** High effort and a new attack surface (an agent passing untrusted input), so it needs a design note first. An agent that changes code from these results may take only the findings that [Auto-fix eligibility](wiki/Auto-fix-eligibility.md) allows.
 
 ---
 

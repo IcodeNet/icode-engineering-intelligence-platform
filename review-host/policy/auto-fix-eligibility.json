@@ -1,0 +1,158 @@
+{
+  "schemaVersion": "1.0",
+  "kind": "eip-auto-fix-eligibility",
+  "description": "The findings an automatic fixer may take from EIP, written as data so that a host can read it later. A finding is eligible only when every condition holds; anything not allowed here goes to a person. These limits add to the checks of the AI fix command (FixEligibility and FixPaths), which still apply. No repository or organisation policy reads or widens this file; a host must read it from the EIP release or the base commit, never from a pull request's head. EIP has no automatic fixer today, and nothing reads this file at run time yet. The rule in plain English, with the reason for each line: docs/wiki/Auto-fix-eligibility.md. Widen it only on evidence.",
+  "severity": {
+    "allowed": [
+      "Info",
+      "Minor"
+    ],
+    "requiresFileAndLine": true
+  },
+  "rules": {
+    "match": "A finding's Id in findings.json must be one of allowedRuleIds. Every other id is refused, whether or not a denied family names it.",
+    "allowedRuleIds": [],
+    "allowedRuleIdsNote": "Nothing is eligible today. An id is added only on evidence; see docs/wiki/Auto-fix-eligibility.md. The PrHygiene title and description ids are candidates only: they describe the pull request text, not a file, so they would need a rule of their own first.",
+    "deniedFamilies": [
+      {
+        "name": "security",
+        "prefixes": [
+          "ActionPinning"
+        ],
+        "categories": [
+          "Security"
+        ]
+      },
+      {
+        "name": "secrets",
+        "prefixes": [
+          "SecretScan"
+        ],
+        "categories": []
+      },
+      {
+        "name": "licence",
+        "prefixes": [
+          "DependencyReview-DeniedLicence",
+          "DependencyReview-LicenceNotAllowed",
+          "DependencyReview-UnknownLicence"
+        ],
+        "categories": []
+      },
+      {
+        "name": "dependency",
+        "prefixes": [
+          "DependencyReview"
+        ],
+        "categories": []
+      },
+      {
+        "name": "architecture",
+        "prefixes": [
+          "ArchitectureBoundary",
+          "CrossRepo"
+        ],
+        "categories": [
+          "Architecture"
+        ]
+      },
+      {
+        "name": "ai-inventory",
+        "prefixes": [
+          "AiInventory"
+        ],
+        "categories": []
+      },
+      {
+        "name": "policy",
+        "prefixes": [
+          "EIP-Config",
+          "EIP-Policy-Lock",
+          "Templates"
+        ],
+        "categories": []
+      },
+      {
+        "name": "ingested",
+        "prefixes": [
+          "SarifIngest-"
+        ],
+        "categories": []
+      },
+      {
+        "name": "ai-review",
+        "prefixes": [
+          "AICodeReview-",
+          "AI-"
+        ],
+        "categories": []
+      },
+      {
+        "name": "custom",
+        "prefixes": [
+          "Custom-"
+        ],
+        "categories": [
+          "CustomRule"
+        ]
+      }
+    ]
+  },
+  "paths": {
+    "match": "Paths are repository-relative, compared with forward slashes and in any letter case. A glob uses ** for any number of folders and * for any characters within one name. A deniedSegments entry matches a folder of exactly that name at any depth. A peopleOnlySegmentContains entry matches when it is part of any folder name or of the file name.",
+    "deniedGlobs": [
+      "**/*.g.cs",
+      "**/*.g.i.cs",
+      "**/*.designer.cs",
+      "**/*.generated.*",
+      "**/*.min.js",
+      "**/*.min.css",
+      "**/*_pb2.py",
+      "**/*_pb2_grpc.py",
+      "**/*.pb.go",
+      "**/package-lock.json",
+      "**/npm-shrinkwrap.json",
+      "**/yarn.lock",
+      "**/pnpm-lock.yaml",
+      "**/packages.lock.json",
+      "**/poetry.lock",
+      "**/uv.lock",
+      "**/Pipfile.lock",
+      "**/Cargo.lock",
+      "**/Gemfile.lock",
+      "**/composer.lock",
+      "**/go.sum",
+      "**/*.lock",
+      "**/alembic/versions/**"
+    ],
+    "deniedSegments": [
+      "node_modules",
+      "vendor",
+      "third_party",
+      "third-party",
+      "generated",
+      "dist",
+      "build",
+      "bin",
+      "obj",
+      "migrations",
+      "migrate",
+      ".github"
+    ],
+    "peopleOnlySegmentContains": [
+      "auth",
+      "security",
+      "crypto",
+      "secret",
+      "credential",
+      "password"
+    ]
+  },
+  "fixer": {
+    "testerIsNotFixer": true,
+    "isolatedCopy": true,
+    "buildMustPass": true,
+    "testsMustPass": true,
+    "autoMerge": false
+  }
+}
