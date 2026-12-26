@@ -71,9 +71,9 @@ public sealed class AiInventorySkill : IReviewSkill
         {
             var added = UnifiedDiffLines.ParseAddedLines(context.UnifiedDiff);
             foreach (var file in added.Order.Where(f => !added.UnparsedFiles.Contains(f) && Included(f)))
-                uses.Add(AddedLines(file, added.ByFile[file], scanner, nameCounts: true));
+                uses.Add(AddedLines(file, added.ByFile[file], scanner, nameCounts: true, PyProjectContext(repoRoot, file, added.ByFile[file])));
             // A file with no added line counts by its name only when the diff creates it under that name (a new empty file, or a rename or copy to it).
-            // A change that only removes lines from a configuration file is not new AI use.
+            // A change that only removes lines from a configuration file, or moves it unchanged under the same file name, is not new AI use.
             foreach (var file in CreatedFiles(context.UnifiedDiff).Where(f => !added.ByFile.ContainsKey(f) && !added.UnparsedFiles.Contains(f) && Included(f)))
                 uses.Add(AddedLines(file, [], scanner, nameCounts: true));
             // A file whose diff the parser could not follow is read whole, so AI use on it is not dropped.
@@ -94,12 +94,15 @@ public sealed class AiInventorySkill : IReviewSkill
 
     /// <summary>
     /// The paths the diff creates: the new path of a section with <c>new file mode</c>, and the target of <c>rename to</c> or <c>copy to</c>. Paths in quotes
-    /// (git quotes unusual characters) are left out, as <see cref="UnifiedDiffLines"/> leaves them out of a rename.
+    /// (git quotes unusual characters) are left out, as <see cref="UnifiedDiffLines"/> leaves them out of a rename. A rename with <c>similarity index 100%</c>
+    /// whose old and new file names are the same (a move of <c>tools/.mcp.json</c> to <c>.mcp.json</c>, unchanged) creates nothing new, so it is left out.
     /// </summary>
     internal static IReadOnlyList<string> CreatedFiles(string diff)
     {
         var created = new List<string>();
         string? current = null;
+        string? renamedFrom = null;
+        var unchanged = false;
         foreach (var raw in diff.Split('\n'))
         {
             var line = raw.TrimEnd('\r');
@@ -107,28 +110,63 @@ public sealed class AiInventorySkill : IReviewSkill
             {
                 var b = line.LastIndexOf(" b/", StringComparison.Ordinal);
                 current = b < 0 ? null : line[(b + 3)..];
+                renamedFrom = null;
+                unchanged = false;
             }
+            else if (line.StartsWith("similarity index ", StringComparison.Ordinal))
+                unchanged = line.Trim() == "similarity index 100%";
+            else if (line.StartsWith("rename from ", StringComparison.Ordinal))
+                renamedFrom = line["rename from ".Length..].Trim();
             else if (line.StartsWith("new file mode", StringComparison.Ordinal) && current is { Length: > 0 } path && path[0] != '"')
                 created.Add(path);
             else if (line.StartsWith("rename to ", StringComparison.Ordinal) || line.StartsWith("copy to ", StringComparison.Ordinal))
             {
                 var target = line[(line.IndexOf(" to ", StringComparison.Ordinal) + 4)..].Trim();
-                if (target.Length > 0 && target[0] != '"')
+                var movedUnchanged = line.StartsWith("rename to ", StringComparison.Ordinal) && unchanged && renamedFrom is not null
+                    && string.Equals(FileName(renamedFrom), FileName(target), StringComparison.OrdinalIgnoreCase);
+                if (target.Length > 0 && target[0] != '"' && !movedUnchanged)
                     created.Add(target);
             }
         }
         return created.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    private static FileUse AddedLines(string file, IEnumerable<ScanLine> lines, AiInventoryPatterns.Scanner scanner, bool nameCounts)
+    /// <summary>
+    /// For a <c>pyproject.toml</c> in the diff, the whole file at the head commit when it can be read and its lines agree with the added lines, so the
+    /// table each added line sits in is known; otherwise null, and only the added lines show the tables.
+    /// </summary>
+    private static IReadOnlyList<ScanLine>? PyProjectContext(string repoRoot, string file, IReadOnlyList<ScanLine> added)
+    {
+        if (AiInventoryPatterns.KindOf(file) != SourceKind.PyProject || added.Count == 0)
+            return null;
+        var read = SafeFileReader.ReadText(repoRoot, file);
+        if (read.Status != SafeReadStatus.Ok)
+            return null;
+        var lines = read.Text.Split('\n').Select(t => t.TrimEnd('\r')).ToArray();
+        var agrees = added.All(l => l.Number >= 1 && l.Number <= lines.Length && lines[l.Number - 1] == l.Text.TrimEnd('\r'));
+        return agrees ? lines.Select((text, i) => new ScanLine(i + 1, text)).ToList() : null;
+    }
+
+    private static FileUse AddedLines(
+        string file, IReadOnlyList<ScanLine> lines, AiInventoryPatterns.Scanner scanner, bool nameCounts, IReadOnlyList<ScanLine>? wholeFile = null)
     {
         var use = new FileUse(file);
         if (nameCounts && AiInventoryPatterns.IsMcpConfigFile(file))
             use.Mcp.Add($"file {FileName(file)}");
         var kind = AiInventoryPatterns.KindOf(file);
         var readModels = AiInventoryPatterns.ReadsModelNames(file);
-        foreach (var line in lines)
-            AddLine(use, line.Number, scanner.Scan(TextNormaliser.StripInvisibleCharacters(line.Text), kind, readModels));
+        var clean = lines.Select(l => l with { Text = TextNormaliser.StripInvisibleCharacters(l.Text) }).ToList();
+        // A pyproject.toml line is read by the table it sits in, worked out from the whole file when it is known and from the added lines otherwise.
+        IReadOnlyDictionary<int, PyProjectPlace>? places = kind != SourceKind.PyProject
+            ? null
+            : wholeFile is not null
+                ? scanner.PyProjectPlaces(wholeFile.Select(l => l with { Text = TextNormaliser.StripInvisibleCharacters(l.Text) }), wholeFile: true)
+                : scanner.PyProjectPlaces(clean, wholeFile: false);
+        foreach (var line in clean)
+        {
+            var place = places is not null && places.TryGetValue(line.Number, out var p) ? p : PyProjectPlace.Unknown;
+            AddLine(use, line.Number, scanner.Scan(line.Text, kind, readModels, place));
+        }
         return use;
     }
 
@@ -139,8 +177,8 @@ public sealed class AiInventorySkill : IReviewSkill
         if (read.Status != SafeReadStatus.Ok)
             // A deleted file adds no AI use; any other file that cannot be read still counts by its name.
             return read.Status == SafeReadStatus.Missing ? new FileUse(file) : AddedLines(file, [], scanner, nameCounts);
-        var lines = read.Text.Split('\n').Select((text, i) => new ScanLine(i + 1, text.TrimEnd('\r')));
-        return AddedLines(file, lines, scanner, nameCounts);
+        var lines = read.Text.Split('\n').Select((text, i) => new ScanLine(i + 1, text.TrimEnd('\r'))).ToList();
+        return AddedLines(file, lines, scanner, nameCounts, wholeFile: lines);
     }
 
     private static void AddLine(FileUse use, int number, LineHits hits)

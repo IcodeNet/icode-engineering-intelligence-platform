@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using ReviewHost.Core;
 
 namespace ReviewHost.Skills.AiInventory;
 
@@ -23,10 +24,23 @@ internal enum SourceKind
     NpmManifest,
     /// <summary>pip <c>requirements*.txt</c>: one requirement per line.</summary>
     PipRequirements,
-    /// <summary><c>pyproject.toml</c>: dependency strings and Poetry dependency keys.</summary>
+    /// <summary><c>pyproject.toml</c>: the strings of dependency lists and the keys of Poetry dependency tables (see <see cref="PyProjectPlace"/>).</summary>
     PyProject,
     /// <summary>.NET project files (<c>.csproj</c>, <c>.fsproj</c>, <c>.vbproj</c>, <c>.props</c>, <c>packages.config</c>): package references.</summary>
     DotNetProject,
+}
+
+/// <summary>Where a line of a <c>pyproject.toml</c> sits, which decides how it is read for package names.</summary>
+internal enum PyProjectPlace
+{
+    /// <summary>The table is not known (the file could not be read and the pull request does not add the table header): every string and key is read.</summary>
+    Unknown,
+    /// <summary>Not a dependency list or table, for example <c>[tool.ruff]</c> or <c>[build-system]</c>: nothing is read.</summary>
+    Other,
+    /// <summary>A key of a Poetry dependency table (<c>[tool.poetry.dependencies]</c>, <c>[tool.poetry.group.x.dependencies]</c>): the key is the package.</summary>
+    DependencyKey,
+    /// <summary>Inside a dependency list (<c>[project] dependencies</c>, <c>[project.optional-dependencies]</c>, <c>[dependency-groups]</c>): every string is a package.</summary>
+    DependencyList,
 }
 
 /// <summary>What one added line shows: the providers whose SDK or package it names, the model names on it, and whether it configures an MCP server.</summary>
@@ -47,8 +61,8 @@ internal static class AiInventoryPatterns
     /// <summary>The longest time one pattern may run on one line.</summary>
     public static readonly TimeSpan MatchTimeout = TimeSpan.FromMilliseconds(100);
 
-    /// <summary>The longest model name kept; a longer match is cut, so a message stays short.</summary>
-    public const int MaxModelNameLength = 80;
+    /// <summary>The longest model name kept; a longer match is cut, so a message stays short and quotes as little of a line as it can.</summary>
+    public const int MaxModelNameLength = 40;
 
     private const RegexOptions Options = RegexOptions.CultureInvariant;
 
@@ -77,7 +91,7 @@ internal static class AiInventoryPatterns
 
     // package.json: a dependency key, `"name": "version"`. Other keys ("name", "version") name no provider, so they are dropped by the table.
     private static readonly Regex NpmDependency = new(
-        @"^\s*""(?<m>(?:@[a-z0-9][a-z0-9._\-]{0,100}/)?[a-z0-9][a-z0-9._\-]{0,213})""\s*:\s*""",
+        @"^\s*""(?<m>(?:@[a-z0-9][a-z0-9._\-]{0,100}/)?[a-z0-9][a-z0-9._\-]{0,213})""\s*:\s*""(?<v>[^""]{0,100})",
         Options, MatchTimeout);
 
     // requirements*.txt: a requirement at the start of a line (not an option, a comment or a URL).
@@ -85,12 +99,28 @@ internal static class AiInventoryPatterns
         @"^\s*(?<m>[A-Za-z0-9][A-Za-z0-9._\-]{0,100})\s*(?:\[[^\]]{0,200}\])?\s*(?:[=<>!~;@#]|$)",
         Options, MatchTimeout);
 
-    // pyproject.toml: a dependency string ("openai>=1.0") or a Poetry key (openai = "^1.0").
+    // A version, as the value of an npm dependency must be for the short name `ai` to count: ^4.0.0, ~1, >=1, 4.x, *, latest, next, workspace:, npm:.
+    private static readonly Regex NpmVersion = new(
+        @"^(?:[\^~<>=*]|\d|v\d|latest$|next$|beta$|canary$|workspace:|npm:)",
+        Options, MatchTimeout);
+
+    // pyproject.toml: a dependency string ("openai>=1.0") at the start of a line, the same anywhere on a line (a list on one line), or a Poetry key (openai = "^1.0").
     private static readonly Regex PyProjectString = new(
         @"^\s*[""'](?<m>[A-Za-z0-9][A-Za-z0-9._\-]{0,100})\s*(?:\[[^\]]{0,200}\])?\s*(?:[=<>!~;@]|[""'])",
         Options, MatchTimeout);
+    private static readonly Regex PyProjectStringAnywhere = new(
+        @"[""'](?<m>[A-Za-z0-9][A-Za-z0-9._\-]{0,100})\s*(?:\[[^\]]{0,200}\])?\s*(?:[=<>!~;@]|[""'])",
+        Options, MatchTimeout);
     private static readonly Regex PyProjectKey = new(
         @"^\s*[""']?(?<m>[A-Za-z0-9][A-Za-z0-9._\-]{0,100})[""']?\s*=\s*[{""']",
+        Options, MatchTimeout);
+
+    // pyproject.toml: a table header, [x.y] or [[x.y]], and a key with the first character of its value. Quotes and spaces are dropped from both names.
+    private static readonly Regex TomlHeader = new(
+        @"^\s*\[\[?(?<t>[A-Za-z0-9_.\-""' ]{1,200})\]\]?\s*(?:#.{0,2000})?$",
+        Options, MatchTimeout);
+    private static readonly Regex TomlKey = new(
+        @"^\s*(?<k>[A-Za-z0-9_\-""'][A-Za-z0-9_.\-""' ]{0,200}?)\s*=\s*(?<v>\S)",
         Options, MatchTimeout);
 
     // .NET: <PackageReference Include="X" />, <PackageVersion Include="X" />, <package id="X" /> (packages.config).
@@ -98,19 +128,39 @@ internal static class AiInventoryPatterns
         @"<(?:PackageReference|PackageVersion|package)\b[^>]{0,500}?\b(?:Include|Update|id)\s*=\s*""(?<m>[A-Za-z0-9_.\-]{1,200})""",
         Options | RegexOptions.IgnoreCase, MatchTimeout);
 
-    // Model ids, in the lower-case shape the providers' APIs take (Llama also with a capital, as Hugging Face names it). Each needs a version, size or
-    // family word after the name, so the bare word (claude, gemini, llama, mistral) is never a match. A provider prefix such as `anthropic.` or
-    // `meta-llama/` may come before the id.
+    // The words a model id may carry after its name and version: sizes, variants and release words. Anything else ends the id, so a model name in a
+    // message never carries free text taken from the line (gpt-4o-sksecretsecret12345 is reported as gpt-4o).
+    private const string ModelWord =
+        "mini|turbo|preview|latest|instruct|chat|vision|pro|flash|lite|sonnet|opus|haiku|nano|large|small|medium|max|plus|long|experimental|exp"
+        + "|thinking|reasoner|reasoning|coder|codex|code|fast|audio|realtime|search|transcribe|tts|embedding|embed|image|beta|base|hf|vl|omni"
+        + "|multimodal|distill|llama|qwen|moe|versatile|instant";
+
+    // One part after a model id: a size (8b, 70B, 1.5b, 128k, 8x7b, a3b), version digits or a date part (2024, 08, 0125), a v-version (v0.2) or a known word.
+    private const string ModelPart =
+        @"(?:\d{1,3}(?:\.\d)?[bBkKmM]|\d{1,2}x\d{1,3}[bB]|[aA]\d{1,2}[bB]|\d{1,8}(?:\.\d{1,2})?|[vV]\d{1,2}(?:\.\d{1,2})?|(?i:" + ModelWord + "))";
+
+    // Up to six parts, after a dash; and the same after a dash or a colon, for the families Ollama tags as name:tag (llama3.1:8b, qwen2.5:7b).
+    private const string DashParts = "(?:-" + ModelPart + "){0,6}";
+    private const string TagParts = "(?:[-:]" + ModelPart + "){0,6}";
+
+    // Model ids, in the lower-case shape the providers' APIs take (some also with a capital, as Hugging Face names them). Each needs a version, size or
+    // family word after the name, so the bare word (claude, gemini, llama, mistral, deepseek, grok, qwen, phi) is never a match. A provider prefix such
+    // as `anthropic.` or `meta-llama/` may come before the id. Phi needs version 3 or later (phi-3, phi-4-mini), as `phi-1` and `phi-2` read as sums.
     private static readonly Regex ModelName = new(
         @"(?<![A-Za-z0-9_\-])(?<model>"
-        + @"gpt-(?:3\.5|4(?:\.\d)?o?|5(?:\.\d)?|oss)(?:-[a-z0-9]{1,20}){0,5}"
-        + @"|o[134]-(?:mini|preview|pro)(?:-[a-z0-9]{1,20}){0,3}"
+        + @"gpt-(?:3\.5|4(?:\.\d)?o?|5(?:\.\d)?|oss)" + DashParts
+        + @"|o[134]-(?:mini|preview|pro)" + DashParts
         + @"|claude-(?:(?:\d(?:[.-]\d)?-)?(?:opus|sonnet|haiku|instant)(?:-\d{1,2}(?:[.-]\d{1,2})?)?|\d(?:\.\d)?)(?:-\d{8}|-latest)?(?:-v\d{1,2}(?::\d{1,2})?)?"
-        + @"|gemini-(?:\d(?:\.\d)?|pro|ultra|nano|flash|exp)(?:-[a-z0-9.]{1,20}){0,5}"
-        + @"|[Ll]lama-?\d(?:\.\d)?(?:[-:][A-Za-z0-9.]{1,20}){0,5}"
-        + @"|(?:mistral|mixtral|codestral|ministral|pixtral)-(?:tiny|small|medium|large|embed|nemo|saba|latest|\d{1,3}x\d{1,3}b|\d{1,3}b)(?:-[a-z0-9.]{1,20}){0,4}"
+        + @"|gemini-(?:\d(?:\.\d)?|pro|ultra|nano|flash|exp)" + DashParts
+        + @"|[Ll]lama-?\d(?:\.\d)?" + TagParts
+        + @"|(?:mistral|mixtral|codestral|ministral|pixtral)-(?:tiny|small|medium|large|embed|nemo|saba|latest|\d{1,3}x\d{1,3}b|\d{1,3}b)" + DashParts
         + @"|command-r(?:-plus)?(?:-\d{2}-\d{4})?"
         + @"|text-embedding-(?:3-small|3-large|ada-002)"
+        + @"|[Dd]eep[Ss]eek-(?i:chat|reasoner|coder|r1|v\d(?:\.\d{1,2})?|vl2?|math|prover|llm)" + TagParts
+        + @"|grok-(?:\d(?:\.\d)?|beta|code|vision)" + DashParts
+        + @"|[Qq]wen(?:\d(?:\.\d)?|-(?i:max|plus|turbo|long|vl|coder|math|audio|omni))" + TagParts
+        + @"|[Pp]hi-[3-9](?:\.\d)?" + TagParts
+        + @"|[Pp]hi[3-9](?:\.\d)?:" + ModelPart + TagParts
         + @")(?![A-Za-z0-9_])",
         Options, MatchTimeout);
 
@@ -128,9 +178,26 @@ internal static class AiInventoryPatterns
         ".mcp.json", "mcp.json", "claude_desktop_config.json", "mcp_config.json",
     };
 
+    // The LangChain provider packages (pip langchain-<name>, module langchain_<name>), all on PyPI.
+    private static readonly (string Suffix, string Provider)[] LangChainIntegrations =
+    [
+        ("openai", "OpenAI"), ("anthropic", "Anthropic"), ("google-genai", "Google GenAI"), ("google-vertexai", "Google Vertex AI"),
+        ("aws", "AWS Bedrock"), ("mistralai", "Mistral"), ("cohere", "Cohere"), ("huggingface", "Hugging Face"), ("ollama", "Ollama"),
+        ("groq", "Groq"), ("together", "Together AI"), ("xai", "xAI"), ("deepseek", "DeepSeek"),
+    ];
+
+    // The LlamaIndex model packages (pip llama-index-llms-<name>, module llama_index.llms.<name>), all on PyPI.
+    private static readonly (string Suffix, string Provider)[] LlamaIndexIntegrations =
+    [
+        ("openai", "OpenAI"), ("azure-openai", "Azure OpenAI"), ("anthropic", "Anthropic"), ("google-genai", "Google GenAI"),
+        ("vertex", "Google Vertex AI"), ("bedrock-converse", "AWS Bedrock"), ("mistralai", "Mistral"), ("cohere", "Cohere"),
+        ("huggingface", "Hugging Face"), ("ollama", "Ollama"), ("groq", "Groq"), ("together", "Together AI"), ("deepseek", "DeepSeek"),
+    ];
+
     // The table of SDKs and packages. Exact names, and a few prefixes (a name ending in / or - or _ or .) for families of packages.
     private static readonly (string Name, string Provider)[] NpmTable =
     [
+        ("ai", "Vercel AI SDK"), ("@ai-sdk/", "Vercel AI SDK"),
         ("openai", "OpenAI"), ("@ai-sdk/openai", "OpenAI"),
         ("@anthropic-ai/", "Anthropic"), ("@ai-sdk/anthropic", "Anthropic"),
         ("@google/genai", "Google GenAI"), ("@google/generative-ai", "Google GenAI"), ("@ai-sdk/google", "Google GenAI"),
@@ -142,12 +209,22 @@ internal static class AiInventoryPatterns
         ("cohere-ai", "Cohere"), ("@ai-sdk/cohere", "Cohere"),
         ("@huggingface/", "Hugging Face"),
         ("ollama", "Ollama"), ("ollama-ai-provider", "Ollama"),
+        ("groq-sdk", "Groq"), ("@ai-sdk/groq", "Groq"),
+        ("together-ai", "Together AI"), ("@ai-sdk/togetherai", "Together AI"),
+        ("@ai-sdk/xai", "xAI"), ("@ai-sdk/deepseek", "DeepSeek"),
         ("langchain", "LangChain"), ("@langchain/", "LangChain"),
         ("llamaindex", "LlamaIndex"), ("@llamaindex/", "LlamaIndex"),
         ("@modelcontextprotocol/sdk", "MCP SDK"),
+        // Provider integration packages of a framework: the framework comes from its prefix above and the provider from these.
+        ("@langchain/openai", "OpenAI"), ("@langchain/anthropic", "Anthropic"), ("@langchain/google-genai", "Google GenAI"),
+        ("@langchain/google-vertexai", "Google Vertex AI"), ("@langchain/aws", "AWS Bedrock"), ("@langchain/mistralai", "Mistral"),
+        ("@langchain/cohere", "Cohere"), ("@langchain/ollama", "Ollama"), ("@langchain/groq", "Groq"), ("@langchain/xai", "xAI"),
+        ("@langchain/deepseek", "DeepSeek"),
+        ("@llamaindex/openai", "OpenAI"), ("@llamaindex/anthropic", "Anthropic"), ("@llamaindex/mistral", "Mistral"), ("@llamaindex/ollama", "Ollama"),
+        ("@llamaindex/groq", "Groq"), ("@llamaindex/google", "Google GenAI"), ("@llamaindex/deepseek", "DeepSeek"), ("@llamaindex/together", "Together AI"),
     ];
 
-    // pip names, compared after PEP 503 normalising (lower case, runs of - _ . as one -).
+    // pip names, compared after PEP 503 normalising (Python's rule for normalising package names: lower case, runs of - _ . as one -).
     private static readonly (string Name, string Provider)[] PipTable =
     [
         ("openai", "OpenAI"), ("anthropic", "Anthropic"),
@@ -157,10 +234,15 @@ internal static class AiInventoryPatterns
         ("mistralai", "Mistral"), ("cohere", "Cohere"),
         ("huggingface-hub", "Hugging Face"), ("transformers", "Hugging Face"),
         ("ollama", "Ollama"),
+        ("groq", "Groq"), ("together", "Together AI"), ("xai-sdk", "xAI"), ("deepseek", "DeepSeek"),
         ("langchain", "LangChain"), ("langchain-", "LangChain"),
         ("llama-index", "LlamaIndex"), ("llama-index-", "LlamaIndex"),
         ("semantic-kernel", "Semantic Kernel"),
         ("mcp", "MCP SDK"),
+        // Provider integration packages of a framework: the framework comes from its prefix above and the provider from these.
+        .. LangChainIntegrations.Select(i => ("langchain-" + i.Suffix, i.Provider)),
+        .. LlamaIndexIntegrations.Select(i => ("llama-index-llms-" + i.Suffix, i.Provider)),
+        ("llama-index-embeddings-openai", "OpenAI"),
     ];
 
     // Python modules: the module or a dotted parent of it (google.genai matches google.genai.types); a name ending in _ is a prefix of the top-level module.
@@ -173,10 +255,15 @@ internal static class AiInventoryPatterns
         ("mistralai", "Mistral"), ("cohere", "Cohere"),
         ("huggingface_hub", "Hugging Face"), ("transformers", "Hugging Face"),
         ("ollama", "Ollama"),
+        ("groq", "Groq"), ("together", "Together AI"), ("xai_sdk", "xAI"), ("deepseek", "DeepSeek"),
         ("langchain", "LangChain"), ("langchain_", "LangChain"),
         ("llama_index", "LlamaIndex"),
         ("semantic_kernel", "Semantic Kernel"),
         ("mcp", "MCP SDK"),
+        // Provider integration modules of a framework: the framework comes from its entry above and the provider from these.
+        .. LangChainIntegrations.Select(i => ("langchain_" + i.Suffix.Replace('-', '_'), i.Provider)),
+        .. LlamaIndexIntegrations.Select(i => ("llama_index.llms." + i.Suffix.Replace('-', '_'), i.Provider)),
+        ("llama_index.embeddings.openai", "OpenAI"),
     ];
 
     // .NET namespaces and NuGet package ids: the name or a dotted parent of it (OpenAI matches OpenAI.Chat).
@@ -191,7 +278,14 @@ internal static class AiInventoryPatterns
         ("HuggingFace", "Hugging Face"), ("OllamaSharp", "Ollama"),
         ("LangChain", "LangChain"), ("LlamaIndex", "LlamaIndex"),
         ("Microsoft.SemanticKernel", "Semantic Kernel"),
+        ("Microsoft.Extensions.AI", "Microsoft.Extensions.AI"),
         ("ModelContextProtocol", "MCP SDK"),
+        // Provider integration packages of a framework: the framework comes from its entry above and the provider from these.
+        ("Microsoft.SemanticKernel.Connectors.OpenAI", "OpenAI"), ("Microsoft.SemanticKernel.Connectors.AzureOpenAI", "Azure OpenAI"),
+        ("Microsoft.SemanticKernel.Connectors.Ollama", "Ollama"), ("Microsoft.SemanticKernel.Connectors.Google", "Google GenAI"),
+        ("Microsoft.SemanticKernel.Connectors.MistralAI", "Mistral"),
+        ("Microsoft.Extensions.AI.OpenAI", "OpenAI"), ("Microsoft.Extensions.AI.Ollama", "Ollama"),
+        ("Microsoft.Extensions.AI.AzureAIInference", "Azure AI Inference"),
     ];
 
     private static readonly HashSet<string> JsExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -261,16 +355,19 @@ internal static class AiInventoryPatterns
         /// <summary>Lines on which a pattern ran past <see cref="MatchTimeout"/> and was skipped for that line.</summary>
         public int Timeouts { get; private set; }
 
-        /// <summary>What <paramref name="text"/>, an added line of a file of kind <paramref name="kind"/>, shows.</summary>
-        public LineHits Scan(string text, SourceKind kind, bool readModels)
+        /// <summary>
+        /// What <paramref name="text"/>, an added line of a file of kind <paramref name="kind"/>, shows. <paramref name="place"/> is where the line sits in a
+        /// <c>pyproject.toml</c> (<see cref="PyProjectPlaces"/>); other kinds ignore it.
+        /// </summary>
+        public LineHits Scan(string text, SourceKind kind, bool readModels, PyProjectPlace place = PyProjectPlace.Unknown)
         {
-            var providers = Providers(text, kind);
+            var providers = Providers(text, kind, place);
             var models = readModels ? Models(text) : [];
             var mcp = readModels && Safe(() => McpKeyPattern.IsMatch(text), false);
             return providers.Count == 0 && models.Count == 0 && !mcp ? LineHits.None : new LineHits(providers, models, mcp);
         }
 
-        private List<string> Providers(string text, SourceKind kind)
+        private List<string> Providers(string text, SourceKind kind, PyProjectPlace place)
         {
             var found = new List<string>();
             switch (kind)
@@ -299,15 +396,18 @@ internal static class AiInventoryPatterns
                         AddOnce("AWS Bedrock", found);
                     break;
                 case SourceKind.NpmManifest:
-                    if (First(NpmDependency, text) is { } npm)
-                        AddFrom(NpmTable, npm, StringComparison.Ordinal, found);
+                    var dependency = Safe(() => NpmDependency.Match(text), System.Text.RegularExpressions.Match.Empty);
+                    // The short name `ai` counts only with a version as its value, so a script called "ai" ("ai": "node ai.js") is not the Vercel AI SDK.
+                    if (dependency.Success
+                        && (dependency.Groups["m"].Value != "ai" || Safe(() => NpmVersion.IsMatch(dependency.Groups["v"].Value.Trim()), false)))
+                        AddFrom(NpmTable, dependency.Groups["m"].Value, StringComparison.Ordinal, found);
                     break;
                 case SourceKind.PipRequirements:
                     if (First(PipRequirement, text) is { } pip)
                         AddFrom(PipTable, PipName(pip), StringComparison.Ordinal, found);
                     break;
                 case SourceKind.PyProject:
-                    if ((First(PyProjectString, text) ?? First(PyProjectKey, text)) is { } py)
+                    foreach (var py in PyProjectNames(text, place))
                         AddFrom(PipTable, PipName(py), StringComparison.Ordinal, found);
                     break;
                 case SourceKind.DotNetProject:
@@ -318,6 +418,148 @@ internal static class AiInventoryPatterns
             return found;
         }
 
+        // The package names a pyproject.toml line gives at its place: every string in a dependency list (also a list on one line), the key in a Poetry
+        // dependency table, nothing elsewhere; where the table is not known, a string or key at the start of the line and every string of a list on it.
+        private List<string> PyProjectNames(string text, PyProjectPlace place)
+        {
+            switch (place)
+            {
+                case PyProjectPlace.DependencyList:
+                    return Matches(PyProjectStringAnywhere, text);
+                case PyProjectPlace.DependencyKey:
+                    return First(PyProjectKey, text) is { } key ? [key] : [];
+                case PyProjectPlace.Unknown:
+                    var names = new List<string>();
+                    if ((First(PyProjectString, text) ?? First(PyProjectKey, text)) is { } first)
+                        names.Add(first);
+                    if (text.Contains('['))
+                        names.AddRange(Matches(PyProjectStringAnywhere, text));
+                    return names;
+                default:
+                    return [];
+            }
+        }
+
+        /// <summary>
+        /// Where each of <paramref name="lines"/> sits in a <c>pyproject.toml</c>, by the table headers and dependency keys before it. With
+        /// <paramref name="wholeFile"/> the lines are the whole file, so the first line is in the root table; otherwise they are the added lines, and the
+        /// place is <see cref="PyProjectPlace.Unknown"/> until a table header is seen, and again after a gap in the line numbers (an unchanged part of the
+        /// file could hold a header). The dependency lists are <c>dependencies</c> under <c>[project]</c> and <c>dev-dependencies</c> under
+        /// <c>[tool.uv]</c>, and every key under <c>[project.optional-dependencies]</c>, <c>[dependency-groups]</c> and <c>[tool.pdm.dev-dependencies]</c>;
+        /// the dependency tables are Poetry's <c>[tool.poetry.dependencies]</c>, <c>[tool.poetry.dev-dependencies]</c> and
+        /// <c>[tool.poetry.group.&lt;name&gt;.dependencies]</c>. <c>[build-system] requires</c> lists build tools, not what the code uses, so it is not read.
+        /// </summary>
+        public IReadOnlyDictionary<int, PyProjectPlace> PyProjectPlaces(IEnumerable<ScanLine> lines, bool wholeFile)
+        {
+            var places = new Dictionary<int, PyProjectPlace>();
+            string? table = wholeFile ? "" : null;
+            var depth = 0;
+            var inList = false;
+            int? previous = null;
+            foreach (var line in lines)
+            {
+                if (!wholeFile && !(previous is { } p && line.Number == p + 1))
+                {
+                    // The first added line, or one after a gap: only the first line of the file is known to be in the root table.
+                    table = previous is null && line.Number == 1 ? "" : null;
+                    depth = 0;
+                    inList = false;
+                }
+                previous = line.Number;
+                var text = line.Text;
+                var unknownOr = table is null ? PyProjectPlace.Unknown : PyProjectPlace.Other;
+
+                if (depth > 0)
+                {
+                    places[line.Number] = inList ? PyProjectPlace.DependencyList : unknownOr;
+                    depth = Math.Max(0, depth + Brackets(text));
+                    inList &= depth > 0;
+                    continue;
+                }
+                var trimmed = text.TrimStart();
+                if (trimmed.Length == 0 || trimmed.StartsWith('#'))
+                {
+                    places[line.Number] = unknownOr;
+                    continue;
+                }
+                var header = Safe(() => TomlHeader.Match(text), System.Text.RegularExpressions.Match.Empty);
+                if (header.Success)
+                {
+                    table = TomlName(header.Groups["t"].Value);
+                    places[line.Number] = PyProjectPlace.Other;
+                    continue;
+                }
+                var key = Safe(() => TomlKey.Match(text), System.Text.RegularExpressions.Match.Empty);
+                if (!key.Success)
+                {
+                    places[line.Number] = unknownOr;
+                    continue;
+                }
+                var place = unknownOr;
+                if (table is not null)
+                {
+                    var name = TomlName(key.Groups["k"].Value);
+                    var full = table.Length == 0 ? name : table + "." + name;
+                    var dot = full.LastIndexOf('.');
+                    var parent = dot < 0 ? "" : full[..dot];
+                    if (DependencyListKeys.Contains(full) || DependencyListTables.Contains(parent))
+                        place = PyProjectPlace.DependencyList;
+                    else if (IsPoetryDependencyTable(parent))
+                        place = PyProjectPlace.DependencyKey;
+                }
+                places[line.Number] = place;
+                depth = Math.Max(0, Brackets(text[key.Groups["v"].Index..]));
+                inList = place == PyProjectPlace.DependencyList && depth > 0;
+            }
+            return places;
+        }
+
+        private static readonly HashSet<string> DependencyListKeys = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "project.dependencies", "project.optional-dependencies", "dependency-groups", "tool.uv.dev-dependencies",
+        };
+
+        private static readonly HashSet<string> DependencyListTables = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "project.optional-dependencies", "dependency-groups", "tool.pdm.dev-dependencies",
+        };
+
+        private static bool IsPoetryDependencyTable(string table) =>
+            string.Equals(table, "tool.poetry.dependencies", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(table, "tool.poetry.dev-dependencies", StringComparison.OrdinalIgnoreCase)
+            || (table.StartsWith("tool.poetry.group.", StringComparison.OrdinalIgnoreCase) && table.EndsWith(".dependencies", StringComparison.OrdinalIgnoreCase));
+
+        // A TOML table or key name without its quotes and the spaces around its dots.
+        private static string TomlName(string name) => string.Concat(name.Where(c => c != '"' && c != '\'' && !char.IsWhiteSpace(c)));
+
+        // How many brackets ([ and {) the text opens less those it closes, outside strings and before a comment.
+        private static int Brackets(string text)
+        {
+            var depth = 0;
+            char? quote = null;
+            for (var i = 0; i < text.Length; i++)
+            {
+                var c = text[i];
+                if (quote is { } q)
+                {
+                    if (c == '\\' && q == '"')
+                        i++;
+                    else if (c == q)
+                        quote = null;
+                    continue;
+                }
+                if (c == '#')
+                    break;
+                if (c is '"' or '\'')
+                    quote = c;
+                else if (c is '[' or '{')
+                    depth++;
+                else if (c is ']' or '}')
+                    depth--;
+            }
+            return depth;
+        }
+
         private List<string> Models(string text)
         {
             var found = new List<string>();
@@ -325,7 +567,7 @@ internal static class AiInventoryPatterns
             {
                 var name = model.TrimEnd('.');
                 if (name.Length > MaxModelNameLength)
-                    name = name[..MaxModelNameLength];
+                    name = name[..MaxModelNameLength].TrimEnd('.', '-', ':');
                 if (!found.Contains(name, StringComparer.Ordinal))
                     found.Add(name);
             }
@@ -404,7 +646,7 @@ internal static class AiInventoryPatterns
             return module.StartsWith('@') && parts.Length >= 2 ? parts[0] + "/" + parts[1] : parts[0];
         }
 
-        // PEP 503: lower case, and each run of -, _ and . is one -.
+        // PEP 503 (Python's rule for normalising package names): lower case, and each run of -, _ and . is one -.
         private static string PipName(string name) => Regex.Replace(name.ToLowerInvariant(), "[-_.]+", "-", Options, MatchTimeout);
 
         private static bool IsJsComment(string text)
