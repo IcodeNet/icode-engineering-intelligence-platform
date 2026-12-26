@@ -219,4 +219,40 @@ public class SecretRedactionServiceTests
         Assert.Equal(0, result.Timeouts);
         Assert.Equal(1, result.Count);
     }
+
+    [Fact]
+    public void ManyPatterns_AreEachBuiltOnce_AndRedactTheSameOnEveryCall()
+    {
+        // More patterns than the 15 that .NET's shared regex cache holds. Each id and prefix is unique to this test, so other tests cannot share them.
+        var unique = Guid.NewGuid().ToString("N")[..8];
+        var patterns = Enumerable.Range(0, 25)
+            .Select(i => new SecretPattern($"cache-{i}", $"cache{unique}x{i}_[a-z]{{12}}"))
+            .ToList();
+        var secret = $"cache{unique}x7_" + new string('q', 12);
+        var nearMiss = $"cache{unique}x7_" + new string('q', 11);
+
+        for (var call = 0; call < 3; call++)
+        {
+            var result = SecretRedactionService.RedactCounted("a " + secret + " b " + nearMiss + ";", patterns);
+
+            Assert.Equal("a [REDACTED:cache-7] b " + nearMiss + ";", result.Text);
+            Assert.Equal(1, result.Count);
+        }
+
+        Assert.All(patterns, p => Assert.True(SecretRedactionService.IsBuilt(p.Regex, SecretRedactionService.DefaultMatchTimeout), p.Id));
+    }
+
+    [Fact]
+    public void APatternWhoseTimeoutIsCutByTheBudget_StillRedacts_AndIsNotKeptForThatTimeout()
+    {
+        var unique = Guid.NewGuid().ToString("N")[..8];
+        var patterns = new List<SecretPattern> { new("budget-cut", $"budget{unique}_[a-z]{{12}}") };
+        var budget = new RedactionBudget(TimeSpan.FromMinutes(1));
+
+        var result = SecretRedactionService.RedactCounted("k=budget" + unique + "_" + new string('z', 12) + " n=budget" + unique + "_short", patterns, TimeSpan.FromMinutes(5), budget);
+
+        Assert.Equal("k=[REDACTED:budget-cut] n=budget" + unique + "_short", result.Text);
+        Assert.Equal(1, result.Count);
+        Assert.False(SecretRedactionService.IsBuilt(patterns[0].Regex, TimeSpan.FromMinutes(5)));
+    }
 }

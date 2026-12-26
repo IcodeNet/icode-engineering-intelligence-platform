@@ -75,8 +75,9 @@ public class SecretPatternPackTests : IDisposable
             ["sk-ant-api03-" + Repeat('a', 60)],
             ["sk-ant-" + Repeat('a', 10), "risk-ant-" + Repeat('a', 60)]),
         ["gitlab-pat"] = new(Severity.Blocker,
-            ["glpat-" + Repeat('a', 20), "glpat-" + Repeat('B', 30) + "-" + Repeat('c', 29)],
-            ["glpat-" + Repeat('a', 19), "glpet-" + Repeat('a', 20)]),
+            ["glpat-" + Repeat('a', 20), "glpat-" + Repeat('B', 30) + "-" + Repeat('c', 29),
+             "glpat-" + Repeat('D', 27) + "." + "01" + "." + "0r" + Repeat('7', 7)],
+            ["glpat-" + Repeat('a', 19), "glpet-" + Repeat('a', 20), "glpat-" + Repeat('a', 19) + "." + "01" + "." + "0r" + Repeat('7', 7)]),
         ["slack-webhook-url"] = new(Severity.Blocker,
             ["https://hooks.slack" + ".com/services/T" + Repeat('1', 8) + "/B" + Repeat('2', 10) + "/" + Repeat('a', 24)],
             ["https://hooks.slack" + ".com/services/T" + Repeat('1', 8) + "/B" + Repeat('2', 10) + "/" + Repeat('a', 23),
@@ -216,6 +217,28 @@ public class SecretPatternPackTests : IDisposable
             Assert.DoesNotContain(positive, redacted);
             Assert.DoesNotContain(positive[^12..], redacted);
         }
+    }
+
+    [Fact]
+    public void AGitLabRoutableToken_IsRedactedWithItsDottedSuffix_AndTextAfterADotThatIsNotASuffixIsKept()
+    {
+        var patterns = PolicyLoader.LoadSecretScan(BasePolicy).Patterns;
+        var body = "glpat-" + Repeat('D', 27);
+        var checksum = "0r" + Repeat('7', 7);
+
+        // The routable shape: the payload, a dot, the 2-character version, a dot, then the payload length and the checksum.
+        var routable = SecretRedactionService.Redact("token " + body + "." + "01" + "." + checksum + " end", patterns);
+        Assert.Equal("token [REDACTED:gitlab-pat] end", routable);
+        Assert.DoesNotContain(checksum, routable);
+
+        // A dot followed by something that is not a suffix (upper case, or too short) is not part of the token, so the text after it stays.
+        Assert.Equal("see [REDACTED:gitlab-pat].Notes here", SecretRedactionService.Redact("see " + body + ".Notes here", patterns));
+        Assert.Equal("see [REDACTED:gitlab-pat].01.abc here", SecretRedactionService.Redact("see " + body + "." + "01" + "." + "abc here", patterns));
+
+        // An ordinary word after the dot stays, whether it has one dot or two before it, and a suffix that runs on into more letters is not a suffix.
+        Assert.Equal("set [REDACTED:gitlab-pat].configured now", SecretRedactionService.Redact("set " + body + ".configured now", patterns));
+        Assert.Equal("set [REDACTED:gitlab-pat].important.", SecretRedactionService.Redact("set " + body + ".important.", patterns));
+        Assert.Equal("set [REDACTED:gitlab-pat].01." + checksum + "xyz", SecretRedactionService.Redact("set " + body + ".01." + checksum + "xyz", patterns));
     }
 
     [Fact]

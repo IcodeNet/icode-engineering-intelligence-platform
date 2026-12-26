@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 using ReviewHost.Core;
@@ -70,6 +71,31 @@ public static class SecretRedactionService
         ("ipv4", @"\b(?:\d{1,3}\.){3}\d{1,3}\b"),
     ];
 
+    /// <summary>
+    /// The most patterns kept built. One run uses its policy's secret patterns and the built-in PII patterns, well under this; the
+    /// cap only stops a long-lived process that loads many different policies from growing without end.
+    /// </summary>
+    internal const int MaxCachedPatterns = 256;
+
+    // Each pattern is built once and reused for every text, keyed by the pattern and its match timeout. .NET's shared cache for the
+    // static Regex methods holds only 15 entries, fewer than the secret patterns and the PII patterns together, so without this every
+    // call built every pattern again. A pattern whose timeout was cut to the time left in the budget is built for that call only,
+    // because that timeout is different each time.
+    private static readonly ConcurrentDictionary<(string Pattern, TimeSpan Timeout), Regex> BuiltPatterns = new();
+
+    /// <summary>Whether a pattern is kept built for a match timeout (for tests).</summary>
+    internal static bool IsBuilt(string pattern, TimeSpan timeout) => BuiltPatterns.ContainsKey((pattern, timeout));
+
+    private static Regex Build(string pattern, TimeSpan timeout, bool reuse)
+    {
+        if (!reuse)
+            return new Regex(pattern, RegexOptions.None, timeout);
+        if (BuiltPatterns.TryGetValue((pattern, timeout), out var built))
+            return built;
+        var regex = new Regex(pattern, RegexOptions.None, timeout);
+        return BuiltPatterns.Count < MaxCachedPatterns ? BuiltPatterns.GetOrAdd((pattern, timeout), regex) : regex;
+    }
+
     public static string Redact(string content, IReadOnlyList<SecretPattern> secretPatterns) =>
         RedactCounted(content, secretPatterns).Text;
 
@@ -100,46 +126,72 @@ public static class SecretRedactionService
 
         foreach (var (id, regex) in patterns)
         {
-            var timeout = matchTimeout;
-            var limitedByBudget = false;
-            if (budget != null)
+            if (!TryGetTimeout(matchTimeout, budget, out var timeout, out var limitedByBudget))
             {
-                var remaining = budget.Remaining;
-                if (remaining <= TimeSpan.Zero)
-                {
-                    // Time is up for the whole run: this text cannot be checked, so none of it is sent.
-                    Console.WriteLine("SecretRedaction: the redaction time budget is used up; the whole text is replaced.");
-                    return new RedactionResult(TimeoutMarker, 0, 1);
-                }
-
-                if (remaining < timeout)
-                {
-                    timeout = remaining;
-                    limitedByBudget = true;
-                }
+                // Time is up for the whole run: this text cannot be checked, so none of it is sent.
+                Console.WriteLine("SecretRedaction: the redaction time budget is used up; the whole text is replaced.");
+                return TimedOut();
             }
 
-            if (timeout < MinimumMatchTimeout)
-                timeout = MinimumMatchTimeout;
-
-            var replacement = $"[REDACTED:{id}]";
-            var replaced = 0;
-            try
-            {
-                result = Regex.Replace(result, regex, _ => { replaced++; return replacement; }, RegexOptions.None, timeout);
-                count += replaced;
-            }
-            catch (RegexMatchTimeoutException)
+            if (!TryReplace(ref result, id, regex, timeout, reuse: !limitedByBudget && timeout == matchTimeout, out var replaced))
             {
                 // The pattern could not be applied, so any secret it targets may remain: send nothing of this text.
                 // Earlier replacements are discarded with the text, so they are not counted.
                 if (limitedByBudget)
                     budget?.Exhaust();
                 Console.WriteLine($"SecretRedaction: pattern '{PolicyLoader.SanitiseForMessage(id)}' timed out; the whole text is replaced.");
-                return new RedactionResult(TimeoutMarker, 0, 1);
+                return TimedOut();
             }
+
+            count += replaced;
         }
 
         return new RedactionResult(result, count);
+    }
+
+    private static RedactionResult TimedOut() => new(TimeoutMarker, 0, 1);
+
+    /// <summary>
+    /// The timeout for one pattern: the match timeout, or the time left in the budget when that is shorter (then
+    /// <paramref name="limitedByBudget"/> is true), and never below <see cref="MinimumMatchTimeout"/>. False when the budget is used up.
+    /// </summary>
+    private static bool TryGetTimeout(TimeSpan matchTimeout, RedactionBudget? budget, out TimeSpan timeout, out bool limitedByBudget)
+    {
+        timeout = matchTimeout;
+        limitedByBudget = false;
+        if (budget != null)
+        {
+            var remaining = budget.Remaining;
+            if (remaining <= TimeSpan.Zero)
+                return false;
+
+            if (remaining < timeout)
+            {
+                timeout = remaining;
+                limitedByBudget = true;
+            }
+        }
+
+        if (timeout < MinimumMatchTimeout)
+            timeout = MinimumMatchTimeout;
+        return true;
+    }
+
+    /// <summary>Replaces every match of one pattern with <c>[REDACTED:&lt;id&gt;]</c>. False when the match timed out; the text is then unchanged.</summary>
+    private static bool TryReplace(ref string text, string id, string pattern, TimeSpan timeout, bool reuse, out int replaced)
+    {
+        var replacement = $"[REDACTED:{id}]";
+        var made = 0;
+        try
+        {
+            text = Build(pattern, timeout, reuse).Replace(text, _ => { made++; return replacement; });
+            replaced = made;
+            return true;
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            replaced = 0;
+            return false;
+        }
     }
 }
