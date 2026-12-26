@@ -19,7 +19,7 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ### Changed
 
-- **Dependency review code split into smaller functions.** The lockfile review and the npm, NuGet, pip requirements, Poetry and uv readers are split into small steps, so no function of the dependency review is over EIP's per-function limits (cyclomatic and cognitive complexity 15, nesting depth 5). What the check reads and reports, and the wording of every finding and Analysis limits entry, stay the same, so finding fingerprints do not change; new tests pin each message word for word.
+- **Dependency review code split into smaller functions.** The lockfile review and the npm, NuGet, pip requirements, Poetry and uv readers are split into small steps, so no function of the dependency review is over EIP's per-function limits (cyclomatic complexity, the number of paths through a function, and cognitive complexity, how hard it is to follow, each 15; nesting depth 5). What the check reads and reports, and the wording of every finding and Analysis limits entry, stay the same, so finding fingerprints (the ids that let EIP match a finding from one run to the next) do not change; new tests pin each finding message word for word.
 
 ### Fixed
 
