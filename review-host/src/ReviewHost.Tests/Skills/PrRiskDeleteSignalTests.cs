@@ -241,7 +241,7 @@ public class PrRiskDeleteSignalTests : IDisposable
     }
 
     [Fact]
-    public void HasDeletesUnderPath_ReadsHeadersOnceForEveryPrefix()
+    public void HasDeletesUnderPath_SharedHeadersServeEveryPrefix()
     {
         var headers = ChangeWalkthroughBuilder.ReadHeaders(RenamedOutDiff + DeletedBinaryDiff);
 
