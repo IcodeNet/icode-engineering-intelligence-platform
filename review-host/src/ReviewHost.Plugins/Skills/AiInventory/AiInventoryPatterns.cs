@@ -467,55 +467,67 @@ internal static class AiInventoryPatterns
         public IReadOnlyDictionary<int, PyProjectPlace> PyProjectPlaces(IEnumerable<ScanLine> lines, bool wholeFile)
         {
             var places = new Dictionary<int, PyProjectPlace>();
-            string? table = wholeFile ? "" : null;
-            var depth = 0;
-            var inList = false;
+            var state = new TomlState(wholeFile ? "" : null);
             int? previous = null;
             foreach (var line in lines)
             {
                 if (!wholeFile && !(previous is { } p && line.Number == p + 1))
-                    (table, depth, inList) = AfterGap(previous, line.Number);
+                    state = TomlState.AfterGap(previous, line.Number);
                 previous = line.Number;
-                var text = line.Text;
-                var unknownOr = table is null ? PyProjectPlace.Unknown : PyProjectPlace.Other;
-
-                if (depth > 0)
-                {
-                    places[line.Number] = inList ? PyProjectPlace.DependencyList : unknownOr;
-                    depth = Math.Max(0, depth + Brackets(text));
-                    inList &= depth > 0;
-                    continue;
-                }
-                var trimmed = text.TrimStart();
-                if (trimmed.Length == 0 || trimmed.StartsWith('#'))
-                {
-                    places[line.Number] = unknownOr;
-                    continue;
-                }
-                var header = Safe(() => TomlHeader.Match(text), System.Text.RegularExpressions.Match.Empty);
-                if (header.Success)
-                {
-                    table = TomlName(header.Groups["t"].Value);
-                    places[line.Number] = PyProjectPlace.Other;
-                    continue;
-                }
-                var key = Safe(() => TomlKey.Match(text), System.Text.RegularExpressions.Match.Empty);
-                if (!key.Success)
-                {
-                    places[line.Number] = unknownOr;
-                    continue;
-                }
-                var place = table is null ? PyProjectPlace.Unknown : PlaceOf(table, key.Groups["k"].Value);
-                places[line.Number] = place;
-                depth = Math.Max(0, Brackets(text[key.Groups["v"].Index..]));
-                inList = place == PyProjectPlace.DependencyList && depth > 0;
+                places[line.Number] = PlaceOfLine(line.Text, state);
             }
             return places;
         }
 
-        // The first added line, or one after a gap: only the first line of the file is known to be in the root table, and no list is open.
-        private static (string? Table, int Depth, bool InList) AfterGap(int? previous, int number) =>
-            (previous is null && number == 1 ? "" : null, 0, false);
+        /// <summary>What the lines read so far say: the table (null when not known), how many brackets are open, and whether they open a dependency list.</summary>
+        private sealed class TomlState(string? table)
+        {
+            public string? Table { get; set; } = table;
+            public int Depth { get; set; }
+            public bool InList { get; set; }
+
+            /// <summary>The place of a line that is in no dependency list: unknown when the table is not known, else other.</summary>
+            public PyProjectPlace UnknownOr => Table is null ? PyProjectPlace.Unknown : PyProjectPlace.Other;
+
+            // The first added line, or one after a gap: only the first line of the file is known to be in the root table, and no list is open.
+            public static TomlState AfterGap(int? previous, int number) => new(previous is null && number == 1 ? "" : null);
+        }
+
+        // One line: a continuation of an open list or table, a blank line or comment, a table header, or a key.
+        private PyProjectPlace PlaceOfLine(string text, TomlState state)
+        {
+            if (state.Depth > 0)
+                return Continuation(text, state);
+            var trimmed = text.TrimStart();
+            if (trimmed.Length == 0 || trimmed.StartsWith('#'))
+                return state.UnknownOr;
+            var header = Safe(() => TomlHeader.Match(text), System.Text.RegularExpressions.Match.Empty);
+            if (!header.Success)
+                return KeyLine(text, state);
+            state.Table = TomlName(header.Groups["t"].Value);
+            return PyProjectPlace.Other;
+        }
+
+        // A line inside brackets opened on an earlier line: in the dependency list they opened, or not in one.
+        private static PyProjectPlace Continuation(string text, TomlState state)
+        {
+            var place = state.InList ? PyProjectPlace.DependencyList : state.UnknownOr;
+            state.Depth = Math.Max(0, state.Depth + Brackets(text));
+            state.InList &= state.Depth > 0;
+            return place;
+        }
+
+        // A key line: its place comes from the table and the key, and a value that opens brackets carries the place to the next lines.
+        private PyProjectPlace KeyLine(string text, TomlState state)
+        {
+            var key = Safe(() => TomlKey.Match(text), System.Text.RegularExpressions.Match.Empty);
+            if (!key.Success)
+                return state.UnknownOr;
+            var place = state.Table is null ? PyProjectPlace.Unknown : PlaceOf(state.Table, key.Groups["k"].Value);
+            state.Depth = Math.Max(0, Brackets(text[key.Groups["v"].Index..]));
+            state.InList = place == PyProjectPlace.DependencyList && state.Depth > 0;
+            return place;
+        }
 
         // Where a key line sits, by the table it is in and its key: a dependency list, a Poetry dependency key, or neither.
         private static PyProjectPlace PlaceOf(string table, string key)
