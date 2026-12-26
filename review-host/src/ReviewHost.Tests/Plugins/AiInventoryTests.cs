@@ -420,6 +420,8 @@ public class AiInventoryTests : IDisposable
     [InlineData("OpenAI", "[tool.hatch.envs.\"py3.11\"]", "dependencies = [\"openai\"]")]
     [InlineData("Anthropic", "[tool.hatch.envs.'py3.12']", "extra-dependencies = [", "  \"anthropic\",", "]")]
     [InlineData("Groq", "[tool.hatch.envs . \"test.unit\"]", "dependencies = [\"groq\"]")]
+    [InlineData("OpenAI", "[tool.hatch.envs.\"a\\\"b.c\"]", "dependencies = [\"openai\"]")]
+    [InlineData("Anthropic", "[project]", "dependencies = [\"requests\"]", "[tool.hatch.envs.\"a\\\"b\"]", "extra-dependencies = [\"anthropic\"]")]
     public void PyProject_DependencyListsAndTables_Count(string providers, params string[] lines)
     {
         Assert.Contains("AI provider SDK or package: " + providers + ".", Single("pyproject.toml", lines).Message);
@@ -439,6 +441,10 @@ public class AiInventoryTests : IDisposable
     [InlineData("[tool.hatch.envs.\"py3.11\".scripts]", "dependencies = [\"openai\"]")]
     [InlineData("[tool.hatch.envs.py3.11]", "dependencies = [\"openai\"]")]
     [InlineData("[tool.hatch.envs.\"py3.11\"]", "features = [\"openai\"]")]
+    // An escaped quote does not close a quoted name, so the header is read and the line is not placed under the table before it.
+    [InlineData("[tool.poetry.dependencies]", "[tool.hatch.envs.\"a\\\"b\".scripts]", "openai = \"^1.0\"")]
+    [InlineData("[tool.hatch.envs.\"a\\\\\".c]", "dependencies = [\"openai\"]")]
+    [InlineData("[tool.hatch.envs.\"a\\\"b.c\".scripts]", "dependencies = [\"openai\"]")]
     public void PyProject_OtherTables_DoNotCount(params string[] lines)
     {
         None("pyproject.toml", lines);
@@ -597,6 +603,17 @@ public class AiInventoryTests : IDisposable
     [InlineData("model: phi-4-reasoning-plus", "phi-4-reasoning-plus")]
     [InlineData("model: phi-3-14b", "phi-3-14b")]
     [InlineData("model: \"phi-4-max\"", "phi-4-max")]
+    [InlineData("model: \"o3\"", "o3")]
+    [InlineData("model=\"o1\"", "o1")]
+    [InlineData("\"model\": \"o4\"", "o4")]
+    [InlineData("model: o3", "o3")]
+    [InlineData("MODEL=o1", "o1")]
+    [InlineData("chat_model = o4", "o4")]
+    [InlineData("args: --model o3", "o3")]
+    [InlineData("args: --model o4-mini", "o4-mini")]
+    [InlineData("model: o4-mini-2025-04-16", "o4-mini-2025-04-16")]
+    [InlineData("deployment: 'o1'", "o1")]
+    [InlineData("model: o3.", "o3")]
     public void ModelNames(string line, string model)
     {
         var f = Single("config/assistant.yaml", line);
@@ -646,6 +663,22 @@ public class AiInventoryTests : IDisposable
     [InlineData("x = o3-20241-12-17")]
     [InlineData("x = o1-2024-12-170")]
     [InlineData("release: o2-2024-12-17")]
+    [InlineData("o1 = 2")]
+    [InlineData("x = o3 + 1")]
+    [InlineData("note: o3 notation")]
+    [InlineData("note: \"o3 notation\"")]
+    [InlineData("model: o1-2")]
+    [InlineData("model: \"o1-2\"")]
+    [InlineData("model: o3.5")]
+    [InlineData("model: o3:latest")]
+    [InlineData("model: o30")]
+    [InlineData("model: o2")]
+    [InlineData("model: \"o2\"")]
+    [InlineData("model: \"o3'")]
+    [InlineData("model: o4-2025-04-16")]
+    [InlineData("model: o4-preview")]
+    [InlineData("y = o3_mini")]
+    [InlineData("--model-dir o3")]
     public void ModelName_NearMisses(string line)
     {
         None("config/assistant.yaml", line);
@@ -762,6 +795,13 @@ public class AiInventoryTests : IDisposable
     [InlineData(".mcp.json", "tools/.mcp.json")]
     [InlineData("tools/mcp.json", "mcp.json")]
     [InlineData("tools/claude_desktop_config.json", "claude_desktop_config.json")]
+    // Places are matched exactly: Claude Code reads only .mcp.json at the root, and Cursor and VS Code read only mcp.json in .cursor/ and .vscode/.
+    [InlineData("tools/.MCP.JSON", ".MCP.JSON")]
+    [InlineData("tools/.mcp.json", ".cursor/.mcp.json")]
+    [InlineData("tools/.mcp.json", ".vscode/.mcp.json")]
+    [InlineData("examples/MCP.json", ".cursor/MCP.json")]
+    [InlineData("mcp.json", ".VSCode/mcp.json")]
+    [InlineData("tools/claude_desktop_config.json", ".cursor/claude_desktop_config.json")]
     public void McpConfigFile_MovedUnchanged_DoesNotCount(string from, string to)
     {
         var diff = $"diff --git a/{from} b/{to}\nsimilarity index 100%\nrename from {from}\nrename to {to}\n";
@@ -774,6 +814,7 @@ public class AiInventoryTests : IDisposable
     [InlineData("examples/mcp.json", null)]
     [InlineData("mcp.json", null)]
     [InlineData("acme.cursor/mcp.json", null)]
+    [InlineData(".Cursor/mcp.json", null)]
     public void AssistantFolder_IsTheCursorOrVsCodeFolder(string path, string? folder)
     {
         Assert.Equal(folder, AiInventorySkill.AssistantFolder(path));
@@ -782,8 +823,14 @@ public class AiInventoryTests : IDisposable
     // Claude Code reads a project's .mcp.json only at the repository root.
     [Theory]
     [InlineData(".mcp.json", "")]
-    [InlineData(".MCP.json", "")]
+    [InlineData(".MCP.json", null)]
+    [InlineData(".MCP.JSON", null)]
     [InlineData(".cursor/mcp.json", ".cursor")]
+    [InlineData("apps/acme-orders-web/.vscode/mcp.json", "apps/acme-orders-web/.vscode")]
+    [InlineData(".cursor/.mcp.json", null)]
+    [InlineData(".cursor/MCP.json", null)]
+    [InlineData(".vscode/.mcp.json", null)]
+    [InlineData(".VSCode/mcp.json", null)]
     [InlineData("tools/.mcp.json", null)]
     [InlineData("mcp.json", null)]
     [InlineData(".mcp.json.bak", null)]
@@ -798,7 +845,8 @@ public class AiInventoryTests : IDisposable
     [InlineData("diff --git a/tools/.mcp.json b/.mcp.json\nsimilarity index 100%\nrename from tools/.mcp.json\nrename to .mcp.json\n")]
     [InlineData("diff --git a/apps/acme-orders-web/.mcp.json b/.mcp.json\nsimilarity index 100%\nrename from apps/acme-orders-web/.mcp.json\nrename to .mcp.json\n")]
     [InlineData("diff --git a/examples/mcp.json b/.cursor/mcp.json\nsimilarity index 100%\nrename from examples/mcp.json\nrename to .cursor/mcp.json\n")]
-    [InlineData("diff --git a/mcp.json b/.VSCode/mcp.json\nsimilarity index 100%\nrename from mcp.json\nrename to .VSCode/mcp.json\n")]
+    [InlineData("diff --git a/.cursor/.mcp.json b/.cursor/mcp.json\nsimilarity index 100%\nrename from .cursor/.mcp.json\nrename to .cursor/mcp.json\n")]
+    [InlineData("diff --git a/tools/.MCP.JSON b/.mcp.json\nsimilarity index 100%\nrename from tools/.MCP.JSON\nrename to .mcp.json\n")]
     [InlineData("diff --git a/.cursor/mcp.json b/.vscode/mcp.json\nsimilarity index 100%\nrename from .cursor/mcp.json\nrename to .vscode/mcp.json\n")]
     [InlineData("diff --git a/apps/acme-orders-web/.cursor/mcp.json b/.cursor/mcp.json\nsimilarity index 100%\nrename from apps/acme-orders-web/.cursor/mcp.json\nrename to .cursor/mcp.json\n")]
     [InlineData("diff --git a/tools/.mcp.json b/.mcp.json\nsimilarity index 100%\ncopy from tools/.mcp.json\ncopy to .mcp.json\n")]
@@ -816,6 +864,28 @@ public class AiInventoryTests : IDisposable
     }
 
     // Patterns
+
+    // Hostile lines for the bare o-series forms: long runs of word characters before a model key, many keys and quotes with no closing quote. Each
+    // pattern must stay well inside its 100 ms limit, so no line is skipped for a timeout.
+    [Fact]
+    public void BareOSeries_StaysInsideTheTimeLimit_OnHostileLines()
+    {
+        var lines = new[]
+        {
+            string.Concat(Enumerable.Repeat(new string('m', 2_000) + "model: o", 50)),
+            string.Concat(Enumerable.Repeat("model=o1-", 20_000)),
+            string.Concat(Enumerable.Repeat("\"o3", 30_000)),
+            new string('_', 100_000) + "model" + new string(' ', 50_000) + "= o4",
+        };
+        var scanner = new AiInventoryPatterns.Scanner();
+        foreach (var line in lines)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            scanner.Scan(line, SourceKind.Other, readModels: true);
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"took {watch.Elapsed}");
+        }
+        Assert.Equal(0, scanner.Timeouts);
+    }
 
     [Fact]
     public void Patterns_StayFast_OnALongLine()
