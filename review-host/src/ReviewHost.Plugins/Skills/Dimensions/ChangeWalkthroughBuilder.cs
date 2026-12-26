@@ -245,7 +245,8 @@ public static class ChangeWalkthroughBuilder
         private readonly List<WalkthroughFile> _docsDeleted = new();
         private readonly List<ReviewSkippedFile> _docsSkipped = new();
 
-        // The analysed files, each once; returns every path seen, also in its unquoted form when the file list has it C-quoted.
+        // The analysed files, each once; returns every path seen. The file list is literal (git diff --name-only -z), so it is never unquoted:
+        // a file named "a.ts" with its quotes and a file named a.ts are two files.
         public HashSet<string> AddAnalysed(IReadOnlyList<string> changedFiles, Dictionary<string, (int Added, int Removed)> lines, HashSet<string> added)
         {
             var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -254,7 +255,6 @@ public static class ChangeWalkthroughBuilder
                 var path = GitQuotedPath.Normalise(file);
                 if (path.Length == 0 || !seen.Add(path))
                     continue;
-                seen.Add(GitQuotedPath.Normalise(GitQuotedPath.Unquote(path)));
                 var count = lines.GetValueOrDefault(path);
                 var counted = ReviewEffortEstimator.Counts(path);
                 var entry = new WalkthroughFile(path, KindOf(path, counted), count.Added, count.Removed, added.Contains(path));

@@ -497,4 +497,15 @@ public class ChangedLineCoverageTests : IDisposable
         Assert.Equal(name, findings[1].File);
         Assert.Empty(Notes(context));
     }
+
+    [Fact]
+    public void AChangeToABackslashName_DoesNotMakeTheSlashReportUntrusted()
+    {
+        var context = new ReviewContext { RepoRoot = "/tmp", ChangedFiles = ["coverage\\lcov.info"] };
+
+        var changed = ChangedLineCoverageSkill.ChangedByPullRequest(context);
+
+        Assert.Contains("coverage\\lcov.info", changed);
+        Assert.DoesNotContain("coverage/lcov.info", changed);
+    }
 }

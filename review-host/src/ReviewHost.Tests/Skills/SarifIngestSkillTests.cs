@@ -711,4 +711,15 @@ public class SarifIngestSkillTests : IDisposable
             File.WriteAllText(Path.Combine(_ws.Ingest, $"x{i}.txt"), "");
         AssertIncomplete(Run(Policy("a.sarif", advisory), []), advisory);
     }
+
+    // With the default changed-file scope, a result on src/x.js is not in scope because src\x.js (a backslash in the name) changed.
+    [Fact]
+    public void ChangedScope_DoesNotTakeABackslashNameForTheSlashPath()
+    {
+        _ws.WriteIngest("a.sarif", Sarif(Result("r1", "error", "src/x.js", 3)));
+
+        var findings = Run("ingest:\n  - name: scan\n    path: a.sarif\n", ["src\\x.js"]);
+
+        Assert.Empty(Ingested(findings));
+    }
 }

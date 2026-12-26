@@ -41,9 +41,17 @@ public sealed class SarifIngestSkill : IReviewSkill
         if (config.Sources.Count == 0 && config.Warnings.Count == 0)
             return [];
 
-        var result = SarifIngest.Collect(config, _ingestDir(), context.RepoRoot, context.AllChangedFiles, context.FullUnifiedDiff, context.Limits);
+        var result = SarifIngest.Collect(config, _ingestDir(), context.RepoRoot, ScopeFiles(context.AllChangedFiles), context.FullUnifiedDiff, context.Limits);
         var findings = new List<Finding>(ConfigFindings.FromWarnings(result.Notes));
         findings.AddRange(result.Findings);
         return findings;
     }
+
+    /// <summary>
+    /// The changed files that SARIF ingest compares results with. Ingest reads a backslash in a SARIF location as a folder separator (Windows scanners
+    /// write one), so a changed file with a backslash in its name (git writes <c>/</c> between folders only) is left out: it would otherwise put the
+    /// unchanged file with slashes in its place, such as <c>src/x.js</c> for <c>src\x.js</c>, in scope.
+    /// </summary>
+    internal static IReadOnlyList<string> ScopeFiles(IReadOnlyList<string> changedFiles) =>
+        changedFiles.Any(f => f.Contains('\\')) ? changedFiles.Where(f => !f.Contains('\\')).ToList() : changedFiles;
 }

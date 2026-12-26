@@ -1335,4 +1335,15 @@ public class DependencyReviewTests : IDisposable
         var policy = new LicencePolicy([], ["GPL-3.0-only"]);
         Assert.Equal(LicenceVerdict.Denied, policy.Check(new string('(', LicencePolicy.MaxNesting) + "GPL-3.0-only" + new string(')', LicencePolicy.MaxNesting)));
     }
+
+    // A backslash is part of a name from git: src\lib/package-lock.json is read at that path, never as src/lib/package-lock.json.
+    [Fact]
+    public void ChangedLockfiles_KeepABackslashInThePath()
+    {
+        var context = new ReviewContext { RepoRoot = "/tmp", ChangedFiles = ["src\\lib/package-lock.json"] };
+
+        var lockfiles = DependencyReviewSkill.ChangedLockfiles(context, new DependencyReviewConfig());
+
+        Assert.Equal(new[] { "src\\lib/package-lock.json" }, lockfiles.Select(l => l.Path));
+    }
 }

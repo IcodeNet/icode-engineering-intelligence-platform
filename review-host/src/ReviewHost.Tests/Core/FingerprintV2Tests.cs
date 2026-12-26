@@ -77,4 +77,17 @@ public class FingerprintV2Tests
         Assert.DoesNotContain("acme", f);
         Assert.Equal(32, f.Length);
     }
+
+    // The occurrence index is counted with backslashes read as /, as before, so a finding on src/x.js keeps its fingerprint (and any dismissal
+    // stored for it) when the same finding appears on src\x.js; the two findings still get different fingerprints.
+    [Fact]
+    public void V2_ABackslashTwin_DoesNotMoveTheOccurrenceOfTheSlashPath()
+    {
+        var withTwin = FingerprintHelper.PopulateFingerprintsV2(new[] { Make(file: "src\\x.js", line: 1), Make(file: "src/x.js", line: 2) });
+        var slashOnly = FingerprintHelper.PopulateFingerprintsV2(new[] { Make(file: "src/x.js", line: 1), Make(file: "src/x.js", line: 2) });
+
+        Assert.Equal(slashOnly[1].FingerprintV2, withTwin[1].FingerprintV2);
+        Assert.NotEqual(slashOnly[0].FingerprintV2, withTwin[0].FingerprintV2);
+        Assert.NotEqual(withTwin[0].FingerprintV2, withTwin[1].FingerprintV2);
+    }
 }

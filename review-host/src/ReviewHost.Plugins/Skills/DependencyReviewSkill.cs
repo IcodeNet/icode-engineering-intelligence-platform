@@ -136,7 +136,8 @@ public sealed class DependencyReviewSkill : IReviewSkill
         var paths = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var raw in (context.PullRequestPaths ?? []).Concat(context.AllChangedFiles))
         {
-            var path = raw.Replace('\\', '/').TrimStart('/');
+            // The path as git writes it: a backslash is part of a name, so src\lib/package-lock.json is never read as src/lib/package-lock.json.
+            var path = raw.TrimStart('/');
             if (path.Length > 0)
                 paths.Add(path);
         }
