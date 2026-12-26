@@ -1,0 +1,15 @@
+{
+  "description": "acme-orders-web: the pull request adds an order summary that imports Anthropic's SDK and names the model claude-sonnet-4-5, a Claude Code MCP server configuration (.mcp.json), and a README line that mentions Claude in prose. The TypeScript file and .mcp.json each get one Info AI use finding on their first matching line; the prose mention does not count. Info never gates, so the Major gate passes.",
+  "skills": [
+    "AiInventory"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "src/summarise-order.ts",
+    ".mcp.json",
+    "README.md"
+  ],
+  "unifiedDiff": "diff --git a/src/summarise-order.ts b/src/summarise-order.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/summarise-order.ts\n@@ -0,0 +1,7 @@\n+import Anthropic from \"@anthropic-ai/sdk\";\n+\n+const client = new Anthropic();\n+\n+export async function summariseOrder(text: string) {\n+  return client.messages.create({ model: \"claude-sonnet-4-5\", max_tokens: 512, messages: [{ role: \"user\", content: text }] });\n+}\ndiff --git a/.mcp.json b/.mcp.json\nnew file mode 100644\n--- /dev/null\n+++ b/.mcp.json\n@@ -0,0 +1,5 @@\n+{\n+  \"mcpServers\": {\n+    \"acme-orders\": { \"command\": \"acme-orders-mcp\" }\n+  }\n+}\ndiff --git a/README.md b/README.md\nnew file mode 100644\n--- /dev/null\n+++ b/README.md\n@@ -0,0 +1,1 @@\n+We use Claude to summarise orders.\n",
+  "policyYaml": "gate:\n  failThreshold: Major\n  advisoryOnly: false\naiInventory:\n  enabled: true\n",
+  "expectGatePass": true
+}

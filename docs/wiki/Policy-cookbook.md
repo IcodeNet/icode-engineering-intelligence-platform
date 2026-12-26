@@ -10,7 +10,7 @@ The effective policy is the EIP base policy ([review-host/policy/policy.yml](../
 
 - **A section in your file replaces the whole base section.** Keys are not merged. A key you leave out takes the default of the code that reads the section, not the value in the base policy.
 - A section you leave out uses the base section.
-- The sections are `gate`, `architecture`, `paths`, `secretScan`, `customRules`, `actionPinning`, `testExpectation`, `changedLineCoverage`, `dependencyReview`, `prRisk`, `suppressions`, `inlineSuppressions`, `ingest`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `prHygiene`, `incidentFeedback`, `review`, `report`, `dashboard` and `templates`.
+- The sections are `gate`, `architecture`, `paths`, `secretScan`, `customRules`, `actionPinning`, `testExpectation`, `changedLineCoverage`, `dependencyReview`, `aiInventory`, `prRisk`, `suppressions`, `inlineSuppressions`, `ingest`, `plugins`, `ai`, `persistence`, `crossRepo`, `businessContext`, `prHygiene`, `incidentFeedback`, `review`, `report`, `dashboard` and `templates`.
 - `EIP_POLICY_OVERLAY=false` (or `no`, `off`, `0`) makes the host read only your file. See [Booleans](#booleans).
 - With an organisation policy (`org-policy-repo`) the merge is different: the layers are the base, the organisation policy and your file, maps merge key by key, and lists and scalars are replaced. Keys the organisation locks cannot be set in your file. See [Organisation policy](Organisation-policy.md).
 
@@ -515,6 +515,26 @@ dependencyReview:
 
 To start, list only `deniedPackages` and `deniedLicences` with an advisory gate, then add `allowedLicences` once you know which licences your packages use.
 
+## AI use inventory
+
+Teams increasingly need to answer "where do we use AI, and with which provider?" for their own governance and for regulators. The AI use inventory gives one Info finding for each changed file that a pull request adds AI use to, so reviewers see it in review and the findings record it. It is off by default:
+
+```yaml
+aiInventory:
+  enabled: true
+  exclude: ["test/fixtures/**"]       # changed files not to read; paths.exclude also applies
+```
+
+- **What counts.** Three kinds of AI use, found by a built-in pattern pack over the pull request's **added lines** and **file names** only (removed lines and unchanged context lines are never read):
+  - **An AI provider's SDK** (software development kit: the code library a provider publishes for its service). It is found by the shape of an import, never by a word in prose: `using` in C#; `import ... from`, `import(...)`, `require(...)` and `export ... from` in JavaScript and TypeScript; `import` and `from ... import` in Python, plus an AWS SDK client for a Bedrock service, such as `boto3.client("bedrock-runtime")`. It is also found by the package's name in `package.json`, `requirements*.txt`, `pyproject.toml` and .NET project files (`<PackageReference>`, `<PackageVersion>`, `packages.config`). The providers are OpenAI, Azure OpenAI and Azure AI Inference, Anthropic, Google GenAI and Google Vertex AI, AWS Bedrock, Mistral, Cohere, Hugging Face (including `transformers`), Ollama, and the frameworks LangChain, LlamaIndex and Semantic Kernel. Imports of the SDK for MCP (described below) are listed as `MCP SDK`. A package is matched by its whole name or its scope (`@langchain/openai`), so `openai-helpers`, `@acme/openai` or a module of your own called `openai_utils` does not count, and neither does a commented-out import.
+  - **A model name**, by the shape of its id: for example `gpt-4o`, `gpt-4.1-mini`, `o3-mini`, `claude-3-5-sonnet-20241022`, `claude-sonnet-4-5`, `gemini-1.5-pro`, `llama3.1:8b`, `Llama-3.1-8B-Instruct`, `mistral-large-latest`, `mixtral-8x7b`, `command-r-plus` and `text-embedding-3-small`, also after a provider prefix such as `anthropic.` or `meta-llama/`. The bare word is never a model: "we asked Claude", `claude-code`, `gemini-cli`, `llama-index` and `GPT-4` in a sentence do not count. Model names are not read in documentation files (`.md`, `.mdx`, `.rst`, `.adoc`, `.txt` other than `requirements*.txt`), where they are usually discussion, or in lockfiles.
+  - **An MCP server configuration.** MCP (Model Context Protocol) is the open standard by which an AI assistant is connected to tools and data through "MCP servers"; a configuration file tells an assistant which servers to start. A file the pull request adds or renames to one of these names counts wherever it is: `.mcp.json` (Claude Code), `mcp.json` (including `.cursor/mcp.json` and `.vscode/mcp.json`), `claude_desktop_config.json` and `mcp_config.json`. In any other file that is not documentation, an added `mcpServers` key (JSON or YAML) or a `[mcp_servers.<name>]` TOML table counts too. A change that only removes lines from a configuration file, or deletes it, does not count.
+- **What is reported.** One finding per file, `AiInventory-Use` (rule `AiInventory`, category Governance), always at **Info**, so it never gates a merge whatever `gate.failThreshold` is. Its message lists the providers, the model names and the MCP configuration found in the file, at most 10 names per group with the rest counted ("and 3 more"), and says how many added lines match. The finding is on the first matching line; a file that counts only by its name has no line. At most 100 files are reported per run, and an Analysis limits entry (area `AiInventory`) counts the rest. The message names providers, model ids and file names only, never the text of a line.
+- **Which files.** `paths.exclude` and `aiInventory.exclude` both leave files out. A file whose diff the Review Host cannot follow is read whole, and without a diff each changed file is read whole.
+- **Limits.** The patterns have bounded repeats and each runs with a time limit of 100 milliseconds per line; a line on which a pattern runs past it is skipped for that pattern, and an Analysis limits entry counts those lines. A model name is cut to 80 characters in the message. The pattern list needs upkeep as providers publish new SDKs and models; a provider or model the list does not know is not reported, so treat the inventory as a prompt for review, not a complete register.
+
+A finding is information for the reviewer: check that the use is approved and recorded wherever your organisation lists its AI use, and that any key comes from a secret store ([Secret scan](Secret-scan.md) reports keys written in the code).
+
 ## Code Scanning annotations
 
 Code Scanning shows the findings of `results.sarif` as annotations on the diff. Too many low-value annotations hide the real ones, so the annotation budget keeps Info findings and pull request level signals out of Code Scanning by default. They stay in the sticky comment, `report.md` and `findings.json`, and the gate counts them as before.
@@ -853,7 +873,7 @@ plugins:
     enabled: false
 ```
 
-Plugin names are `ArchitectureBoundary`, `SecretScan`, `TestExpectation`, `DependencyReview`, `PrRisk`, `CrossRepoBoundary`, `WorkItemLinkage`, `PrHygiene`, `IncidentCorrelation` (a stub that emits no findings), `AICodeReview` and `ReasoningStub`. AI plugins are always advisory; `advisoryOnly: false` on them is ignored.
+Plugin names are `ArchitectureBoundary`, `SecretScan`, `TestExpectation`, `DependencyReview`, `AiInventory`, `PrRisk`, `CrossRepoBoundary`, `WorkItemLinkage`, `PrHygiene`, `IncidentCorrelation` (a stub that emits no findings), `AICodeReview` and `ReasoningStub`. AI plugins are always advisory; `advisoryOnly: false` on them is ignored.
 
 ## Risk thresholds and critical paths
 

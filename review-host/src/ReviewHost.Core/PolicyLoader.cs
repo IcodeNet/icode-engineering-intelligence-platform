@@ -195,6 +195,7 @@ public static class PolicyLoader
         ("testExpectation", "enabled", false),
         ("changedLineCoverage", "enabled", false),
         ("dependencyReview", "enabled", false),
+        ("aiInventory", "enabled", false),
         ("prRisk", "enabled", true),
         ("inlineSuppressions", "enabled", true),
         ("ai", "enabled", false),
@@ -558,6 +559,34 @@ public static class PolicyLoader
             DeniedLicences = DependencyReviewList(section, "deniedLicences", warnings),
             DeniedPackages = DependencyReviewList(section, "deniedPackages", warnings),
             Exclude = PathExclusion.CleanGlobs(exclude, "dependencyReview.exclude", warnings),
+            Warnings = warnings,
+        };
+    }
+
+    /// <summary>
+    /// Load the aiInventory section. A missing section or file gives the defaults (off). An <c>exclude</c> value that is not a list gives an empty list,
+    /// and globs that cannot be used are dropped; each is described in <see cref="AiInventoryConfig.Warnings"/>.
+    /// </summary>
+    public static AiInventoryConfig LoadAiInventory(string policyPath)
+    {
+        if (!File.Exists(policyPath))
+            return new AiInventoryConfig();
+        var section = GetSection(DeserializeRoot(policyPath), "aiInventory");
+        if (section == null)
+            return new AiInventoryConfig();
+        var warnings = new List<string>();
+        var exclude = new List<string>();
+        if (section.TryGetValue("exclude", out var raw) && raw != null)
+        {
+            if (GetList(section, "exclude") is { } list)
+                exclude.AddRange(list.Select(x => x?.ToString()?.Trim() ?? "").Where(x => x.Length > 0));
+            else
+                warnings.Add("aiInventory.exclude: expected a list; using an empty list");
+        }
+        return new AiInventoryConfig
+        {
+            Enabled = GetBool(section, "enabled", false),
+            Exclude = PathExclusion.CleanGlobs(exclude, "aiInventory.exclude", warnings),
             Warnings = warnings,
         };
     }

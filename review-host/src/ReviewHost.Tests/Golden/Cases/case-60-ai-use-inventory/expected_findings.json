@@ -1,0 +1,12 @@
+[
+  {
+    "Id": "AiInventory-Use",
+    "File": "src/summarise-order.ts",
+    "Line": 1
+  },
+  {
+    "Id": "AiInventory-Use",
+    "File": ".mcp.json",
+    "Line": 2
+  }
+]
