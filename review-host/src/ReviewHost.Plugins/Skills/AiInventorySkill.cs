@@ -59,76 +59,131 @@ public sealed class AiInventorySkill : IReviewSkill
         var repoRoot = context.RepoRoot.TrimEnd(Path.DirectorySeparatorChar, '/');
         var scanner = new AiInventoryPatterns.Scanner();
         bool Included(string path) => config.Exclude.Count == 0 || !PathExclusion.IsExcluded(config.Exclude, path);
-        var uses = new List<FileUse>();
-
-        if (string.IsNullOrEmpty(context.UnifiedDiff))
-        {
+        var uses = string.IsNullOrEmpty(context.UnifiedDiff)
             // No diff: each changed file is read whole, and a configuration file counts by its name.
-            foreach (var file in context.ChangedFiles.Where(Included))
-                uses.Add(WholeFile(repoRoot, file, scanner, context.ReadSkips, nameCounts: true));
-        }
-        else
-        {
-            var added = UnifiedDiffLines.ParseAddedLines(context.UnifiedDiff);
-            foreach (var file in added.Order.Where(f => !added.UnparsedFiles.Contains(f) && Included(f)))
-                uses.Add(AddedLines(file, added.ByFile[file], scanner, nameCounts: true, PyProjectContext(repoRoot, file, added.ByFile[file])));
-            // A file with no added line counts by its name only when the diff creates it under that name (a new empty file, or a rename or copy to it).
-            // A change that only removes lines from a configuration file, or moves it unchanged under the same file name, is not new AI use.
-            foreach (var file in CreatedFiles(context.UnifiedDiff).Where(f => !added.ByFile.ContainsKey(f) && !added.UnparsedFiles.Contains(f) && Included(f)))
-                uses.Add(AddedLines(file, [], scanner, nameCounts: true));
-            // A file whose diff the parser could not follow is read whole, so AI use on it is not dropped.
-            foreach (var file in added.UnparsedFiles.Where(Included))
-                uses.Add(WholeFile(repoRoot, file, scanner, context.ReadSkips, nameCounts: true));
-        }
-
-        if (scanner.Timeouts > 0)
-        {
-            context.Limits.Record(
-                RuleName,
-                AnalysisLimitKinds.Timeout,
-                $"An AI use pattern ran past its time limit on {scanner.Timeouts} line(s) and was skipped for them, so AI use on those lines may be missing from the inventory.",
-                scanner.Timeouts);
-        }
+            ? context.ChangedFiles.Where(Included).Select(file => WholeFile(repoRoot, file, scanner, context.ReadSkips, nameCounts: true)).ToList()
+            : DiffUses(context, context.UnifiedDiff, repoRoot, scanner, Included);
+        RecordTimeouts(scanner, context.Limits);
         return ToFindings(uses.Where(u => u.Any).ToList(), context.Limits);
+    }
+
+    // What the files of a diff show: the added lines of each file, the files the diff creates with no added line, and, read whole, the files whose diff
+    // the parser could not follow.
+    private static List<FileUse> DiffUses(ReviewContext context, string diff, string repoRoot, AiInventoryPatterns.Scanner scanner, Func<string, bool> included)
+    {
+        var uses = new List<FileUse>();
+        var added = UnifiedDiffLines.ParseAddedLines(diff);
+        foreach (var file in added.Order.Where(f => !added.UnparsedFiles.Contains(f) && included(f)))
+            uses.Add(AddedLines(file, added.ByFile[file], scanner, nameCounts: true, PyProjectContext(repoRoot, file, added.ByFile[file])));
+        // A file with no added line counts by its name only when the diff creates it under that name (a new empty file, or a rename or copy to it).
+        // A change that only removes lines from a configuration file, or moves it unchanged under the same file name (other than into an assistant
+        // folder it was not in), is not new AI use.
+        foreach (var file in CreatedFiles(diff).Where(f => !added.ByFile.ContainsKey(f) && !added.UnparsedFiles.Contains(f) && included(f)))
+            uses.Add(AddedLines(file, [], scanner, nameCounts: true));
+        // A file whose diff the parser could not follow is read whole, so AI use on it is not dropped.
+        foreach (var file in added.UnparsedFiles.Where(included))
+            uses.Add(WholeFile(repoRoot, file, scanner, context.ReadSkips, nameCounts: true));
+        return uses;
+    }
+
+    private static void RecordTimeouts(AiInventoryPatterns.Scanner scanner, AnalysisLimits limits)
+    {
+        if (scanner.Timeouts == 0)
+            return;
+        limits.Record(
+            RuleName,
+            AnalysisLimitKinds.Timeout,
+            $"An AI use pattern ran past its time limit on {scanner.Timeouts} line(s) and was skipped for them, so AI use on those lines may be missing from the inventory.",
+            scanner.Timeouts);
     }
 
     /// <summary>
     /// The paths the diff creates: the new path of a section with <c>new file mode</c>, and the target of <c>rename to</c> or <c>copy to</c>. Paths in quotes
     /// (git quotes unusual characters) are left out, as <see cref="UnifiedDiffLines"/> leaves them out of a rename. A rename with <c>similarity index 100%</c>
-    /// whose old and new file names are the same (a move of <c>tools/.mcp.json</c> to <c>.mcp.json</c>, unchanged) creates nothing new, so it is left out.
+    /// whose old and new file names are the same (a move of <c>tools/.mcp.json</c> to <c>.mcp.json</c>, unchanged) creates nothing new, so it is left out,
+    /// unless the target is in an assistant folder (<see cref="AssistantFolder"/>) the source was not in: a move of <c>examples/mcp.json</c> to
+    /// <c>.cursor/mcp.json</c>, or of <c>.cursor/mcp.json</c> to <c>.vscode/mcp.json</c>, is what makes an assistant start the servers, so it counts.
     /// </summary>
     internal static IReadOnlyList<string> CreatedFiles(string diff)
     {
-        var created = new List<string>();
-        string? current = null;
-        string? renamedFrom = null;
-        var unchanged = false;
+        var reader = new CreatedFileReader();
         foreach (var raw in diff.Split('\n'))
+            reader.Read(raw.TrimEnd('\r'));
+        return reader.Created.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>Reads the header lines of a diff one at a time for <see cref="CreatedFiles"/>, keeping what the current file section has said so far.</summary>
+    private sealed class CreatedFileReader
+    {
+        private string? _current;
+        private string? _renamedFrom;
+        private bool _unchanged;
+
+        public List<string> Created { get; } = [];
+
+        // Each header line a section may hold, by how it starts, and what reading it does. The first that matches is used.
+        private static readonly (string Start, Action<CreatedFileReader, string> Read)[] Headers =
+        [
+            ("diff --git ", (r, line) => r.StartSection(line)),
+            ("similarity index ", (r, line) => r._unchanged = line.Trim() == "similarity index 100%"),
+            ("rename from ", (r, line) => r._renamedFrom = line["rename from ".Length..].Trim()),
+            ("new file mode", (r, _) => r.AddIfPlain(r._current)),
+            ("rename to ", (r, line) => r.ReadTarget(line)),
+            ("copy to ", (r, line) => r.ReadTarget(line)),
+        ];
+
+        public void Read(string line)
         {
-            var line = raw.TrimEnd('\r');
-            if (line.StartsWith("diff --git ", StringComparison.Ordinal))
+            foreach (var (start, read) in Headers)
             {
-                var b = line.LastIndexOf(" b/", StringComparison.Ordinal);
-                current = b < 0 ? null : line[(b + 3)..];
-                renamedFrom = null;
-                unchanged = false;
-            }
-            else if (line.StartsWith("similarity index ", StringComparison.Ordinal))
-                unchanged = line.Trim() == "similarity index 100%";
-            else if (line.StartsWith("rename from ", StringComparison.Ordinal))
-                renamedFrom = line["rename from ".Length..].Trim();
-            else if (line.StartsWith("new file mode", StringComparison.Ordinal) && current is { Length: > 0 } path && path[0] != '"')
-                created.Add(path);
-            else if (line.StartsWith("rename to ", StringComparison.Ordinal) || line.StartsWith("copy to ", StringComparison.Ordinal))
-            {
-                var target = line[(line.IndexOf(" to ", StringComparison.Ordinal) + 4)..].Trim();
-                var movedUnchanged = line.StartsWith("rename to ", StringComparison.Ordinal) && unchanged && renamedFrom is not null
-                    && string.Equals(FileName(renamedFrom), FileName(target), StringComparison.OrdinalIgnoreCase);
-                if (target.Length > 0 && target[0] != '"' && !movedUnchanged)
-                    created.Add(target);
+                if (line.StartsWith(start, StringComparison.Ordinal))
+                {
+                    read(this, line);
+                    return;
+                }
             }
         }
-        return created.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+        private void StartSection(string line)
+        {
+            var b = line.LastIndexOf(" b/", StringComparison.Ordinal);
+            _current = b < 0 ? null : line[(b + 3)..];
+            _renamedFrom = null;
+            _unchanged = false;
+        }
+
+        private void ReadTarget(string line)
+        {
+            var target = line[(line.IndexOf(" to ", StringComparison.Ordinal) + 4)..].Trim();
+            var rename = line.StartsWith("rename to ", StringComparison.Ordinal);
+            if (!(rename && _unchanged && _renamedFrom is { } from && IsPlainMove(from, target)))
+                AddIfPlain(target);
+        }
+
+        // A path that is not empty and not in quotes (git quotes unusual characters).
+        private void AddIfPlain(string? path)
+        {
+            if (path is { Length: > 0 } && path[0] != '"')
+                Created.Add(path);
+        }
+    }
+
+    // An unchanged move that creates nothing new: the file name stays the same, and the target is not in an assistant folder the source was not in.
+    private static bool IsPlainMove(string from, string to) =>
+        string.Equals(FileName(from), FileName(to), StringComparison.OrdinalIgnoreCase)
+        && !(AssistantFolder(to) is { } folder && !string.Equals(folder, AssistantFolder(from), StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The folder names whose MCP configuration an assistant reads: Cursor's <c>.cursor</c> and VS Code's <c>.vscode</c>. Letter case is ignored.</summary>
+    internal static IReadOnlySet<string> AssistantFolderNames { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".cursor", ".vscode" };
+
+    /// <summary>The folder of <paramref name="path"/> when an assistant reads configuration there (its last folder is in <see cref="AssistantFolderNames"/>), else null.</summary>
+    internal static string? AssistantFolder(string path)
+    {
+        var slash = path.LastIndexOf('/');
+        if (slash < 0)
+            return null;
+        var folder = path[..slash];
+        return AssistantFolderNames.Contains(FileName(folder)) ? folder : null;
     }
 
     /// <summary>
