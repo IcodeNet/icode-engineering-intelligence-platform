@@ -78,8 +78,8 @@ public class FingerprintV2Tests
         Assert.Equal(32, f.Length);
     }
 
-    // The occurrence index is counted with backslashes read as /, as before, so a finding on src/x.js keeps its fingerprint (and any dismissal
-    // stored for it) when the same finding appears on src\x.js; the two findings still get different fingerprints.
+    // The occurrence index is counted with backslashes read as /, as on master: for the same findings in the same order, src/x.js gets the index
+    // (and so the fingerprint) that master gives it, here 1 after the earlier src\x.js finding; the two findings still get different fingerprints.
     [Fact]
     public void V2_ABackslashTwin_DoesNotMoveTheOccurrenceOfTheSlashPath()
     {

@@ -81,8 +81,9 @@ public static class FingerprintHelper
             var file = f.File ?? "";
             var textHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(NormaliseText(f.Message)))).ToLowerInvariant();
             var key = $"{f.Rule}:{file}:{textHash}";
-            // Occurrences are counted with backslashes read as /, as they always were, so a finding on src/x.js keeps its occurrence index
-            // (and its fingerprint) when a finding on src\x.js is added; the hash takes the path as written, so the two never share one.
+            // Occurrences are counted with backslashes read as /, as on master, so for the same findings in the same order every occurrence index
+            // is the one master gives (an earlier matching finding on src\x.js still moves src/x.js from 0 to 1, as on master); the hash takes
+            // the path as written, so src\x.js and src/x.js never share a fingerprint.
             var group = $"{f.Rule}:{file.Replace('\\', '/')}:{textHash}";
             seen.TryGetValue(group, out var occurrence);
             seen[group] = occurrence + 1;
