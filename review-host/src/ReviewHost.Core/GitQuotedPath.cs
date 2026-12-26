@@ -102,22 +102,21 @@ public static class GitQuotedPath
 
     /// <summary>
     /// The one name in <paramref name="names"/> that holds a backslash and reads as <paramref name="path"/> with backslashes as <c>/</c>, ignoring case,
-    /// or null when there is none or more than one. It maps a path from a source that reads a backslash as a folder separator (a SARIF location) back
-    /// to the git name of a changed file.
+    /// or null when there is none or more than one (<see cref="BackslashTwinsOf"/>). It maps a path from a source that reads a backslash as a folder
+    /// separator (a SARIF location) back to the git name of a changed file.
     /// </summary>
     public static string? SlashFormOf(IEnumerable<string> names, string path)
     {
-        string? found = null;
-        foreach (var name in names)
-        {
-            if (!name.Contains('\\') || !string.Equals(name.Replace('\\', '/'), path, StringComparison.OrdinalIgnoreCase))
-                continue;
-            if (found != null)
-                return null;
-            found = name;
-        }
-        return found;
+        var twins = BackslashTwinsOf(names, path);
+        return twins.Count == 1 ? twins[0] : null;
     }
+
+    /// <summary>
+    /// Every name in <paramref name="names"/> that holds a backslash and reads as <paramref name="path"/> with backslashes as <c>/</c>, ignoring case,
+    /// in the order given: the backslash twins of <paramref name="path"/>. For <c>src/config.js</c> that is <c>src\config.js</c>, for example.
+    /// </summary>
+    public static List<string> BackslashTwinsOf(IEnumerable<string> names, string path) =>
+        names.Where(name => name.Contains('\\') && string.Equals(name.Replace('\\', '/'), path, StringComparison.OrdinalIgnoreCase)).ToList();
 
     /// <summary>
     /// The path of a <c>---</c> or <c>+++</c> header, given the text after <c>"--- "</c> or <c>"+++ "</c>, decoded and without <paramref name="prefix"/>

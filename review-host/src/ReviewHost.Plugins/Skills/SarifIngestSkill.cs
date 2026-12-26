@@ -49,8 +49,9 @@ public sealed class SarifIngestSkill : IReviewSkill
 
     /// <summary>
     /// A result under the name of the changed file it is about. Ingest reads a backslash in a SARIF location as <c>/</c> (Windows scanners write
-    /// one), and counts a changed file with a backslash in its name under that slash form too, so a result on <c>src\config.js</c> is never
-    /// dropped. Its file is then the changed name, <c>src\config.js</c>, unless a changed file has the slash form itself or several names match.
+    /// one), and counts a changed file with a backslash in its name under that slash form too, combining the added lines of every file the location
+    /// can stand for, so a result on a changed line of <c>src\config.js</c> is kept. Its file is then the changed name, <c>src\config.js</c>,
+    /// unless a changed file has the slash form itself or several names match.
     /// </summary>
     internal static Finding UnderChangedName(Finding finding, IReadOnlyList<string> changedFiles)
     {

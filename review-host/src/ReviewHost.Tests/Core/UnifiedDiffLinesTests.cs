@@ -526,4 +526,22 @@ public class UnifiedDiffLinesTests
         Assert.StartsWith("From: someone\n\ndiff --git a/src/a.ts", result);
         Assert.DoesNotContain("dist/b.js", result);
     }
+
+    // A path read with backslashes as / (a SARIF location) gets the added lines of the file of that name and of every changed name that reads
+    // as it with backslashes as /, so a line added only in src\config.js is not missed when src/config.js changed too.
+    [Fact]
+    public void UnderNameOrSlashForm_CombinesTheNameWithEveryBackslashTwin()
+    {
+        var added = new AddedLines();
+        added.ByFile["src/config.js"] = [new ScanLine(1, "a")];
+        added.ByFile["src\\config.js"] = [new ScanLine(3, "b")];
+        added.ByFile["src\\a\\b.js"] = [new ScanLine(5, "c")];
+        added.ByFile["src/a\\b.js"] = [new ScanLine(7, "d")];
+        added.ByFile["src/other.js"] = [new ScanLine(9, "e")];
+
+        Assert.Equal(new[] { 1, 3 }, added.UnderNameOrSlashForm("src/config.js")!.Select(l => l.Number).Order().ToArray());
+        Assert.Equal(new[] { 5, 7 }, added.UnderNameOrSlashForm("src/a/b.js")!.Select(l => l.Number).Order().ToArray());
+        Assert.Equal(new[] { 9 }, added.UnderNameOrSlashForm("src/other.js")!.Select(l => l.Number).ToArray());
+        Assert.Null(added.UnderNameOrSlashForm("src/missing.js"));
+    }
 }

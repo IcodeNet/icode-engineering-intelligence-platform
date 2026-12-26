@@ -798,6 +798,68 @@ public class SarifIngestSkillTests : IDisposable
         Assert.True(finding.IsSecret);
     }
 
+    // Two new files whose names differ only by a backslash: src\config.js adds three lines (the secret is on line 3), src/config.js adds one.
+    private static readonly string TwinsDiff = string.Join('\n',
+        "diff --git \"a/src\\\\config.js\" \"b/src\\\\config.js\"", "new file mode 100644", "--- /dev/null", "+++ \"b/src\\\\config.js\"",
+        "@@ -0,0 +1,3 @@", "+const a = 1;", "+const b = 2;", "+const key = process.env.KEY;",
+        "diff --git a/src/config.js b/src/config.js", "new file mode 100644", "--- /dev/null", "+++ b/src/config.js",
+        "@@ -0,0 +1 @@", "+const c = 3;") + "\n";
+
+    // With line scope, a result is kept only on an added line. Ingest reads a location's backslash as /, so a result on line 3 of src\config.js
+    // arrives as src/config.js, line 3. The added lines of src/config.js and of src\config.js are combined, so the result is kept, however the
+    // scanner wrote the name: with a backslash, percent-encoded (%5C) or with a slash.
+    [Theory]
+    [InlineData("src\\\\config.js")]
+    [InlineData("src%5Cconfig.js")]
+    [InlineData("src/config.js")]
+    public void ASecretOnALineAddedOnlyInTheBackslashTwin_IsReported_WithLineScope(string uri)
+    {
+        _ws.WriteIngest("secrets.sarif", Sarif(Result("aws-access-key", "error", uri, 3)));
+
+        var findings = Run("ingest:\n  - name: secrets\n    path: secrets.sarif\n    secrets: true\n    scope: lines\n",
+            ["src\\config.js", "src/config.js"], TwinsDiff);
+
+        var finding = Assert.Single(Ingested(findings));
+        Assert.Contains(finding.File, new[] { "src\\config.js", "src/config.js" });
+        Assert.Equal(3, finding.Line);
+        Assert.True(finding.IsSecret);
+    }
+
+    // Two backslash twins of src/a/b.js whose diffs cannot be followed (each hunk header counts five new lines but the diff ends after one), so
+    // their added lines may be missing. Either file may hold the result, so with line scope it is kept, on any line.
+    [Fact]
+    public void AResultOnTwoUnparsedBackslashTwins_IsKept_WithLineScope()
+    {
+        _ws.WriteIngest("secrets.sarif", Sarif(Result("aws-access-key", "error", "src/a/b.js", 4)));
+        var diff = string.Join('\n',
+            "diff --git \"a/src\\\\a/b.js\" \"b/src\\\\a/b.js\"", "new file mode 100644", "--- /dev/null", "+++ \"b/src\\\\a/b.js\"",
+            "@@ -0,0 +1,5 @@", "+const a = 1;",
+            "diff --git \"a/src/a\\\\b.js\" \"b/src/a\\\\b.js\"", "new file mode 100644", "--- /dev/null", "+++ \"b/src/a\\\\b.js\"",
+            "@@ -0,0 +1,5 @@", "+const b = 2;") + "\n";
+
+        var findings = Run("ingest:\n  - name: secrets\n    path: secrets.sarif\n    secrets: true\n    scope: lines\n",
+            ["src\\a/b.js", "src/a\\b.js"], diff);
+
+        var finding = Assert.Single(Ingested(findings));
+        Assert.Equal(4, finding.Line);
+    }
+
+    // Control: when only src/config.js changed, line scope keeps a result on its added line 1 and drops one on line 3, as before.
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(3, false)]
+    public void WithoutABackslashTwin_LineScope_KeepsOnlyTheFilesOwnAddedLines(int line, bool kept)
+    {
+        _ws.WriteIngest("secrets.sarif", Sarif(Result("aws-access-key", "error", "src/config.js", line)));
+        var diff = string.Join('\n', "diff --git a/src/config.js b/src/config.js", "new file mode 100644", "--- /dev/null", "+++ b/src/config.js",
+            "@@ -0,0 +1 @@", "+const c = 3;") + "\n";
+
+        var findings = Ingested(Run("ingest:\n  - name: secrets\n    path: secrets.sarif\n    secrets: true\n    scope: lines\n",
+            ["src/config.js"], diff));
+
+        Assert.Equal(kept ? 1 : 0, findings.Count);
+    }
+
     // When the slash path itself changed, a result on it stays on it.
     [Fact]
     public void AResultOnTheSlashPath_StaysThere_WhenThatFileChanged()
