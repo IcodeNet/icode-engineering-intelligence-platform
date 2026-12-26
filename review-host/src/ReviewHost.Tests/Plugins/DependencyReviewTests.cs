@@ -1091,7 +1091,7 @@ public class DependencyReviewTests : IDisposable
     {
         var read = DependencyLockfiles.Read(LockfileKind.PoetryLock, "[[package]]\nname = \"acme-denied\"\nversion = \"1.0.0\"\n" + start + OverlongText + "\nname = \"acme-json\"\nversion = \"2.0.0\"\n");
         Assert.False(read.Ok);
-        Assert.Equal("line 4 is a table header too long to read", read.Problem);
+        Assert.Equal("line 4 is a table header longer than 4,096 characters, so it cannot be read", read.Problem);
     }
 
     [Theory]
@@ -1124,10 +1124,10 @@ public class DependencyReviewTests : IDisposable
     }
 
     // One line that closes one value and opens another is read the same whether it is short or over MaxLineLength (only the count differs):
-    // inside an array, the next string is followed; after a top-level string closes, the rest of its line opens nothing.
+    // inside an array, the next string is followed; inside an inline table, the rest of the line is read on, so the next key's string is followed.
     [Theory]
     [InlineData("files = [\n    \"\"\"first\n", "\"\"\", \"\"\"second\n[[package]]\nname = \"acme-ghost\"\n\"\"\",\n]\n")]
-    [InlineData("description = \"\"\"first\n", "\"\"\" more = \"\"\"\n")]
+    [InlineData("notes = { a = \"\"\"first\n", "\"\"\", b = \"\"\"second\n[[package]]\nname = \"acme-ghost\"\n\"\"\" }\n")]
     public void Toml_ALineThatClosesOneValueAndOpensAnother_IsReadTheSameWhenItIsOverlong(string before, string after)
     {
         const string Head = "[[package]]\nname = \"acme-denied\"\nversion = \"1.0.0\"\n";
@@ -1140,6 +1140,90 @@ public class DependencyReviewTests : IDisposable
         Assert.Equal(shortRead.Packages.Select(p => (p.Name, p.Version, p.Line)), longRead.Packages.Select(p => (p.Name, p.Version, p.Line)));
         Assert.Equal(0, shortRead.LongLinesSkipped);
         Assert.Equal(1, longRead.LongLinesSkipped);
+    }
+
+    // A valid one-line value can hold a """ or ''' string with a bracket or a quote in it, also inside an inline table, or a quoted key with
+    // an "=" or a bracket in it. Paired one quote at a time, such text looks as if it opens an array, and every package after it would be
+    // missed while the read still succeeds. Each is stepped over whole, so the packages after it are read. The last case is an inline table
+    // written over several lines, as TOML 1.1 allows: it is one value, so the name inside it is not a key of the package.
+    [Theory]
+    [InlineData("x = ''''[ '''''\n")]
+    [InlineData("x = \"\"\"\"[ \"\"\"\"\"\n")]
+    [InlineData("x = '''['''\n")]
+    [InlineData("x = { a = '''[''', b = \"\"\"[\"\"\" }\n")]
+    [InlineData("2={0='''[\"\"\"\n]'''}\n")]
+    [InlineData("x = { a = \"\"\"[\n\"\"\", b = 1 }\n")]
+    [InlineData("\"k=[\" = 1\n'k=[' = 2\n")]
+    [InlineData("x = [ '''[''', { a = \"]\" } ]\n")]
+    [InlineData("x = {\n    name = \"acme-ghost\",\n    a = [\n        1,\n    ],\n}\n")]
+    public void Toml_ACraftedOneLineValue_DoesNotHideTheTablesAfterIt(string value)
+    {
+        foreach (var at in new[] { "", "[[package]]\nname = \"acme-first\"\n" })
+        {
+            var read = DependencyLockfiles.Read(LockfileKind.UvLock, "version = 1\n" + at + value + "\n[[package]]\nname = \"acme-denied\"\nversion = \"1.0.0\"\n");
+            Assert.True(read.Ok, read.Problem);
+            Assert.Equal(at.Length == 0 ? ["acme-denied"] : ["acme-first", "acme-denied"], read.Packages.Select(p => p.Name));
+        }
+    }
+
+    // A quoted key with an "=" inside it is one key, so "name=x" is not the package's name; nor is a name inside an inline table written over
+    // several lines, as TOML 1.1 allows. The name after it is read.
+    [Theory]
+    [InlineData("\"name=x\" = \"acme-ghost\"\n")]
+    [InlineData("extra = {\n    name = \"acme-ghost\",\n}\n")]
+    public void Toml_ANameInsideAnotherKey_IsNotTheName(string before)
+    {
+        var read = DependencyLockfiles.Read(LockfileKind.PoetryLock, "[[package]]\n" + before + "name = \"acme-denied\"\nversion = \"1.0.0\"\n");
+        Assert.True(read.Ok, read.Problem);
+        Assert.Equal([("acme-denied", "1.0.0")], read.Packages.Select(p => (p.Name, p.Version)));
+    }
+
+    // A multi-line string or array still open at the end of the file is not valid TOML, and the tables inside it were never read, so the read
+    // fails with the line that opened it, also when that line is overlong. The last case is not valid TOML either: after a string closes at the
+    // top of a table, the rest of the line is read on, so the string it opens runs to the end of the file.
+    [Theory]
+    [InlineData("s=[\"\"\"\n[[package]]\nname = \"acme-denied\"\n", 1)]
+    [InlineData("[[package]]\nname = \"acme-a\"\ns = \"\"\"\n[[package]]\nname = \"acme-denied\"\n", 3)]
+    [InlineData("[[package]]\nname = \"acme-a\"\ns = [\n[[package]]\n", 3)]
+    [InlineData("[[package]]\nname = \"acme-a\"\ns = '''x\n'''' [ '''\n", 3)]
+    [InlineData("[[package]]\nname = \"acme-a\"\ndescription = \"\"\"first\n\"\"\" more = \"\"\"\n[[package]]\nname = \"acme-denied\"\n", 3)]
+    public void Toml_AValueStillOpenAtTheEndOfTheFile_FailsTheRead(string text, int line)
+    {
+        var read = DependencyLockfiles.Read(LockfileKind.PoetryLock, text);
+        Assert.False(read.Ok);
+        Assert.Equal($"line {line} starts a multi-line string or array that is not closed by the end of the file, so the file cannot be read", read.Problem);
+        var overlong = DependencyLockfiles.Read(LockfileKind.PoetryLock, "[[package]]\nname = \"acme-a\"\ns = [\"" + OverlongText + "\",\n");
+        Assert.Equal("line 3 starts a multi-line string or array that is not closed by the end of the file, so the file cannot be read", overlong.Problem);
+    }
+
+    // Packages are read only from [[package]] tables. A package key before the first table header, which TOML reads as the same list, or an
+    // escaped key there, which could spell the same word, fails the read instead of being missed. A package key inside another table is not
+    // the package list, so it is read on.
+    [Theory]
+    [InlineData("package = [ { name = \"acme-denied\", version = \"1.0.0\" } ]\n", "line 2 gives packages outside a [[package]] table, which are not read")]
+    [InlineData("\"package\" = [\n  { name = \"acme-denied\" },\n]\n", "line 2 gives packages outside a [[package]] table, which are not read")]
+    [InlineData("package.name = \"acme-denied\"\n", "line 2 gives packages outside a [[package]] table, which are not read")]
+    [InlineData("\"pack\\u0061ge\" = [ { name = \"acme-denied\" } ]\n", "line 2 has an escaped key, which is not read")]
+    public void Toml_PackagesBeforeTheFirstTableHeader_FailTheRead(string text, string problem)
+    {
+        var read = DependencyLockfiles.Read(LockfileKind.UvLock, "version = 1\n" + text);
+        Assert.False(read.Ok);
+        Assert.Equal(problem, read.Problem);
+        var inATable = DependencyLockfiles.Read(LockfileKind.UvLock, "version = 1\n[options]\npackage = 1\n[[package]]\nname = \"acme-a\"\n");
+        Assert.True(inATable.Ok, inATable.Problem);
+    }
+
+    // The overlong header reaches the review as a skip note under Analysis limits, with its line and the length limit.
+    [Fact]
+    public void Toml_AnOverlongTableHeader_IsSaidUnderAnalysisLimits()
+    {
+        var repo = Repo();
+        Write(repo, "poetry.lock", "[[package]]\nname = \"acme-denied\"\nversion = \"1.0.0\"\n[[package]] # " + OverlongText + "\nname = \"acme-json\"\nversion = \"2.0.0\"\n");
+        var context = Context(Policy(On), repo, "poetry.lock");
+        Skill().Evaluate(context);
+        var note = Assert.Single(context.Limits.Snapshot());
+        Assert.Equal(AnalysisLimitKinds.Skip, note.Kind);
+        Assert.Equal("The pull request's version of the Poetry lockfile 'poetry.lock' could not be read (line 4 is a table header longer than 4,096 characters, so it cannot be read).", note.Detail);
     }
 
     [Fact]

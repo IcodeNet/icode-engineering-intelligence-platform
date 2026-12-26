@@ -1,6 +1,7 @@
 // Reads the package lists of the lockfiles the dependency review understands: npm package-lock.json (lockfileVersion 2 or 3), NuGet
 // packages.lock.json, pip requirements*.txt, poetry.lock and uv.lock. Offline and deterministic: only the text of the file is read.
 
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -541,12 +542,26 @@ public static class DependencyLockfiles
         private bool _local;
         private string? _problem;
         private int _packageStart;
+        private bool _beforeFirstHeader = true; // true until the first table header: a key here is a key of the whole file
         private int _skipped;
         private string? _openString; // the closing delimiter (""" or ''') of a multi-line string being read
-        private int _arrayDepth;     // how many brackets of a multi-line array value are still open
+        private int _arrayDepth;     // how many brackets (and braces) of a multi-line array value are still open
+        private int _valueStart;     // the line that opened the multi-line string or array that is still open
 
         // Reads one trimmed line. Null to read on; otherwise the read stops with the result given (a failure, or the packages read up to the cap).
         public LockfileRead? ReadLine(string trimmed, int number)
+        {
+            var wasOpen = ValueOpen;
+            var stopped = ReadOneLine(trimmed, number);
+            if (!wasOpen && ValueOpen)
+                _valueStart = number;
+            return stopped;
+        }
+
+        // True while a multi-line string or array is open, so the next line is part of its value.
+        private bool ValueOpen => _openString != null || _arrayDepth > 0;
+
+        private LockfileRead? ReadOneLine(string trimmed, int number)
         {
             if (trimmed.Length > MaxLineLength)
                 return ReadLongLine(trimmed, number);
@@ -559,14 +574,23 @@ public static class DependencyLockfiles
             if (trimmed.StartsWith('#'))
                 return null;
             TrackMultiLineValue(trimmed);
-            return _inPackage ? ReadPackageKey(trimmed, number) : null;
+            if (_inPackage)
+                return ReadPackageKey(trimmed, number);
+            return _beforeFirstHeader ? ReadRootKey(trimmed, number) : null;
         }
 
-        // The result after the last line: the packages read, or the reason the read failed.
-        public LockfileRead Finish() => Flush() ? new LockfileRead(_result, LongLinesSkipped: _skipped) : Stopped();
+        // The result after the last line: the packages read, or the reason the read failed. A multi-line string or array still open at the end
+        // of the file is not valid TOML and may hold tables that were never read, so it fails the read.
+        public LockfileRead Finish()
+        {
+            if (ValueOpen)
+                return LockfileRead.Failed($"line {_valueStart} starts a multi-line string or array that is not closed by the end of the file, so the file cannot be read");
+            return Flush() ? new LockfileRead(_result, LongLinesSkipped: _skipped) : Stopped();
+        }
 
         // True for a line inside a multi-line string or array, which is a value, never a header; the open string or array is tracked. A """
-        // or ''' string inside an array is followed too, so the array goes on after the line that closes the string.
+        // or ''' string inside an array is followed too, so the array goes on after the line that closes the string. The rest of the line that
+        // closes a string is read on as part of the same value, such as an inline table whose next key opens another string or an array.
         private bool InsideMultiLineValue(string trimmed)
         {
             if (_openString != null)
@@ -575,8 +599,7 @@ public static class DependencyLockfiles
                 if (end >= 0)
                 {
                     _openString = null;
-                    if (_arrayDepth > 0)
-                        _arrayDepth = ScanArrayText(trimmed, end, _arrayDepth, out _openString);
+                    _arrayDepth = ScanArrayText(trimmed, end, _arrayDepth, out _openString);
                 }
                 return true;
             }
@@ -595,7 +618,7 @@ public static class DependencyLockfiles
             if (!InsideMultiLineValue(trimmed))
             {
                 if (trimmed.StartsWith('['))
-                    return LockfileRead.Failed($"line {number} is a table header too long to read");
+                    return LockfileRead.Failed($"line {number} is a table header longer than {MaxLineLength.ToString("N0", CultureInfo.InvariantCulture)} characters, so it cannot be read");
                 if (!trimmed.StartsWith('#'))
                     TrackMultiLineValue(trimmed);
             }
@@ -613,29 +636,41 @@ public static class DependencyLockfiles
                 return Stopped();
             _inPackage = header.Groups[1].Value == "[[" && TomlKey(header.Groups[2].Value) == "package";
             _packageStart = number;
+            _beforeFirstHeader = false;
             return null;
         }
 
-        // Notes a key whose value opens a multi-line string or array, so the lines that follow are read as part of the value.
+        // Notes a key whose value opens a multi-line string or array, so the lines that follow are read as part of the value. The value is
+        // scanned whole, so a """ or ''' string in it, also inside an inline table, is stepped over and no bracket inside it opens an array.
         private void TrackMultiLineValue(string trimmed)
         {
-            var assign = trimmed.IndexOf('=');
+            var assign = KeyEnd(trimmed);
             if (assign <= 0)
                 return;
-            var assigned = trimmed[(assign + 1)..].Trim();
-            foreach (var delimiter in new[] { "\"\"\"", "'''" })
-            {
-                if (assigned.StartsWith(delimiter, StringComparison.Ordinal) && !HasClosingDelimiter(assigned[3..], delimiter))
-                    _openString = delimiter;
-            }
-            if (_openString == null)
-                _arrayDepth = ScanArrayText(assigned, 0, 0, out _openString);
+            _arrayDepth = ScanArrayText(trimmed, assign + 1, 0, out _openString);
+        }
+
+        // A key of the whole file, written before the first table header. Packages are read only from [[package]] tables, so a package key
+        // here, such as package = [{ name = "acme-a" }], which TOML reads as the same list, fails the read instead of being missed. So does an
+        // escaped key, which could spell the same word.
+        private static LockfileRead? ReadRootKey(string trimmed, int number)
+        {
+            var equals = KeyEnd(trimmed);
+            if (equals <= 0)
+                return null;
+            var rawKey = trimmed[..equals].Trim();
+            if (rawKey.Contains('\\'))
+                return LockfileRead.Failed($"line {number} has an escaped key, which is not read");
+            var key = TomlKey(rawKey);
+            return key == "package" || key.StartsWith("package.", StringComparison.Ordinal)
+                ? LockfileRead.Failed($"line {number} gives packages outside a [[package]] table, which are not read")
+                : null;
         }
 
         // A key of the package table being read: its name, version and source. An escaped key, name or version fails the read.
         private LockfileRead? ReadPackageKey(string trimmed, int number)
         {
-            var equals = trimmed.IndexOf('=');
+            var equals = KeyEnd(trimmed);
             if (equals <= 0)
                 return null;
             var rawKey = trimmed[..equals].Trim();
@@ -683,6 +718,20 @@ public static class DependencyLockfiles
 
         // The result when Flush stops the read: a failure when a package table gave no name, otherwise the packages read up to the cap.
         private LockfileRead Stopped() => _problem == null ? new LockfileRead(_result, Truncated: true) : LockfileRead.Failed(_problem);
+    }
+
+    // The index of the "=" that ends the key of a key line, or -1 when there is none. A quoted part of the key is stepped over, so an "=" inside
+    // it, as in "name=x" = "y", does not end the key. A quoted part that is not closed gives -1.
+    private static int KeyEnd(string line)
+    {
+        for (var i = 0; i < line.Length; i++)
+        {
+            if (line[i] is '"' or '\'')
+                i = SkipQuoted(line, i);
+            else if (line[i] == '=')
+                return i;
+        }
+        return -1;
     }
 
     /// <summary>
@@ -782,10 +831,11 @@ public static class DependencyLockfiles
 
     /// <summary>
     /// Reads a TOML array value from <paramref name="start"/> and gives the bracket depth after it (at least 0), starting from
-    /// <paramref name="depth"/>: the open brackets minus the closed ones, with quoted strings and a trailing comment (a <c>#</c> outside quotes)
-    /// left out. A basic string (<c>"..."</c>) steps over each backslash escape; a literal string (<c>'...'</c>) has none. A quote that is never
-    /// closed counts as a plain character, and so does every later quote of the same kind, as none of them can be closed either. While the array
-    /// is open, a multi-line string (<c>"""</c> or <c>'''</c>) is stepped over whole, so no bracket or <c>#</c> inside it counts;
+    /// <paramref name="depth"/>: the open brackets and braces minus the closed ones, with quoted strings and a trailing comment (a <c>#</c>
+    /// outside quotes) left out. Braces count too, so an inline table written over several lines, as TOML 1.1 allows, is one value and no key
+    /// inside it is read as a key of the package. A basic string (<c>"..."</c>) steps over each backslash escape; a literal string
+    /// (<c>'...'</c>) has none. A quote that is never closed counts as a plain character, and so does every later quote of the same kind, as
+    /// none of them can be closed either. A multi-line string (<c>"""</c> or <c>'''</c>) is stepped over whole, whether an array is open or not, so no bracket or <c>#</c> inside it counts;
     /// <paramref name="open"/> is its delimiter when it runs past the end of the text, so the lines after it are read as the string. Each
     /// character is looked at a fixed number of times, so a very long line costs linear time.
     /// </summary>
@@ -797,18 +847,19 @@ public static class DependencyLockfiles
         for (var i = start; i < text.Length && text[i] != '#'; i++)
         {
             var c = text[i];
-            if (c is '"' or '\'' && (SkipMultiLineString(text, ref i, depth, ref open) || SkipClosedQuote(text, ref i, ref doubleCanClose, ref singleCanClose)))
+            if (c is '"' or '\'' && (SkipMultiLineString(text, ref i, ref open) || SkipClosedQuote(text, ref i, ref doubleCanClose, ref singleCanClose)))
                 continue;
-            depth += c == '[' ? 1 : c == ']' ? -1 : 0;
+            depth += BracketStep(c);
         }
         return Math.Max(0, depth);
     }
 
-    // Steps i over a """ or ''' string that opens at i while an array is open (depth above 0), and returns true: to its last character, or to
-    // the end of the text with open set to the delimiter when the string is not closed on this line. False for any other quote.
-    private static bool SkipMultiLineString(string text, ref int i, int depth, ref string? open)
+    // Steps i over a """ or ''' string that opens at i, and returns true: to its last character, or to the end of the text with open set to the
+    // delimiter when the string is not closed on this line. False for any other quote. It is stepped over whole wherever it is, as pairing its
+    // quotes one by one could read a bracket inside it, as in x = ''''[ ''''', as one that opens an array.
+    private static bool SkipMultiLineString(string text, ref int i, ref string? open)
     {
-        if (depth <= 0 || MultiLineDelimiterAt(text, i) is not { } delimiter)
+        if (MultiLineDelimiterAt(text, i) is not { } delimiter)
             return false;
         var end = MultiLineStringEnd(text, i + delimiter.Length, delimiter);
         if (end < 0)
@@ -853,9 +904,6 @@ public static class DependencyLockfiles
             singleCanClose = false;
         return false;
     }
-
-    // True when text holds the closing delimiter of a multi-line string (see MultiLineStringEnd).
-    private static bool HasClosingDelimiter(string text, string delimiter) => MultiLineStringEnd(text, 0, delimiter) >= 0;
 
     // The index just past the closing delimiter of a multi-line string, searched for from start, or -1 when the text holds none. In a basic
     // string (""") a quote after an odd number of backslashes is escaped and closes nothing; a literal string (''') has no escapes. Up to two
