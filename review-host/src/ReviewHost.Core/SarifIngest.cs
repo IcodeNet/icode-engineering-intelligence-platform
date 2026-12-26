@@ -133,10 +133,10 @@ public static class SarifIngest
                 }
                 filesRead++;
 
-                var bytes = ReadBytes(fullPath, out var opened);
+                var bytes = ReadBytes(fullPath);
                 if (bytes == null)
                 {
-                    Problem($"'{PolicyLoader.SanitiseForMessage(relative)}' was not read ({DescribeUnread(opened)})");
+                    Problem($"'{PolicyLoader.SanitiseForMessage(relative)}' was not read (it cannot be read or is larger than {IngestLimits.MaxFileBytes / (1024 * 1024)} MB)");
                     continue;
                 }
 
@@ -410,10 +410,8 @@ public static class SarifIngest
         _ => "it is missing or cannot be read"
     };
 
-    // Why a file that passed the check was not read: the open's reason when the open refused it, otherwise a read error or the size cap.
-    private static string DescribeUnread(SafeReadStatus opened) => opened == SafeReadStatus.Ok
-        ? $"it cannot be read or is larger than {IngestLimits.MaxFileBytes / (1024 * 1024)} MB"
-        : Describe(opened);
+    /// <summary>Reads a file that <see cref="SafeFileReader.Check"/> accepted, as <see cref="ReadBytes(string, out SafeReadStatus)"/> does. Returns null when the file is refused, cannot be read or is too large.</summary>
+    private static byte[]? ReadBytes(string fullPath) => ReadBytes(fullPath, out _);
 
     /// <summary>
     /// Reads a file that <see cref="SafeFileReader.Check"/> accepted, stopping once it passes the size limit. It opens through
