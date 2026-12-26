@@ -101,6 +101,25 @@ public static class GitQuotedPath
     }
 
     /// <summary>
+    /// The one name in <paramref name="names"/> that holds a backslash and reads as <paramref name="path"/> with backslashes as <c>/</c>, ignoring case,
+    /// or null when there is none or more than one. It maps a path from a source that reads a backslash as a folder separator (a SARIF location) back
+    /// to the git name of a changed file.
+    /// </summary>
+    public static string? SlashFormOf(IEnumerable<string> names, string path)
+    {
+        string? found = null;
+        foreach (var name in names)
+        {
+            if (!name.Contains('\\') || !string.Equals(name.Replace('\\', '/'), path, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (found != null)
+                return null;
+            found = name;
+        }
+        return found;
+    }
+
+    /// <summary>
     /// The path of a <c>---</c> or <c>+++</c> header, given the text after <c>"--- "</c> or <c>"+++ "</c>, decoded and without <paramref name="prefix"/>
     /// (<c>a/</c> or <c>b/</c>), or null for <c>/dev/null</c> or an empty header. A trailing carriage return goes. Git ends a name that holds a space
     /// with a tab, and other tools put a timestamp after a tab, so an unquoted path ends at the first tab and keeps its spaces, a trailing space

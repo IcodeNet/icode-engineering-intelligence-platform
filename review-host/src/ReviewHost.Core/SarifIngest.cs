@@ -442,11 +442,12 @@ public static class SarifIngest
             return false;
         if (scope == IngestScope.Changed || line == null || !hasDiff)
             return true;
-        if (added.UnparsedFiles.Contains(file))
+        // A location reads a backslash as /, while the diff keys a file by its real name, which may hold one (AddedLines.UnderNameOrSlashForm).
+        if (added.UnparsedFiles.Contains(file) || GitQuotedPath.SlashFormOf(added.UnparsedFiles, file) != null)
             return true;
         if (!lineSets.TryGetValue(file, out var set))
         {
-            set = added.ByFile.TryGetValue(file, out var lines)
+            set = added.UnderNameOrSlashForm(file) is { } lines
                 ? new HashSet<int>(lines.Select(l => l.Number))
                 : new HashSet<int>();
             lineSets[file] = set;

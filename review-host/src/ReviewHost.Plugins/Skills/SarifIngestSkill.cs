@@ -41,17 +41,21 @@ public sealed class SarifIngestSkill : IReviewSkill
         if (config.Sources.Count == 0 && config.Warnings.Count == 0)
             return [];
 
-        var result = SarifIngest.Collect(config, _ingestDir(), context.RepoRoot, ScopeFiles(context.AllChangedFiles), context.FullUnifiedDiff, context.Limits);
+        var result = SarifIngest.Collect(config, _ingestDir(), context.RepoRoot, context.AllChangedFiles, context.FullUnifiedDiff, context.Limits);
         var findings = new List<Finding>(ConfigFindings.FromWarnings(result.Notes));
-        findings.AddRange(result.Findings);
+        findings.AddRange(result.Findings.Select(f => UnderChangedName(f, context.AllChangedFiles)));
         return findings;
     }
 
     /// <summary>
-    /// The changed files that SARIF ingest compares results with. Ingest reads a backslash in a SARIF location as a folder separator (Windows scanners
-    /// write one), so a changed file with a backslash in its name (git writes <c>/</c> between folders only) is left out: it would otherwise put the
-    /// unchanged file with slashes in its place, such as <c>src/x.js</c> for <c>src\x.js</c>, in scope.
+    /// A result under the name of the changed file it is about. Ingest reads a backslash in a SARIF location as <c>/</c> (Windows scanners write
+    /// one), and counts a changed file with a backslash in its name under that slash form too, so a result on <c>src\config.js</c> is never
+    /// dropped. Its file is then the changed name, <c>src\config.js</c>, unless a changed file has the slash form itself or several names match.
     /// </summary>
-    internal static IReadOnlyList<string> ScopeFiles(IReadOnlyList<string> changedFiles) =>
-        changedFiles.Any(f => f.Contains('\\')) ? changedFiles.Where(f => !f.Contains('\\')).ToList() : changedFiles;
+    internal static Finding UnderChangedName(Finding finding, IReadOnlyList<string> changedFiles)
+    {
+        if (string.IsNullOrEmpty(finding.File) || changedFiles.Contains(finding.File, StringComparer.OrdinalIgnoreCase))
+            return finding;
+        return GitQuotedPath.SlashFormOf(changedFiles, finding.File) is { } name ? finding with { File = name } : finding;
+    }
 }

@@ -32,6 +32,17 @@ public sealed class AddedLines
     /// so the file at the pull request head ends without a final line break. Files whose new side ends with a line break have no entry.
     /// </summary>
     public Dictionary<string, int> NoFinalNewline { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The added lines of <paramref name="path"/>, or else of the one file whose name holds a backslash and reads as <paramref name="path"/> with
+    /// backslashes as <c>/</c> (<see cref="GitQuotedPath.SlashFormOf"/>), for a path from a source that reads a backslash as <c>/</c>, such as a SARIF location.
+    /// </summary>
+    public List<ScanLine>? UnderNameOrSlashForm(string path)
+    {
+        if (ByFile.TryGetValue(path, out var lines))
+            return lines;
+        return GitQuotedPath.SlashFormOf(ByFile.Keys, path) is { } name ? ByFile[name] : null;
+    }
 }
 
 /// <summary>
