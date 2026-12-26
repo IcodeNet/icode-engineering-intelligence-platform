@@ -900,7 +900,8 @@ public class AiInventoryTests : IDisposable
     [Fact]
     public void ModelNames_AreNotRead_OnALineLongerThanTheCap_AndTheLinesAreCounted()
     {
-        static string Padded(string start, int length) => start + new string(' ', length - start.Length);
+        // Padded with a character that is not white space, as a line that is long only because of white space at its end is read whole.
+        static string Padded(string start, int length) => start + new string(';', length - start.Length);
         var limits = new AnalysisLimits();
         var diff = NewFile("src/fits.py", Padded("MODEL = \"gpt-4o\"", AiInventoryPatterns.MaxModelLineLength))
             + NewFile("src/long.py", Padded("MODEL = \"gpt-4o\"", AiInventoryPatterns.MaxModelLineLength + 1), Padded("import openai  # gpt-4o", 10_000))
@@ -1026,6 +1027,23 @@ public class AiInventoryTests : IDisposable
         var findings = Run(NewFile("requirements.txt", "openai" + new string(' ', 10_000))
             + NewFile("pyproject.toml", "[tool.ruff]" + new string(' ', 10_000), "\"anthropic>=0.40\","));
         Assert.Contains("AI provider SDK or package: OpenAI", Assert.Single(findings).Message);
+    }
+
+    // Model names are read on a line that is long only because of white space at its end, as LinePattern reads SDK imports and packages on it, and
+    // such a line is not counted as long; a line that is still too long once that white space is dropped is counted and not read for model names.
+    [Fact]
+    public void LongLines_ReadModelNames_WhenLongOnlyBecauseOfSpacesAtTheEnd()
+    {
+        var limits = new AnalysisLimits();
+        var findings = new AiInventorySkill().Evaluate(Context(
+            NewFile("src/spaces.py", "MODEL = \"gpt-4o\"" + new string(' ', 10_000))
+            + NewFile("src/long.py", "MODEL = \"gpt-4o\"" + new string(';', AiInventoryPatterns.MaxModelLineLength) + new string(' ', 10_000)),
+            limits: limits));
+        Assert.Contains("model names: gpt-4o", Assert.Single(findings).Message);
+        Assert.Equal("src/spaces.py", findings[0].File);
+        var limit = Assert.Single(limits.Snapshot());
+        Assert.Equal(1, limit.Count);
+        Assert.StartsWith("1 line(s) in src/long.py are longer than 4,096 characters", limit.Detail);
     }
 
     // A try reads at most MaxModelLineLength characters, and a match that reaches the cut is dropped: here the cut falls straight after the longest

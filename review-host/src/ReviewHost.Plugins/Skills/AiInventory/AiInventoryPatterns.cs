@@ -65,7 +65,8 @@ internal static class AiInventoryPatterns
 
     /// <summary>
     /// The longest line read for model names. A longer line, such as a minified bundle, is not read for them and is counted in
-    /// <see cref="Scanner.LongLines"/>, so the work per line stays small and a model name pattern cannot come near <see cref="MatchTimeout"/>.
+    /// <see cref="Scanner.LongLines"/>, so the work per line stays small and a model name pattern cannot come near <see cref="MatchTimeout"/>. The
+    /// length is checked after the white space at the end of the line is dropped (<see cref="ReadWhole"/>), as it is for <see cref="LinePattern"/>.
     /// </summary>
     public const int MaxModelLineLength = 4096;
 
@@ -144,6 +145,10 @@ internal static class AiInventoryPatterns
         Options, atLineStart: true);
 
     // .NET: <PackageReference Include="X" />, <PackageVersion Include="X" />, <package id="X" /> (packages.config).
+    // The pattern ignores letter case by .NET's regex rules, which also match the Kelvin sign (U+212A, a look-alike of K) for k, while on a long line
+    // the start text "<package" is found by an ordinal search that ignores case, which does not. So <pac\u212Aage id="X" /> is read on a short line
+    // but not past the start of a long one. No build tool writes such an element, so the gap is noted and left: changing the regex would change what
+    // short lines give.
     private static readonly LinePattern DotNetPackage = new(
         @"<(?:PackageReference|PackageVersion|package)\b[^>]{0,500}?\b(?:Include|Update|id)\s*=\s*""(?<m>[A-Za-z0-9_.\-]{1,200})""",
         Options | RegexOptions.IgnoreCase, atLineStart: false, "<package");
@@ -408,7 +413,7 @@ internal static class AiInventoryPatterns
     /// project file on one line, the pattern is tried only at the places where a fast text search (<c>IndexOf</c>) finds a start text, or at the start of
     /// the line, at most <see cref="MaxTriesPerLongLine"/> places, and each try reads at most the next <see cref="MaxModelLineLength"/> characters (and
     /// the one before, so a word boundary is seen). A match that runs to the cut end of what a try reads is dropped, as the text after the cut could
-    /// change it. So the work of one pattern on one line is bounded however long the line is: on a 270,000-character line of repeated
+    /// change it; this also drops a genuine match that happens to end exactly at the cut, as the try cannot tell the two apart. So the work of one pattern on one line is bounded however long the line is: on a 270,000-character line of repeated
     /// <c>&lt;PackageReference Include="</c> the pattern alone tries every place and comes near its time limit.
     /// </summary>
     internal sealed class LinePattern
@@ -436,15 +441,6 @@ internal static class AiInventoryPatterns
             ReadWhole(text, out var line) ? _whole.Match(line) : Tries(line).FirstOrDefault() ?? System.Text.RegularExpressions.Match.Empty;
 
         public IEnumerable<Match> Matches(string text) => ReadWhole(text, out var line) ? _whole.Matches(line) : Tries(line);
-
-        // True for a line read whole: one of up to MaxModelLineLength characters, or one that is no longer once the white space at its end is dropped.
-        // No pattern finds anything in white space at the end of a line, so dropping it changes no package or module found, and a line that is long
-        // only because of spaces at its end is read as before.
-        private static bool ReadWhole(string text, out string line)
-        {
-            line = text.Length <= MaxModelLineLength ? text : text.TrimEnd();
-            return line.Length <= MaxModelLineLength;
-        }
 
         // The matches of a long line, one try at each place a match can start, from the start of the line on; a match ends the places it covers.
         private IEnumerable<Match> Tries(string text)
@@ -483,7 +479,8 @@ internal static class AiInventoryPatterns
             return first;
         }
 
-        // One try: the pattern at `start` only, on at most MaxModelLineLength characters from there and the one character before it.
+        // One try: the pattern at `start` only, on at most MaxModelLineLength characters from there and the one character before it. A match that
+        // ends at the cut is dropped, a genuine one too, as what follows the cut could change it.
         private Match? TryAt(string text, int start)
         {
             var begin = Math.Max(0, start - 1);
@@ -492,6 +489,19 @@ internal static class AiInventoryPatterns
             var cut = begin + length < text.Length;
             return match.Success && !(cut && match.Index + match.Length == length) ? match : null;
         }
+    }
+
+    /// <summary>
+    /// True for a line read whole, for model names and by <see cref="LinePattern"/>: one of up to <see cref="MaxModelLineLength"/> characters, or one
+    /// that is no longer once the white space at its end is dropped; <paramref name="line"/> is the line to read. A line that is long only because of
+    /// spaces at its end is read as a short one is. Dropping them seldom changes what is found, but it can: a pattern that limits the end of a line,
+    /// such as <c>TomlHeader</c> with its comment of at most 2,000 characters, matches a header followed by a comment and a long run of spaces once
+    /// the spaces are gone, where it would not on the line as written.
+    /// </summary>
+    internal static bool ReadWhole(string text, out string line)
+    {
+        line = text.Length <= MaxModelLineLength ? text : text.TrimEnd();
+        return line.Length <= MaxModelLineLength;
     }
 
     /// <summary>Reads lines with the pack and counts the lines on which a pattern ran past its time limit. One scan owns one scanner, so the count needs no lock.</summary>
@@ -792,16 +802,17 @@ internal static class AiInventoryPatterns
             _ => 0,
         };
 
-        // The model names on a line, or none on a line longer than MaxModelLineLength, which is counted instead of read.
+        // The model names on a line, or none on a line longer than MaxModelLineLength once the white space at its end is dropped (ReadWhole), which
+        // is counted instead of read. A model name never ends in white space, so dropping it changes no name found.
         private List<string> Models(string text, string? file)
         {
             var found = new List<string>();
-            if (text.Length > MaxModelLineLength)
+            if (!ReadWhole(text, out var line))
             {
                 CountLongLine(file);
                 return found;
             }
-            foreach (var model in Safe(() => Values(ModelName.Matches(text), "model"), []))
+            foreach (var model in Safe(() => Values(ModelName.Matches(line), "model"), []))
             {
                 var name = model.TrimEnd('.');
                 if (name.Length > MaxModelNameLength)
