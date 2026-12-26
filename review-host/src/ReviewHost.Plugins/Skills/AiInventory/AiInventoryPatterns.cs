@@ -145,7 +145,7 @@ internal static class AiInventoryPatterns
         Options, atLineStart: true);
 
     // .NET: <PackageReference Include="X" />, <PackageVersion Include="X" />, <package id="X" /> (packages.config).
-    // The pattern ignores letter case by .NET's regex rules, which also match the Kelvin sign (U+212A, a look-alike of K) for k, while on a long line
+    // The pattern ignores letter case by .NET's regex rules, which also match a Kelvin sign (U+212A, a look-alike of K) in place of the k of <package, while on a long line
     // the start text "<package" is found by an ordinal search that ignores case, which does not. So <pac\u212Aage id="X" /> is read on a short line
     // but not past the start of a long one. No build tool writes such an element, so the gap is noted and left: changing the regex would change what
     // short lines give.
@@ -434,26 +434,30 @@ internal static class AiInventoryPatterns
             _comparison = options.HasFlag(RegexOptions.IgnoreCase) ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         }
 
-        public bool IsMatch(string text) => ReadWhole(text, out var line) ? _whole.IsMatch(line) : Tries(line).Any();
+        public bool IsMatch(string text) => ReadWhole(text, out var line, out var length) ? _whole.IsMatch(line) : Tries(line, length).Any();
 
         /// <summary>The first match. On a long line, group indexes count from the start of what the try read, which is the start of the line for a pattern tried only there.</summary>
         public Match Match(string text) =>
-            ReadWhole(text, out var line) ? _whole.Match(line) : Tries(line).FirstOrDefault() ?? System.Text.RegularExpressions.Match.Empty;
+            ReadWhole(text, out var line, out var length)
+                ? _whole.Match(line)
+                : Tries(line, length).FirstOrDefault() ?? System.Text.RegularExpressions.Match.Empty;
 
-        public IEnumerable<Match> Matches(string text) => ReadWhole(text, out var line) ? _whole.Matches(line) : Tries(line);
+        public IEnumerable<Match> Matches(string text) =>
+            ReadWhole(text, out var line, out var length) ? _whole.Matches(line) : Tries(line, length);
 
         // The matches of a long line, one try at each place a match can start, from the start of the line on; a match ends the places it covers.
-        private IEnumerable<Match> Tries(string text)
+        // Only the first `length` characters are read: the line without the white space at its end, as ReadWhole measured it.
+        private IEnumerable<Match> Tries(string text, int length)
         {
             var next = new int[_starts.Length];
             Array.Fill(next, NotSearched);
             var from = 0;
             for (var tries = 0; tries < MaxTriesPerLongLine; tries++)
             {
-                var start = NextStart(text, from, next);
+                var start = NextStart(text, length, from, next);
                 if (start < 0)
                     yield break;
-                var match = TryAt(text, start);
+                var match = TryAt(text, length, start);
                 if (match is not null)
                     yield return match;
                 from = start + Math.Max(1, match?.Length ?? 0);
@@ -464,7 +468,7 @@ internal static class AiInventoryPatterns
 
         // The first place at or after `from` where a match can start, or -1. `next` keeps where each start text was last found (-1 for nowhere after),
         // so each text is searched for again only once the place found is passed, and the line is read about once per start text.
-        private int NextStart(string text, int from, int[] next)
+        private int NextStart(string text, int length, int from, int[] next)
         {
             if (_atLineStart && from == 0)
                 return 0;
@@ -472,7 +476,7 @@ internal static class AiInventoryPatterns
             for (var i = 0; i < _starts.Length; i++)
             {
                 if (next[i] != -1 && next[i] < from)
-                    next[i] = text.IndexOf(_starts[i], from, _comparison);
+                    next[i] = from < length ? text.IndexOf(_starts[i], from, length - from, _comparison) : -1;
                 if (next[i] >= 0 && (first < 0 || next[i] < first))
                     first = next[i];
             }
@@ -480,13 +484,14 @@ internal static class AiInventoryPatterns
         }
 
         // One try: the pattern at `start` only, on at most MaxModelLineLength characters from there and the one character before it. A match that
-        // ends at the cut is dropped, a genuine one too, as what follows the cut could change it.
-        private Match? TryAt(string text, int start)
+        // ends at the cut is dropped, a genuine one too, as what follows the cut could change it. `end` is where the line's text ends (white space at its
+        // end left out), so the white space is never read and a match that ends where the text ends is not at a cut.
+        private Match? TryAt(string text, int end, int start)
         {
             var begin = Math.Max(0, start - 1);
-            var length = Math.Min(text.Length - begin, start - begin + MaxModelLineLength);
+            var length = Math.Min(end - begin, start - begin + MaxModelLineLength);
             var match = _here.Match(text.Substring(begin, length), start - begin);
-            var cut = begin + length < text.Length;
+            var cut = begin + length < end;
             return match.Success && !(cut && match.Index + match.Length == length) ? match : null;
         }
     }
@@ -496,12 +501,22 @@ internal static class AiInventoryPatterns
     /// that is no longer once the white space at its end is dropped; <paramref name="line"/> is the line to read. A line that is long only because of
     /// spaces at its end is read as a short one is. Dropping them seldom changes what is found, but it can: a pattern that limits the end of a line,
     /// such as <c>TomlHeader</c> with its comment of at most 2,000 characters, matches a header followed by a comment and a long run of spaces once
-    /// the spaces are gone, where it would not on the line as written.
+    /// the spaces are gone, where it would not on the line as written. <paramref name="length"/> is the length of the line without that white space.
+    /// The white space is measured before anything is copied, so a line that is still too long once it is dropped is not copied:
+    /// <paramref name="line"/> is then <paramref name="text"/> itself, and only its first <paramref name="length"/> characters are read.
     /// </summary>
-    internal static bool ReadWhole(string text, out string line)
+    internal static bool ReadWhole(string text, out string line, out int length)
     {
-        line = text.Length <= MaxModelLineLength ? text : text.TrimEnd();
-        return line.Length <= MaxModelLineLength;
+        line = text;
+        length = text.Length;
+        if (length <= MaxModelLineLength)
+            return true;
+        while (length > 0 && char.IsWhiteSpace(text[length - 1]))
+            length--;
+        if (length > MaxModelLineLength)
+            return false;
+        line = text[..length];
+        return true;
     }
 
     /// <summary>Reads lines with the pack and counts the lines on which a pattern ran past its time limit. One scan owns one scanner, so the count needs no lock.</summary>
@@ -807,7 +822,7 @@ internal static class AiInventoryPatterns
         private List<string> Models(string text, string? file)
         {
             var found = new List<string>();
-            if (!ReadWhole(text, out var line))
+            if (!ReadWhole(text, out var line, out _))
             {
                 CountLongLine(file);
                 return found;

@@ -85,7 +85,8 @@ public static class DependencyLockfiles
     /// <summary>
     /// Longest requirement read when its continued lines are joined, options included, before the options are cut off. It also caps the text
     /// gathered from a Poetry or uv <c>source</c> inline table that runs over several lines: a table longer than this is not read for an
-    /// <c>editable</c> or <c>virtual</c> key, so its package is checked like any other.
+    /// <c>editable</c> or <c>virtual</c> key, so its package is checked like any other. The limit counts characters, not bytes: 262,144 characters,
+    /// about 256 KiB of plain ASCII text.
     /// </summary>
     public const int MaxJoinedLength = 256 * 1024;
 
