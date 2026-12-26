@@ -26,7 +26,8 @@ public static class FingerprintHelper
         if (!string.IsNullOrEmpty(finding.Fingerprint))
             return finding.Fingerprint;
 
-        var normalizedFile = (finding.File ?? "").Replace('\\', '/');
+        // The path as written: a backslash is part of a file name from git, and a SARIF location is turned into forward slashes when it is read.
+        var normalizedFile = finding.File ?? "";
         var line = finding.Line.HasValue ? finding.Line.Value.ToString() : "";
         var stableMessage = StabilizeMessage(finding.Message, 100);
 
@@ -77,7 +78,7 @@ public static class FingerprintHelper
         foreach (var i in order)
         {
             var f = findings[i];
-            var file = (f.File ?? "").Replace('\\', '/');
+            var file = f.File ?? "";
             var textHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(NormaliseText(f.Message)))).ToLowerInvariant();
             var key = $"{f.Rule}:{file}:{textHash}";
             seen.TryGetValue(key, out var occurrence);

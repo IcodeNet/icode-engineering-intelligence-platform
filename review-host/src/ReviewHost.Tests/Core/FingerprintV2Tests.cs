@@ -45,9 +45,9 @@ public class FingerprintV2Tests
     }
 
     [Fact]
-    public void V2_NormalisesPathSeparators()
+    public void V2_KeepsABackslash_AsPartOfTheName()
     {
-        Assert.Equal(V2(Make(file: "src/a/b.ts")), V2(Make(file: "src\\a\\b.ts")));
+        Assert.NotEqual(V2(Make(file: "src/a/b.ts")), V2(Make(file: "src\\a\\b.ts")));
     }
 
     [Fact]

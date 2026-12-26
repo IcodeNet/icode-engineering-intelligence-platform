@@ -789,4 +789,19 @@ public class CustomRulesSkillTests : IDisposable
         Assert.Equal(new[] { 2, 12 }, findings.Select(f => f.Fix!.StartLine).ToArray());
         Assert.Equal(new[] { "let first = 1;", "let second = 2;" }, findings.Select(f => f.Fix!.ReplacementText).ToArray());
     }
+
+    // A backslash is part of a name from git: src\x.ts is not excluded by src/** and its added lines are never taken for those of src/x.ts.
+    [Fact]
+    public void ABackslashName_IsItsOwnFile_ForScopeAndAddedLines()
+    {
+        var diff = Diff(
+            "diff --git \"a/src\\\\x.ts\" \"b/src\\\\x.ts\"", "new file mode 100644", "--- /dev/null", "+++ \"b/src\\\\x.ts\"", "@@ -0,0 +1 @@", "+console.log('backslash');",
+            "diff --git a/src/x.ts b/src/x.ts", "--- a/src/x.ts", "+++ b/src/x.ts", "@@ -1 +1,2 @@", " keep", "+const clean = 1;");
+
+        var findings = Run(Rule("no-console", "console\\.log", "      exclude: ['src/**']\n"), diff, ["src\\x.ts", "src/x.ts"]);
+
+        var f = Assert.Single(findings);
+        Assert.Equal("src\\x.ts", f.File);
+        Assert.Equal(1, f.Line);
+    }
 }

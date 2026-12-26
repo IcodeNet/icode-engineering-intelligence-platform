@@ -213,12 +213,12 @@ public static class PrScopeCheck
 
     private static bool IsInScope(List<Regex> globs, string path)
     {
-        var text = path.Replace('\\', '/');
+        // The path as git writes it: a backslash is part of a name, so src\x.js is not in the scope of src/**.
         foreach (var glob in globs)
         {
             try
             {
-                if (glob.IsMatch(text))
+                if (glob.IsMatch(path))
                     return true;
             }
             catch (RegexMatchTimeoutException)

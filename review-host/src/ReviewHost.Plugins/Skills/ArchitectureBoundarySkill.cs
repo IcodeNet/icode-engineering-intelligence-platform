@@ -272,9 +272,8 @@ public sealed class ArchitectureBoundarySkill : IReviewSkill
         {
             if (!_hasDiff)
                 return null;
-            var path = file.Replace('\\', '/');
-            while (path.StartsWith("./", System.StringComparison.Ordinal))
-                path = path[2..];
+            // Keyed as the diff reader keys it, so the added lines of src\x.js are never taken for those of src/x.js.
+            var path = GitQuotedPath.Normalise(file);
             if (_added.UnparsedFiles.Contains(path))
                 return null;
             if (_added.ByFile.TryGetValue(path, out var lines))

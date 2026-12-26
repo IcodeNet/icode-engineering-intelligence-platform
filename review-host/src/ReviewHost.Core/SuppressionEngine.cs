@@ -214,53 +214,59 @@ public static class SuppressionEngine
         string repoRoot, IReadOnlyList<string> changedFiles, SafeReadSkips? skips = null)
     {
         var result = new InlineSuppressionMap();
-
         foreach (var relPath in changedFiles)
         {
             var read = SafeFileReader.ReadLines(repoRoot, relPath);
             skips?.Record(read.Status, relPath);
-
-            var fileSuppressions = new Dictionary<int, HashSet<string>>();
-            var wholeFile = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var line in read.Lines)
-            {
-                var matches = InlineMarkerPattern.Matches(line.Text);
-                foreach (Match m in matches)
-                {
-                    var ruleId = m.Groups[1].Value.Trim();
-                    var lineNumber = line.Number; // 1-based
-
-                    // Suppress on this line
-                    AddSuppression(fileSuppressions, lineNumber, ruleId);
-                    // Also suppress the line below (marker can be on the line above)
-                    AddSuppression(fileSuppressions, lineNumber + 1, ruleId);
-                }
-
-                if (line.Number <= FileMarkerWindowLines)
-                {
-                    foreach (Match m in FileMarkerPattern.Matches(line.Text))
-                    {
-                        var ids = ParseFileMarkerRules(m.Groups["rules"].Value, out var dropped);
-                        foreach (var id in ids)
-                        {
-                            if (string.Equals(id, SecretScanRule, StringComparison.OrdinalIgnoreCase))
-                                result.SecretScanEntries++;
-                            else
-                                wholeFile.Add(id);
-                        }
-                        result.DroppedEntries += dropped;
-                    }
-                }
-            }
-
-            var normalized = relPath.Replace('\\', '/');
-            if (fileSuppressions.Count > 0)
-                result.Lines[normalized] = fileSuppressions;
-            if (wholeFile.Count > 0)
-                result.Files[normalized] = wholeFile;
+            ReadMarkers(result, relPath, read.Lines);
         }
-
         return result;
+    }
+
+    // Adds the markers of one file to the map. Keyed by the path as git writes it: a backslash is part of a name, so a marker in src\x.js never
+    // applies to src/x.js.
+    private static void ReadMarkers(InlineSuppressionMap result, string relPath, IEnumerable<SafeLine> lines)
+    {
+        var fileSuppressions = new Dictionary<int, HashSet<string>>();
+        var wholeFile = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var line in lines)
+        {
+            AddLineMarkers(fileSuppressions, line);
+            if (line.Number <= FileMarkerWindowLines)
+                AddFileMarkers(result, wholeFile, line.Text);
+        }
+        if (fileSuppressions.Count > 0)
+            result.Lines[relPath] = fileSuppressions;
+        if (wholeFile.Count > 0)
+            result.Files[relPath] = wholeFile;
+    }
+
+    // A marker on line N suppresses its rule on line N and on the line below (the marker can be on the line above).
+    private static void AddLineMarkers(Dictionary<int, HashSet<string>> fileSuppressions, SafeLine line)
+    {
+        foreach (Match m in InlineMarkerPattern.Matches(line.Text))
+        {
+            var ruleId = m.Groups[1].Value.Trim();
+            AddSuppression(fileSuppressions, line.Number, ruleId);
+            AddSuppression(fileSuppressions, line.Number + 1, ruleId);
+        }
+    }
+
+    // The rules of the file markers on one line; SecretScan entries and invalid entries are counted, not added.
+    private static void AddFileMarkers(InlineSuppressionMap result, HashSet<string> wholeFile, string text)
+    {
+        foreach (Match m in FileMarkerPattern.Matches(text))
+        {
+            var ids = ParseFileMarkerRules(m.Groups["rules"].Value, out var dropped);
+            foreach (var id in ids)
+            {
+                if (string.Equals(id, SecretScanRule, StringComparison.OrdinalIgnoreCase))
+                    result.SecretScanEntries++;
+                else
+                    wholeFile.Add(id);
+            }
+            result.DroppedEntries += dropped;
+        }
     }
 
     /// <summary>
@@ -307,8 +313,7 @@ public static class SuppressionEngine
         if (!f.Line.HasValue || string.IsNullOrEmpty(f.File))
             return false;
 
-        var normalizedFile = f.File.Replace('\\', '/');
-        if (!inlineSuppressions.TryGetValue(normalizedFile, out var lineMap))
+        if (!inlineSuppressions.TryGetValue(f.File, out var lineMap))
             return false;
 
         if (!lineMap.TryGetValue(f.Line.Value, out var rules))
@@ -335,7 +340,7 @@ public static class SuppressionEngine
         if (string.IsNullOrEmpty(f.File) || SecretFindings.IsSecret(f))
             return false;
 
-        if (!fileSuppressions.TryGetValue(f.File.Replace('\\', '/'), out var rules) || !rules.Contains(f.Rule))
+        if (!fileSuppressions.TryGetValue(f.File, out var rules) || !rules.Contains(f.Rule))
             return false;
 
         matchedRule = f.Rule;
@@ -350,7 +355,7 @@ public static class SuppressionEngine
     private static bool NamesSecretFindingRule(Finding f, Dictionary<string, HashSet<string>> fileSuppressions) =>
         !string.IsNullOrEmpty(f.File)
         && SecretFindings.IsSecret(f)
-        && fileSuppressions.TryGetValue(f.File.Replace('\\', '/'), out var rules)
+        && fileSuppressions.TryGetValue(f.File, out var rules)
         && rules.Contains(f.Rule);
 
     private static bool PolicyMatches(PolicySuppression suppression, Finding finding)
@@ -359,13 +364,9 @@ public static class SuppressionEngine
         if (suppression.Rule != "*" && !string.Equals(suppression.Rule, finding.Rule, StringComparison.OrdinalIgnoreCase))
             return false;
 
-        // File glob is optional; if present, finding file must match
-        if (!string.IsNullOrWhiteSpace(suppression.FileGlob))
-        {
-            var normalizedFile = finding.File.Replace('\\', '/');
-            if (!GlobMatches(suppression.FileGlob, normalizedFile))
-                return false;
-        }
+        // File glob is optional; if present, the finding's file must match it as written (a backslash is part of a name, not a folder separator).
+        if (!string.IsNullOrWhiteSpace(suppression.FileGlob) && !GlobMatches(suppression.FileGlob, finding.File))
+            return false;
 
         return true;
     }
@@ -373,7 +374,8 @@ public static class SuppressionEngine
     /// <summary>
     /// Glob matching shared with custom rules (<see cref="CustomRuleGlob"/>): <c>**</c> matches any number of path segments,
     /// <c>**/</c> also matches none, <c>*</c> and <c>?</c> stay inside one segment, a leading <c>./</c> is ignored,
-    /// and matching is case-insensitive over the whole path.
+    /// and matching is case-insensitive over the whole path. The path is matched as git writes it (<see cref="CustomRuleGlob.MatchesGitPath"/>):
+    /// only <c>/</c> separates folders, so <c>test\fixtures\leak.js</c> is not under <c>test/fixtures/**</c>.
     /// </summary>
-    public static bool GlobMatches(string pattern, string path) => CustomRuleGlob.Matches(pattern, path);
+    public static bool GlobMatches(string pattern, string path) => CustomRuleGlob.MatchesGitPath(pattern, path);
 }

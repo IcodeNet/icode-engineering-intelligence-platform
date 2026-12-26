@@ -278,11 +278,6 @@ public sealed class CustomRulesSkill : IReviewSkill
         Confidence = 0.9
     };
 
-    private static string NormalisePath(string path)
-    {
-        var p = path.Trim().Replace('\\', '/');
-        while (p.StartsWith("./", StringComparison.Ordinal))
-            p = p[2..];
-        return p;
-    }
+    // The path as git writes it, keyed as the diff reader keys it (GitQuotedPath.Normalise): a backslash or a trailing space is part of the name.
+    private static string NormalisePath(string path) => GitQuotedPath.Normalise(path);
 }

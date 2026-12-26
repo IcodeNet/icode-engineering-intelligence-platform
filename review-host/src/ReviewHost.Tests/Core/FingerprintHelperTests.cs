@@ -61,12 +61,13 @@ public class FingerprintHelperTests
     }
 
     [Fact]
-    public void Compute_NormalizesBackslashes()
+    public void Compute_KeepsABackslash_AsPartOfTheName()
     {
+        // Git separates folders with / only, so src\app.ts is another file than src/app.ts, and a baselined finding on one never hides the other.
         var f1 = MakeFinding(file: "src/app.ts");
         var f2 = MakeFinding(file: "src\\app.ts");
 
-        Assert.Equal(FingerprintHelper.Compute(f1), FingerprintHelper.Compute(f2));
+        Assert.NotEqual(FingerprintHelper.Compute(f1), FingerprintHelper.Compute(f2));
     }
 
     [Fact]
