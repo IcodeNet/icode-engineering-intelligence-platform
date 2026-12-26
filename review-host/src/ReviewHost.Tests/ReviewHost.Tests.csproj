@@ -23,6 +23,9 @@
     <None Include="..\..\policy\policy.yml" Link="policy\policy.yml" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\policy\policy.schema.json" Link="policy\policy.schema.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\schemas\*.schema.json" Link="schemas\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\policy\auto-fix-eligibility.json" Link="policy\auto-fix-eligibility.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\docs\wiki\Auto-fix-eligibility.md" Link="docs\wiki\Auto-fix-eligibility.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\.github\scripts\eip-rule-explanations.json" Link="catalogue\eip-rule-explanations.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,0 +1,79 @@
+{
+  "schemaVersion": "1.0",
+  "kind": "eip-auto-fix-eligibility",
+  "description": "The findings an automatic fixer may take from EIP, written as data so that a host can read it later. A finding is eligible only when every condition holds; anything not allowed here goes to a person. EIP has no automatic fixer today, and nothing reads this file at run time yet. The rule in plain English, with the reason for each line: docs/wiki/Auto-fix-eligibility.md. Widen it only on evidence.",
+  "severity": {
+    "allowed": ["Info", "Minor"],
+    "requiresFileAndLine": true
+  },
+  "rules": {
+    "match": "A finding's Id in findings.json must be one of allowedRuleIds. Every other id is refused, whether or not a denied family names it.",
+    "allowedRuleIds": [
+      "PrHygiene-TitleTooShort",
+      "PrHygiene-TitlePattern",
+      "PrHygiene-DescriptionEmpty",
+      "PrHygiene-DescriptionTooShort",
+      "PrHygiene-DescriptionMissingLine",
+      "PrHygiene-DescriptionSectionEmpty",
+      "PrHygiene-DescriptionPlaceholder"
+    ],
+    "deniedFamilies": [
+      { "name": "security", "prefixes": ["ActionPinning"], "categories": ["Security"] },
+      { "name": "secrets", "prefixes": ["SecretScan"], "categories": [] },
+      { "name": "licence", "prefixes": ["DependencyReview-DeniedLicence", "DependencyReview-LicenceNotAllowed", "DependencyReview-UnknownLicence"], "categories": [] },
+      { "name": "dependency", "prefixes": ["DependencyReview"], "categories": [] },
+      { "name": "architecture", "prefixes": ["ArchitectureBoundary", "CrossRepo"], "categories": ["Architecture"] },
+      { "name": "ai-inventory", "prefixes": ["AiInventory"], "categories": [] },
+      { "name": "policy", "prefixes": ["EIP-Config", "EIP-Policy-Lock", "Templates"], "categories": [] },
+      { "name": "ingested", "prefixes": ["SarifIngest-"], "categories": [] },
+      { "name": "ai-review", "prefixes": ["AICodeReview-", "AI-"], "categories": [] },
+      { "name": "custom", "prefixes": ["Custom-"], "categories": ["CustomRule"] }
+    ]
+  },
+  "paths": {
+    "match": "Paths are repository-relative, compared with forward slashes and in any letter case. A glob uses ** for any number of folders and * for any characters within one name.",
+    "deniedGlobs": [
+      "**/*.g.cs",
+      "**/*.g.i.cs",
+      "**/*.designer.cs",
+      "**/*.generated.*",
+      "**/*.min.js",
+      "**/*.min.css",
+      "**/*_pb2.py",
+      "**/*.pb.go",
+      "**/package-lock.json",
+      "**/npm-shrinkwrap.json",
+      "**/yarn.lock",
+      "**/pnpm-lock.yaml",
+      "**/packages.lock.json",
+      "**/poetry.lock",
+      "**/uv.lock",
+      "**/Pipfile.lock",
+      "**/Cargo.lock",
+      "**/Gemfile.lock",
+      "**/composer.lock",
+      "**/go.sum",
+      "**/*.lock"
+    ],
+    "deniedSegments": [
+      "node_modules",
+      "vendor",
+      "generated",
+      "migrations",
+      ".github"
+    ],
+    "peopleOnlySegmentContains": [
+      "auth",
+      "security",
+      "crypto",
+      "secrets"
+    ]
+  },
+  "fixer": {
+    "testerIsNotFixer": true,
+    "isolatedCopy": true,
+    "buildMustPass": true,
+    "testsMustPass": true,
+    "autoMerge": false
+  }
+}
