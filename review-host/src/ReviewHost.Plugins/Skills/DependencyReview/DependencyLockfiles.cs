@@ -33,8 +33,18 @@ public enum LockfileKind
     UvLock,
 }
 
-/// <summary>One package entry of a lockfile: its name as written, its version, the licence the lockfile gives (null when it gives none) and its 1-based line, when known.</summary>
-public sealed record LockedPackage(string Name, string Version, string? Licence, int? Line);
+/// <summary>
+/// One package entry of a lockfile: its name as written, its version, the licence the lockfile gives (null when it gives none) and its 1-based line,
+/// when known. <see cref="Licence"/> is the licence as one text, for messages; <see cref="Licences"/> holds the parts that are each checked.
+/// </summary>
+public sealed record LockedPackage(string Name, string Version, string? Licence, int? Line)
+{
+    /// <summary>
+    /// Each licence the entry gives, checked one by one against the policy, so the worst of them counts. One item (the whole expression) for a
+    /// single <c>license</c> text, one per entry for npm's old list form, and none when the entry gives no licence.
+    /// </summary>
+    public IReadOnlyList<string> Licences { get; init; } = Licence == null ? [] : [Licence];
+}
 
 /// <summary>
 /// The packages read from one lockfile, or the reason it could not be read. <see cref="Truncated"/> is true when the package cap was reached, and
@@ -88,9 +98,6 @@ public static class DependencyLockfiles
 
     // A quoted TOML string, removed before an inline table's keys are read so that text inside a value cannot look like a key.
     private static readonly Regex TomlQuoted = new(@"""(?:[^""\\]|\\.)*""|'[^']*'", RegexOptions.CultureInvariant, RegexTimeout);
-
-    // The editable or virtual key of a uv source inline table, such as { editable = "." }.
-    private static readonly Regex LocalSourceKey = new(@"(?:^|[{,])\s*(?:editable|virtual)\s*=", RegexOptions.CultureInvariant, RegexTimeout);
 
     /// <summary>The kind of lockfile at <paramref name="path"/> (repository-relative), or null when the file is not one the review reads.</summary>
     public static LockfileKind? KindOf(string path)
@@ -171,7 +178,7 @@ public static class DependencyLockfiles
     /// <summary>
     /// npm: every entry of the <c>packages</c> map whose key holds <c>node_modules/</c> (the name is the part after the last one, so a nested copy
     /// counts under its own name). The root entry (<c>""</c>), workspace folders and links (<c>"link": true</c>) are the project's own code, not packages.
-    /// <c>license</c> is read when it is text, or the <c>type</c> of an old-style licence object.
+    /// The licence is read as <see cref="NpmLicence"/> says.
     /// </summary>
     private static LockfileRead ReadNpm(string text)
     {
@@ -195,20 +202,57 @@ public static class DependencyLockfiles
             if (result.Count >= MaxPackagesPerLockfile)
                 return new LockfileRead(result, Truncated: true);
             var version = entry.Value.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
-            result.Add(new LockedPackage(name, version.Length == 0 ? "unknown" : version, NpmLicence(entry.Value), lines.TryGetValue(entry.Name, out var line) ? line : null));
+            var licences = NpmLicences(entry.Value);
+            result.Add(new LockedPackage(name, version.Length == 0 ? "unknown" : version, JoinLicences(licences), lines.TryGetValue(entry.Name, out var line) ? line : null) { Licences = licences });
         }
         return new LockfileRead(result);
     }
 
-    private static string? NpmLicence(JsonElement entry)
+    /// <summary>
+    /// The licences of an npm entry: <c>license</c> when it gives one, otherwise the old <c>licenses</c> property. Each may be text, an old-style object
+    /// whose <c>type</c> is the licence, or a list of either. Each item of a list is kept apart, so each is checked on its own and the worst verdict
+    /// counts: a list of more than one licence is read as all of them applying, and a denied licence in it is never hidden by an allowed one, nor by
+    /// an item that cannot be read (such as <c>UNLICENSED</c> or <c>SEE LICENSE IN LICENSE.md</c>). Items that are neither text nor an object with a
+    /// <c>type</c>, and blank text, are left out, so a blank <c>license</c> falls back to <c>licenses</c>.
+    /// </summary>
+    internal static IReadOnlyList<string> NpmLicences(JsonElement entry)
     {
-        if (!entry.TryGetProperty("license", out var licence))
-            return null;
-        if (licence.ValueKind == JsonValueKind.String)
-            return licence.GetString();
-        if (licence.ValueKind == JsonValueKind.Object && licence.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String)
-            return type.GetString();
-        return null;
+        foreach (var property in new[] { "license", "licenses" })
+        {
+            if (entry.TryGetProperty(property, out var value) && LicenceValues(value) is { Count: > 0 } licences)
+                return licences;
+        }
+        return [];
+    }
+
+    /// <summary>
+    /// The licence of an npm entry as one text, for messages: the single licence, or the items of a list joined with <c>AND</c> (each in brackets),
+    /// as all of them apply. Null when the entry gives none. The check reads the items one by one (<see cref="NpmLicences"/>), not this text.
+    /// </summary>
+    internal static string? NpmLicence(JsonElement entry) => JoinLicences(NpmLicences(entry));
+
+    private static string? JoinLicences(IReadOnlyList<string> licences) => licences.Count switch
+    {
+        0 => null,
+        1 => licences[0],
+        _ => string.Join(" AND ", licences.Select(p => $"({p})")),
+    };
+
+    private static List<string> LicenceValues(JsonElement value)
+    {
+        var items = value.ValueKind == JsonValueKind.Array ? value.EnumerateArray().Select(LicenceText) : [LicenceText(value)];
+        return items.OfType<string>().Distinct(StringComparer.Ordinal).ToList();
+    }
+
+    // The licence text of a string, or of the "type" of an old-style object, trimmed; null when there is none or it is blank.
+    private static string? LicenceText(JsonElement value)
+    {
+        string? text = null;
+        if (value.ValueKind == JsonValueKind.String)
+            text = value.GetString();
+        else if (value.ValueKind == JsonValueKind.Object && value.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String)
+            text = type.GetString();
+        return string.IsNullOrWhiteSpace(text) ? null : text.Trim();
     }
 
     /// <summary>
@@ -270,7 +314,8 @@ public static class DependencyLockfiles
 
     /// <summary>
     /// pip requirements: one requirement per line (a line ending in <c>\</c> carries on to the next). Comments, blank lines and option lines
-    /// (<c>-r</c>, <c>-e</c>, <c>--hash</c> and the like) are skipped, and so are URLs and local paths, which are not registry packages.
+    /// (<c>-r</c>, <c>-c</c>, <c>-e</c>, <c>--hash</c> and the like) are skipped, and so are URLs, local paths and archive files (see
+    /// <see cref="IsFileRequirement"/>), which are not registry packages. The files that <c>-r</c> and <c>-c</c> name are not followed.
     /// <c>name==1.2.3</c> gives version <c>1.2.3</c>; any other specifier is kept as written (for example <c>&gt;=2.0</c>), and none gives <c>unpinned</c>.
     /// Requirements files carry no licence.
     /// </summary>
@@ -318,7 +363,7 @@ public static class DependencyLockfiles
             if (hash == 0 || (hash > 0 && char.IsWhiteSpace(line[hash - 1])))
                 line = line[..hash];
             line = line.Trim();
-            if (line.Length == 0 || line[0] == '-' || line[0] == '.' || line[0] == '/' || line.Contains("://", StringComparison.Ordinal))
+            if (line.Length == 0 || line[0] == '-' || line[0] == '.' || line[0] == '/' || line.Contains("://", StringComparison.Ordinal) || IsFileRequirement(line))
                 continue;
             var match = Requirement.Match(line);
             if (!match.Success)
@@ -340,6 +385,68 @@ public static class DependencyLockfiles
         return new LockfileRead(result, LongLinesSkipped: skipped);
     }
 
+    // The archive endings that make pip read a requirement as a file to install, not a package name (the same list as pip's).
+    private static readonly string[] ArchiveEndings =
+        [".whl", ".zip", ".tar.gz", ".tgz", ".tar", ".tar.bz2", ".tbz", ".tar.xz", ".txz", ".tlz", ".tar.lz", ".tar.lzma"];
+
+    /// <summary>
+    /// True when a requirement line names a file, not a registry package. Its first word ends at white space or <c>;</c> outside square brackets, so
+    /// <c>acme_http-1.0-py3-none-any.whl[socks, http2]</c> is one word. Without a trailing <c>[extras]</c> part (as pip removes it), the word is a file
+    /// when it holds a <c>/</c> or a <c>\</c> (a path, such as <c>wheels/acme.whl</c> or <c>C:\wheels\acme.whl</c>), starts with a drive letter and a
+    /// colon (<c>C:acme.whl</c>), or ends with an archive ending such as <c>.whl</c> or <c>.tar.gz</c> (a bare file name, such as
+    /// <c>acme_http-1.0-py3-none-any.whl</c>) and nothing after it, before a <c>;</c> marker, holds a version comparison character (<c>=</c>,
+    /// <c>&lt;</c>, <c>&gt;</c>, <c>!</c> or <c>~</c>). pip reads <c>acme.zip ==1.0</c> as the package <c>acme.zip</c> version 1.0, so that line is a
+    /// package. The outcome is the same as pip's, though the rule is not pip's own: pip has no drive-letter test, and it reads a word with <c>/</c> or
+    /// <c>\</c> as a path only when it names a folder or an archive, and rejects the line otherwise. Either way no registry package is installed, so
+    /// none is listed.
+    /// </summary>
+    internal static bool IsFileRequirement(string line)
+    {
+        var end = FirstWordEnd(line);
+        var word = WithoutExtras(line[..end]);
+        if (word.Contains('/') || word.Contains('\\'))
+            return true;
+        if (word.Length >= 2 && char.IsAsciiLetter(word[0]) && word[1] == ':')
+            return true;
+        return ArchiveEndings.Any(ending => word.EndsWith(ending, StringComparison.OrdinalIgnoreCase)) && !HasVersionSpecifier(line[end..]);
+    }
+
+    // The index where the first word of a requirement line ends: the first white space or ";" outside square brackets, or the line's length.
+    private static int FirstWordEnd(string line)
+    {
+        var depth = 0;
+        for (var i = 0; i < line.Length; i++)
+        {
+            var c = line[i];
+            if (c == '[')
+                depth++;
+            else if (c == ']' && depth > 0)
+                depth--;
+            else if (depth == 0 && (char.IsWhiteSpace(c) || c == ';'))
+                return i;
+        }
+        return line.Length;
+    }
+
+    // True when the text after a requirement's first word, up to an environment marker (";"), holds a version comparison character.
+    private static bool HasVersionSpecifier(string rest)
+    {
+        var marker = rest.IndexOf(';');
+        return (marker < 0 ? rest : rest[..marker]).IndexOfAny(['=', '<', '>', '!', '~']) >= 0;
+    }
+
+    // The word without a trailing extras part such as "[extra]" or "[a,b]": a "[" after at least one character, then at least one character
+    // that is not "]", then the closing "]" at the end, as pip strips it. Any other word is returned as it is.
+    private static string WithoutExtras(string word)
+    {
+        if (!word.EndsWith(']'))
+            return word;
+        var open = word.LastIndexOf('[');
+        if (open <= 0 || open >= word.Length - 2 || word.IndexOf(']', open) != word.Length - 1)
+            return word;
+        return word[..open];
+    }
+
     private static string PipVersion(string specifier)
     {
         var compact = specifier.Replace(" ", "", StringComparison.Ordinal);
@@ -354,7 +461,7 @@ public static class DependencyLockfiles
 
     /// <summary>
     /// Poetry and uv: every <c>[[package]]</c> table, with the <c>name</c> and <c>version</c> keys written before its first sub-table. A package
-    /// whose <c>source</c> inline table has an <c>editable</c> or <c>virtual</c> key is the project itself (uv writes one), not a package. Neither format carries a licence.
+    /// whose <c>source</c> inline table has an <c>editable</c> or <c>virtual</c> key (a key of the table itself, see <see cref="InlineTableKeys"/>) is the project itself (uv writes one), not a package. Neither format carries a licence.
     /// </summary>
     private static LockfileRead ReadTomlPackages(string text)
     {
@@ -462,7 +569,7 @@ public static class DependencyLockfiles
                     version = TomlString(value);
                     break;
                 case "source":
-                    local = LocalSourceKey.IsMatch(WithoutComment(TomlQuoted.Replace(value, "\"\"")));
+                    local = InlineTableKeys(value).Any(k => k is "editable" or "virtual");
                     break;
             }
         }
@@ -470,6 +577,101 @@ public static class DependencyLockfiles
             return problem == null ? new LockfileRead(result, Truncated: true) : LockfileRead.Failed(problem);
         return new LockfileRead(result, LongLinesSkipped: skipped);
     }
+
+    /// <summary>
+    /// The top-level keys of a one-line TOML inline table such as <c>{ registry = "https://example.invalid/simple" }</c>, bare or quoted, with the
+    /// quotes removed. Values are stepped over whole (quoted strings, nested tables and arrays), so a word inside a value, such as <c>editable</c> in a
+    /// registry URL, or a key of a nested table, is never a key here. Text that is not an inline table gives no keys.
+    /// </summary>
+    internal static List<string> InlineTableKeys(string value)
+    {
+        var keys = new List<string>();
+        var text = value.Trim();
+        if (text.Length == 0 || text[0] != '{')
+            return keys;
+        var i = SkipSeparators(text, 1);
+        while (i < text.Length && text[i] != '}')
+        {
+            var key = ReadInlineKey(text, ref i);
+            if (key == null)
+                return keys;
+            keys.Add(key);
+            i = SkipSeparators(text, SkipInlineValue(text, i + 1));
+        }
+        return keys;
+    }
+
+    // The index of the first character at or after start that is not white space or a comma.
+    private static int SkipSeparators(string text, int start)
+    {
+        var i = start;
+        while (i < text.Length && (char.IsWhiteSpace(text[i]) || text[i] == ','))
+            i++;
+        return i;
+    }
+
+    // One inline table key that starts at i, up to its "=": bare parts and quoted parts, with the quotes and white space removed. On return i is
+    // at the "=". Null when the text ends first, or a quoted part is not closed.
+    private static string? ReadInlineKey(string text, ref int i)
+    {
+        var key = new StringBuilder();
+        while (i < text.Length && text[i] != '=')
+        {
+            if (text[i] is '"' or '\'')
+            {
+                var close = SkipQuoted(text, i);
+                if (close >= text.Length)
+                    return null;
+                key.Append(text, i + 1, close - i - 1);
+                i = close + 1;
+                continue;
+            }
+            if (!char.IsWhiteSpace(text[i]))
+                key.Append(text[i]);
+            i++;
+        }
+        return i < text.Length ? key.ToString() : null;
+    }
+
+    // The index of the quote that closes the TOML string opening at open, or text.Length when it is not closed. A basic string ("...") steps
+    // over each backslash escape, so an escaped quote does not close it; a literal string ('...') has no escapes.
+    private static int SkipQuoted(string text, int open)
+    {
+        var quote = text[open];
+        var i = open + 1;
+        while (i < text.Length && text[i] != quote)
+            i += text[i] == '\\' && quote == '"' ? 2 : 1;
+        return Math.Min(i, text.Length);
+    }
+
+    // The index just past one TOML value that starts at or after start: a quoted string, a bracketed table or array (nesting followed), or bare
+    // text up to "," or "}". A "#" outside brackets starts a comment, which runs to the end of the text.
+    private static int SkipInlineValue(string text, int start)
+    {
+        var depth = 0;
+        for (var i = start; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (c is '"' or '\'')
+                i = SkipQuoted(text, i);
+            else if (depth == 0 && EndsInlineValue(c))
+                return c == '#' ? text.Length : i;
+            else
+                depth += BracketStep(c);
+        }
+        return text.Length;
+    }
+
+    // True for a character that ends a value written outside brackets: the "," before the next key, the "}" or "]" that closes the table, or a "#".
+    private static bool EndsInlineValue(char c) => c is ',' or '}' or ']' or '#';
+
+    // 1 for a bracket that opens a nested table or array, -1 for one that closes it, 0 for any other character.
+    private static int BracketStep(char c) => c switch
+    {
+        '{' or '[' => 1,
+        '}' or ']' => -1,
+        _ => 0,
+    };
 
     // The open brackets minus the closed ones in a TOML value, with quoted strings and a trailing comment left out.
     private static int BracketDelta(string value)
