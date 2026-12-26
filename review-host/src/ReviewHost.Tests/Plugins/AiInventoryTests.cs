@@ -546,6 +546,13 @@ public class AiInventoryTests : IDisposable
     [InlineData("model: phi-3-medium-128k-instruct", "phi-3-medium-128k-instruct")]
     [InlineData("model: phi-4-mini", "phi-4-mini")]
     [InlineData("model: phi4:14b", "phi4:14b")]
+    [InlineData("m = AutoModel.from_pretrained(\"microsoft/phi-4\")", "phi-4")]
+    [InlineData("id: 'microsoft/Phi-4'", "Phi-4")]
+    [InlineData("uri: azureml://registries/azureml/models/Phi-4/versions/7", "Phi-4")]
+    [InlineData("MODEL=phi-4", "phi-4")]
+    [InlineData("args: --model phi-4", "phi-4")]
+    [InlineData("model: phi-4", "phi-4")]
+    [InlineData("chat_model = phi-3", "phi-3")]
     public void ModelNames(string line, string model)
     {
         var f = Single("config/assistant.yaml", line);
@@ -582,7 +589,9 @@ public class AiInventoryTests : IDisposable
     [InlineData("angle = 2*phi-4")]
     [InlineData("theta = phi-9 + 1")]
     [InlineData("x = phi-3-1")]
-    [InlineData("model: phi-4")]
+    [InlineData("ratio = a/phi-3")]
+    [InlineData("half = 2/phi-4")]
+    [InlineData("w = phi-3 # model")]
     public void ModelName_NearMisses(string line)
     {
         None("config/assistant.yaml", line);

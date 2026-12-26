@@ -169,7 +169,7 @@ internal static class AiInventoryPatterns
         + @"|[Qq]wen(?:\d(?:\.\d)?|-(?i:max|plus|turbo|long|vl|coder|math|audio|omni))" + TagParts
         + @"|[Pp]hi-[3-9]\.\d" + TagParts
         + @"|[Pp]hi-[3-9][-:]" + ModelWordPart + TagParts
-        + @"|(?<=[""'`])[Pp]hi-[3-9]" + TagParts
+        + @"|(?<=[""'`]|(?i:microsoft)/|/models/|(?i:\w*model\w*)[""']?\s*[:=]\s*|--model\s+)[Pp]hi-[3-9]" + TagParts
         + @"|[Pp]hi[3-9](?:\.\d)?:" + ModelPart + TagParts
         + @")(?![A-Za-z0-9_])",
         Options, MatchTimeout);
