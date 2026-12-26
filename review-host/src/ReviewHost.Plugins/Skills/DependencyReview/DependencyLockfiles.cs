@@ -289,7 +289,8 @@ public static class DependencyLockfiles
             while (physical.EndsWith('\\') && !physical.TrimStart().StartsWith('#') && i + 1 < lines.Length && line.Length <= MaxJoinedLength)
             {
                 physical = lines[++i].TrimEnd('\r');
-                line = line[..^1] + physical;
+                // pip puts a space before a comment line that ends a continuation, so the comment cannot run into the version.
+                line = line[..^1] + (physical.TrimStart().StartsWith('#') ? " " + physical : physical);
             }
             var options = OptionStart.Match(line);
             if (options.Success)
@@ -421,7 +422,7 @@ public static class DependencyLockfiles
             var value = trimmed[(equals + 1)..].Trim();
             switch (key)
             {
-                case "name":
+                case "name" when name == null: // the first name of a package table is kept, so a later key cannot rename it
                     name = TomlString(value);
                     line = number;
                     break;
@@ -429,7 +430,7 @@ public static class DependencyLockfiles
                     version = TomlString(value);
                     break;
                 case "source":
-                    local = LocalSourceKey.IsMatch(TomlQuoted.Replace(value, "\"\""));
+                    local = LocalSourceKey.IsMatch(WithoutComment(TomlQuoted.Replace(value, "\"\"")));
                     break;
             }
         }
@@ -438,14 +439,18 @@ public static class DependencyLockfiles
         return new LockfileRead(result, LongLinesSkipped: skipped);
     }
 
-    // The open brackets minus the closed ones in a TOML value, with quoted strings left out.
+    // The open brackets minus the closed ones in a TOML value, with quoted strings and a trailing comment left out.
     private static int BracketDelta(string value)
     {
-        var bare = TomlQuoted.Replace(value, "\"\"");
-        var hash = bare.IndexOf('#');
-        if (hash >= 0)
-            bare = bare[..hash];
+        var bare = WithoutComment(TomlQuoted.Replace(value, "\"\""));
         return bare.Count(c => c == '[') - bare.Count(c => c == ']');
+    }
+
+    // A TOML value whose quoted strings are already removed, without its trailing comment.
+    private static string WithoutComment(string bare)
+    {
+        var hash = bare.IndexOf('#');
+        return hash >= 0 ? bare[..hash] : bare;
     }
 
     // A dotted TOML key with the quotes and the spaces around the dots removed, so ["package"] and [ package ] both give "package".

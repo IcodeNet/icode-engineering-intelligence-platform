@@ -259,6 +259,14 @@ public class DependencyReviewTests : IDisposable
     }
 
     [Fact]
+    public void ReaderNits_CommentAfterAContinuation_AndACommentInASource_AndASecondName()
+    {
+        Assert.Equal("2.31.0", Assert.Single(DependencyLockfiles.Read(LockfileKind.PipRequirements, "acme-x==2.31.0\\\n# a comment\n").Packages).Version);
+        var uv = DependencyLockfiles.Read(LockfileKind.UvLock, "[[package]]\nname = \"acme-http\"\nversion = \"1.0.0\"\nsource = { registry = \"https://example.invalid/simple\" } # ,editable = x\nname = \"acme-other\"\n");
+        Assert.Equal("acme-http", Assert.Single(uv.Packages).Name);
+    }
+
+    [Fact]
     public void LongLine_IsSkipped_AndSaidUnderAnalysisLimits()
     {
         var repo = Repo();
