@@ -410,12 +410,23 @@ public static class SarifIngest
         _ => "it is missing or cannot be read"
     };
 
-    /// <summary>Reads a file, stopping once it passes the size limit. Returns null when the file cannot be read or is too large.</summary>
-    private static byte[]? ReadBytes(string fullPath)
+    /// <summary>Reads a file that <see cref="SafeFileReader.Check"/> accepted, as <see cref="ReadBytes(string, out SafeReadStatus)"/> does. Returns null when the file is refused, cannot be read or is too large.</summary>
+    private static byte[]? ReadBytes(string fullPath) => ReadBytes(fullPath, out _);
+
+    /// <summary>
+    /// Reads a file that <see cref="SafeFileReader.Check"/> accepted, stopping once it passes the size limit. It opens through
+    /// <see cref="SafeFileReader.OpenForRead"/>, so a named pipe, socket, device or symbolic link put in place after the check is refused
+    /// without waiting; <paramref name="opened"/> then gives the reason. Returns null when the file is refused, cannot be read or is too large
+    /// (<paramref name="opened"/> is <see cref="SafeReadStatus.Ok"/> for the last two).
+    /// </summary>
+    internal static byte[]? ReadBytes(string fullPath, out SafeReadStatus opened)
     {
+        opened = SafeReadStatus.Ok;
         try
         {
-            using var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var stream = SafeFileReader.OpenForRead(fullPath, out opened);
+            if (stream == null)
+                return null;
             using var memory = new MemoryStream();
             var buffer = new byte[81920];
             int read;
