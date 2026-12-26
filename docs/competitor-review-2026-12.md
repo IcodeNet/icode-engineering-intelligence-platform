@@ -109,6 +109,7 @@ Ranked by value to a buyer for the effort, favouring features that run offline i
 
 ### 4. Inventory of AI use in the change (S)
 
+- **Delivered** in [pull request #297](https://github.com/IcodeNet/icode-engineering-intelligence-platform/pull/297): the opt-in `aiInventory` policy section and an Info finding per file for AI provider SDKs, model names and MCP server configuration; see [AI use inventory](wiki/Policy-cookbook.md#ai-use-inventory).
 - **What it is.** An Info finding when a pull request adds a call to an AI provider's SDK (software development kit, the code library for its service), a model name, or an MCP server configuration file, so reviewers and governance see new AI use.
 - **Who has it.** Codacy AI Inventory [Y1]; Snyk AI-BOM [K1].
 - **Why a buyer cares.** Organisations now have to answer "where do we use AI, and with which provider?" for their own governance and for regulators.
