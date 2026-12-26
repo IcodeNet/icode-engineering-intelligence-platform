@@ -36,6 +36,8 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ### Security
 
+- **Safe file reads refuse named pipes, sockets and devices without waiting.** On Linux and macOS, .NET gives a named pipe (FIFO), a socket and a character or block device the same attributes as a regular file, so a named pipe at a path EIP reads, such as a coverage report or a workflow file that an earlier step of the same job put in the checkout, passed the safe reader's check and the read could wait for ever. The shared safe reader reads the file type with `lstat` and accepts only a regular file. It also opens the file without waiting and without following a symbolic link at the last part of the path, then confirms that the open file is a regular file, so a named pipe swapped in between the check and the open is refused too. A refused file is reported as before: the changed-line coverage check says the report "was not read (it is not a regular file)", and the action pinning check reads the file's added lines as text, with its Analysis limits entry and its unreadable-file finding. Windows keeps its attribute checks.
+
 - **Dependency review: crafted `poetry.lock` and `uv.lock` files can no longer hide packages.** Before, the reader looked at the quotes of a value one at a time. So a valid value such as `x = ''''[ '''''` looked as if it opened a list, every package after it was missed, and the read still reported success. Now:
   - Text in triple quotes (`"""` or `'''`) is stepped over whole wherever it is, also outside a list and inside an inline table such as `{ a = '''[''' }`.
   - A quoted key such as `"name=x"` is read as one key, so the `=` inside it does not end the key.

@@ -86,6 +86,7 @@ An Info `EIP-Config` note says `Safe file reads: N changed file(s) were not read
 
 - The secret scan reads the unified diff, so the diff path is not affected by file size or links. When no diff is available (a run without base and head commits), the scan falls back to reading the changed files and does not read files over 2 MB or symbolic links, so a secret in one of them is not reported on that path.
 - Custom rules in whole-file mode, the inline `eip-ignore` scan, the architecture boundary check and AST metrics skip the same files.
+- A named pipe (FIFO), a socket or a device at a changed path is not a regular file. It is skipped without waiting on it and without a count in this note; a check that names such files, such as the changed-line coverage and action pinning checks, says so in its own Analysis limits entry.
 - To have a file read, replace the symbolic link with a regular file or keep the file under 2 MB.
 
 ## Why does my report say analysis was limited?

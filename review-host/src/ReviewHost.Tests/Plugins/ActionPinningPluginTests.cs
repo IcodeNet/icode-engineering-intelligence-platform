@@ -2,6 +2,7 @@ using ReviewHost.Contracts;
 using ReviewHost.Core;
 using ReviewHost.Plugins;
 using ReviewHost.Skills;
+using ReviewHost.Tests.Skills;
 
 namespace ReviewHost.Tests.Plugins;
 
@@ -826,6 +827,36 @@ public class ActionPinningPluginTests : IDisposable
         Assert.Equal(lines.Length, finding.Line);
         AssertTextFallbackNote(ctx, "larger than 2 MiB");
         Assert.Equal(1, ctx.ReadSkips.TooLarge);
+    }
+
+    [FifoFact]
+    public async Task ANamedPipeWorkflowFile_IsRefusedWithoutWaiting_AndReadAsText_WithANote()
+    {
+        // The workflow file at head is a named pipe; its added line is still checked as text, and the file is reported as unreadable.
+        var repo = Repo();
+        Fifo.Create(Path.Combine(repo, ".github", "workflows", "ci.yml"));
+        var diff = NewFileDiff(".github/workflows/ci.yml", "jobs:", "  build:", "    steps:", "      - uses: acme-tools/setup@v4");
+        var ctx = Context(Policy(Enabled), diff, repo);
+
+        var findings = await Fifo.RunQuickly(() => new ActionPinningPlugin().Run(ctx));
+
+        Assert.Contains(findings, f => f.Id != ActionPinningSkill.UnreadableId && f.Line == 4);
+        Assert.Contains(findings, f => f.Id == ActionPinningSkill.UnreadableId && f.Message == ActionPinningSkill.UnreadableFileMessage && f.Line == 1);
+        AssertTextFallbackNote(ctx, "not a regular file");
+    }
+
+    [FifoFact]
+    public async Task ANamedPipeWorkflowFile_ReadWhole_IsRefusedWithoutWaiting_WithANote()
+    {
+        // With no diff the check reads each changed workflow file whole; a named pipe there is refused, not waited on.
+        var repo = Repo();
+        Fifo.Create(Path.Combine(repo, ".github", "workflows", "ci.yml"));
+        var ctx = Context(Policy(Enabled), "", repo) with { ChangedFiles = [".github/workflows/ci.yml"] };
+
+        var findings = await Fifo.RunQuickly(() => new ActionPinningPlugin().Run(ctx));
+
+        Assert.Contains(findings, f => f.Message == ActionPinningSkill.UnreadableFileMessage);
+        AssertTextFallbackNote(ctx, "not a regular file");
     }
 
     [Fact]

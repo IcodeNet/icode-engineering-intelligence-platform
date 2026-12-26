@@ -175,4 +175,124 @@ public class SafeFileReaderTests : IDisposable
         Assert.Equal(SafeReadStatus.Ok, SafeFileReader.Check(_root, "a.yml", out _, 100));
         Assert.Equal(SafeReadStatus.TooLarge, SafeFileReader.Check(_root, "a.yml", out _, 99));
     }
+
+    [FifoFact]
+    public async Task NamedPipe_IsNotARegularFile_AndIsRefusedWithoutWaiting()
+    {
+        Fifo.Create(Path.Combine(_root, "src", "pipe.ts"));
+
+        var statuses = await Fifo.RunQuickly(() => new[]
+        {
+            SafeFileReader.Check(_root, "src/pipe.ts", out _),
+            SafeFileReader.ReadLines(_root, "src/pipe.ts").Status,
+            SafeFileReader.ReadText(_root, "src/pipe.ts").Status,
+        });
+
+        Assert.All(statuses, s => Assert.Equal(SafeReadStatus.NotRegularFile, s));
+    }
+
+    [FifoFact]
+    public async Task NamedPipe_PutInPlaceAfterTheCheck_IsRefusedByTheOpen_WithoutWaiting()
+    {
+        // The race: the check saw a regular file, then the path became a named pipe before the open. The open must not wait on it.
+        Write("src/a.ts", "x\n");
+        Assert.Equal(SafeReadStatus.Ok, SafeFileReader.Check(_root, "src/a.ts", out var full));
+        File.Delete(full);
+        Fifo.Create(full);
+
+        var (stream, status) = await Fifo.RunQuickly(() => (SafeFileReader.OpenForRead(full, out var s), s));
+
+        Assert.Null(stream);
+        Assert.Equal(SafeReadStatus.NotRegularFile, status);
+    }
+
+    [SymlinkFact]
+    public void SymbolicLink_PutInPlaceAfterTheCheck_IsRefusedByTheOpen()
+    {
+        Write("real.ts", "x\n");
+        Write("src/a.ts", "x\n");
+        Assert.Equal(SafeReadStatus.Ok, SafeFileReader.Check(_root, "src/a.ts", out var full));
+        File.Delete(full);
+        File.CreateSymbolicLink(full, Path.Combine(_root, "real.ts"));
+
+        using var stream = SafeFileReader.OpenForRead(full, out var status);
+
+        if (OperatingSystem.IsWindows())
+            return; // Windows keeps the attribute checks of Check only.
+        Assert.Null(stream);
+        Assert.Equal(SafeReadStatus.SymbolicLink, status);
+    }
+
+    [FifoFact]
+    public async Task Socket_IsNotARegularFile()
+    {
+        var path = Path.Combine(_root, "src", "s.sock");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using var socket = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.Unix, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Unspecified);
+        socket.Bind(new System.Net.Sockets.UnixDomainSocketEndPoint(path));
+
+        var status = await Fifo.RunQuickly(() => SafeFileReader.ReadText(_root, "src/s.sock").Status);
+
+        Assert.Equal(SafeReadStatus.NotRegularFile, status);
+    }
+
+    [FifoFact]
+    public async Task CharacterDevice_IsNotARegularFile()
+    {
+        // /dev/null is a character device; with /dev as the root it is inside the "repository" and reached through no symbolic link.
+        var status = await Fifo.RunQuickly(() => SafeFileReader.ReadText("/dev", "null").Status);
+
+        Assert.Equal(SafeReadStatus.NotRegularFile, status);
+    }
+
+    [Fact]
+    public void RegularFile_IsOpenedForRead()
+    {
+        Write("src/a.ts", "hello");
+        Assert.Equal(SafeReadStatus.Ok, SafeFileReader.Check(_root, "src/a.ts", out var full));
+
+        using var stream = SafeFileReader.OpenForRead(full, out var status);
+
+        Assert.Equal(SafeReadStatus.Ok, status);
+        Assert.NotNull(stream);
+        Assert.Equal("hello", new StreamReader(stream).ReadToEnd());
+    }
+
+    [Fact]
+    public void AnUnusableTypeCall_NeverRefusesAFile_AndTheKnownKindsKeepTheirStatus()
+    {
+        // statx or lstat failing for an unexpected reason gives Unknown, which leaves the decision to the attribute checks.
+        Assert.Equal(UnixFileKind.Unknown, UnixFileTypes.KindAfterFailure(38)); // ENOSYS on Linux: the call is not there
+        Assert.Equal(UnixFileKind.Unknown, UnixFileTypes.KindAfterFailure(1)); // EPERM: a sandbox blocks the call
+        Assert.Equal(UnixFileKind.Missing, UnixFileTypes.KindAfterFailure(2)); // ENOENT: no such file
+        Assert.Equal(SafeReadStatus.Ok, SafeFileReader.UnixStatus(UnixFileKind.Unknown));
+        Assert.Equal(SafeReadStatus.Ok, SafeFileReader.UnixStatus(UnixFileKind.Regular));
+        Assert.Equal(SafeReadStatus.NotRegularFile, SafeFileReader.UnixStatus(UnixFileKind.Special));
+        Assert.Equal(SafeReadStatus.SymbolicLink, SafeFileReader.UnixStatus(UnixFileKind.SymbolicLink));
+
+        // fstat failing after the open keeps the file: it is open without waiting, so a read cannot wait on it.
+        Assert.Equal(SafeReadStatus.Ok, UnixFileTypes.HandleStatus(UnixFileKind.Unknown));
+        Assert.Equal(SafeReadStatus.NotRegularFile, UnixFileTypes.HandleStatus(UnixFileKind.Special));
+
+        // open failing for an unexpected reason (null) falls back to the ordinary .NET open.
+        Assert.Null(UnixFileTypes.OpenFailure(22, linux: true)); // EINVAL, for example a flag the system does not know
+        Assert.Equal(SafeReadStatus.SymbolicLink, UnixFileTypes.OpenFailure(40, linux: true));
+        Assert.Equal(SafeReadStatus.SymbolicLink, UnixFileTypes.OpenFailure(62, linux: false));
+        Assert.Equal(SafeReadStatus.Missing, UnixFileTypes.OpenFailure(2, linux: true));
+        Assert.Equal(SafeReadStatus.NotRegularFile, UnixFileTypes.OpenFailure(6, linux: true)); // ENXIO: a socket
+    }
+
+    [FifoFact]
+    public async Task WhereTheTypeCallsWork_ARegularFileIsRead_AndANamedPipeIsRefused()
+    {
+        Assert.True(UnixFileTypes.Supported);
+        Write("src/a.ts", "x\n");
+        Fifo.Create(Path.Combine(_root, "src", "pipe.ts"));
+
+        var (regular, pipe) = await Fifo.RunQuickly(() => (UnixFileTypes.KindOf(Path.Combine(_root, "src", "a.ts")), UnixFileTypes.KindOf(Path.Combine(_root, "src", "pipe.ts"))));
+
+        Assert.Equal(UnixFileKind.Regular, regular);
+        Assert.Equal(UnixFileKind.Special, pipe);
+        Assert.Equal(SafeReadStatus.Ok, SafeFileReader.ReadText(_root, "src/a.ts").Status);
+    }
 }
