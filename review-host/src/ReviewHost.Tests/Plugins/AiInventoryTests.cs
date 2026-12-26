@@ -1028,6 +1028,19 @@ public class AiInventoryTests : IDisposable
         Assert.Contains("AI provider SDK or package: OpenAI", Assert.Single(findings).Message);
     }
 
+    // A try reads at most MaxModelLineLength characters, and a match that reaches the cut is dropped: here the cut falls straight after the longest
+    // name a requirement may have (101 characters), where the end of the line ($) would match, but the line goes on with more letters, so the whole
+    // line names no package and neither does the cut.
+    [Fact]
+    public void LongLines_DropAMatchThatReachesTheCut()
+    {
+        var line = new string(' ', 3_995) + "langchain-" + new string('a', 91) + new string('b', 100);
+        Assert.Equal(AiInventoryPatterns.MaxModelLineLength, 3_995 + 10 + 91);
+        var scanner = new AiInventoryPatterns.Scanner();
+        Assert.Empty(scanner.Scan(line, SourceKind.PipRequirements, readModels: false).Providers);
+        Assert.Equal(0, scanner.Timeouts);
+    }
+
     [Fact]
     public void LongLines_TryEachPattern_AtABoundedNumberOfPlaces()
     {
