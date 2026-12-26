@@ -486,6 +486,40 @@ public class DependencyReviewTests : IDisposable
         Assert.Null(text);
     }
 
+    [FifoFact]
+    public async Task LockfileSwappedForANamedPipeAfterTheCheck_IsReportedUnderAnalysisLimits_AndNoPackageIsReviewed()
+    {
+        // The skill's own check passes, then the seam swaps the lockfile for a named pipe just before the open, as an earlier step of the job could.
+        var repo = Repo();
+        Write(repo, "package-lock.json", NpmLock(("acme-denied", "1.0.0", "MIT")));
+        var context = Context(Policy(On + "  deniedPackages:\n    - acme-denied\n"), repo, "package-lock.json");
+        SafeFileReader.BeforeOpenForTests.Value = Fifo.SwapBeforeOpen("package-lock.json");
+        try
+        {
+            var findings = await Fifo.RunQuickly(() => Skill().Evaluate(context));
+
+            Assert.Empty(findings);
+            var note = Assert.Single(context.Limits.Snapshot());
+            Assert.Equal(AnalysisLimitKinds.Skip, note.Kind);
+            Assert.Contains("'package-lock.json' was not read (not a regular file", note.Detail, StringComparison.Ordinal);
+        }
+        finally
+        {
+            SafeFileReader.BeforeOpenForTests.Value = null;
+        }
+    }
+
+    [Fact]
+    public void WithoutTheSwap_TheSameDeniedPackageIsReported()
+    {
+        // The control for the test above: the same lockfile and policy give a finding, so an empty result there means the file was not read.
+        var repo = Repo();
+        Write(repo, "package-lock.json", NpmLock(("acme-denied", "1.0.0", "MIT")));
+        var context = Context(Policy(On + "  deniedPackages:\n    - acme-denied\n"), repo, "package-lock.json");
+
+        Assert.Contains(Skill().Evaluate(context), f => f.Id.Contains("DeniedPackage", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void ARegularLockfile_IsReadThroughTheSafeOpen_WithItsByteOrderMarkDropped()
     {

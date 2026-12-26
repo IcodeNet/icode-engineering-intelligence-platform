@@ -74,6 +74,18 @@ public static class Fifo
         return await task;
     }
 
+    /// <summary>
+    /// An action for <c>SafeFileReader.BeforeOpenForTests</c> that replaces the file named <paramref name="fileName"/> by a named pipe just
+    /// before it is opened, after the reader's check has passed: the race that the open must refuse without waiting.
+    /// </summary>
+    public static Action<string> SwapBeforeOpen(string fileName) => fullPath =>
+    {
+        if (Path.GetFileName(fullPath) != fileName)
+            return;
+        File.Delete(fullPath);
+        Create(fullPath);
+    };
+
     [DllImport("libc", SetLastError = true)]
     private static extern int mkfifo(byte[] path, int mode);
 }

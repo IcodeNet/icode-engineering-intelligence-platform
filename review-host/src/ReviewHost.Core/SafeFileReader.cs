@@ -103,9 +103,12 @@ public static class SafeFileReader
     /// cannot be made or fails for an unexpected reason, the file is opened as .NET opens it, so an unusable native call never refuses a file.
     /// Every reader of a checkout file that checks with <see cref="Check"/> and reads the bytes itself (the dependency review's lockfiles,
     /// scanner SARIF files and coverage reports, for example) opens through this method, so a file swapped in between the check and the open is refused too.
+    /// Callers must run <see cref="Check"/> first: the open refuses a symbolic link only at the last part of the path (<c>O_NOFOLLOW</c>), so the
+    /// folders above it are checked only by <see cref="Check"/>.
     /// </summary>
     public static FileStream? OpenForRead(string fullPath, out SafeReadStatus status)
     {
+        BeforeOpenForTests.Value?.Invoke(fullPath);
         var handle = null as Microsoft.Win32.SafeHandles.SafeFileHandle;
         var ordinary = !UnixFileTypes.Supported;
         status = SafeReadStatus.Ok;
@@ -125,6 +128,13 @@ public static class SafeFileReader
             throw;
         }
     }
+
+    /// <summary>
+    /// A test seam: when set, it runs with the path at the start of every <see cref="OpenForRead"/> on the same flow of work, so a test can
+    /// swap the checked file for a named pipe between the check and the open, as an earlier step of a job could. It is per flow of work
+    /// (<see cref="AsyncLocal{T}"/>), so tests that run in parallel do not see each other's seam, and it is never set outside tests.
+    /// </summary>
+    internal static readonly AsyncLocal<Action<string>?> BeforeOpenForTests = new();
 
     /// <summary>
     /// Reads the lines of a file. At most <paramref name="maxLines"/> + 1 lines are returned, so a caller can tell that the file
