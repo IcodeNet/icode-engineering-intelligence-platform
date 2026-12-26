@@ -110,14 +110,12 @@ public sealed class DependencyReviewSkill : IReviewSkill
             lockfiles = lockfiles.Take(MaxLockfiles).ToList();
         }
 
-        var reader = _baseReaderFactory(context);
-        var newFiles = NewFilesInDiff(context.FullUnifiedDiff);
-        var licences = new LicencePolicy(config.AllowedLicences, config.DeniedLicences);
-        var denied = DeniedPackageList.Parse(config.DeniedPackages);
         var findings = new List<Finding>();
         var packageFindings = new List<Finding>();
+        var run = new LockfileRun(context, config, _baseReaderFactory(context), NewFilesInDiff(context.FullUnifiedDiff),
+            new LicencePolicy(config.AllowedLicences, config.DeniedLicences), DeniedPackageList.Parse(config.DeniedPackages), findings, packageFindings);
         foreach (var (path, kind) in lockfiles)
-            ReviewLockfile(context, config, reader, newFiles, licences, denied, path, kind, findings, packageFindings);
+            ReviewLockfile(run, path, kind);
 
         if (packageFindings.Count > MaxPackageFindings)
         {
@@ -171,125 +169,146 @@ public sealed class DependencyReviewSkill : IReviewSkill
         return result;
     }
 
-    private void ReviewLockfile(ReviewContext context, DependencyReviewConfig config, IBaseCommitReader reader, HashSet<string> newFiles,
-        LicencePolicy licences, DeniedPackageList denied, string path, LockfileKind kind, List<Finding> findings, List<Finding> packageFindings)
+    /// <summary>The values every lockfile of one run shares: the context, the policy, the base commit reader and the finding lists that collect the results.</summary>
+    private sealed record LockfileRun(ReviewContext Context, DependencyReviewConfig Config, IBaseCommitReader Reader, HashSet<string> NewFiles,
+        LicencePolicy Licences, DeniedPackageList Denied, List<Finding> Findings, List<Finding> PackageFindings);
+
+    /// <summary>One lockfile being reviewed: its path, its kind, the path as shown in messages, the name a person uses for its kind, and its ecosystem.</summary>
+    private sealed record LockfileUnderReview(string Path, LockfileKind Kind, string Shown, string Described, PackageEcosystem Ecosystem);
+
+    /// <summary>The base version of a lockfile: <see cref="Known"/> is false when it could not be read, and <see cref="Text"/> is null when there is none.</summary>
+    private readonly record struct BaseVersion(bool Known, string? Text);
+
+    // Reads the head and base versions of one lockfile, lists the changes and checks the added and changed packages against the lists.
+    private static void ReviewLockfile(LockfileRun run, string path, LockfileKind kind)
     {
-        var shown = PolicyLoader.SanitiseForMessage(path);
-        var described = DependencyLockfiles.Describe(kind);
-        var ecosystem = DependencyLockfiles.EcosystemOf(kind);
-
-        // The pull request's version, from the checkout.
-        string? headText = null;
-        var headStatus = SafeFileReader.Check(context.RepoRoot, path, out var fullPath, MaxLockfileBytes);
-        if (headStatus == SafeReadStatus.Ok)
-        {
-            try
-            {
-                headText = File.ReadAllText(fullPath);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                Note(context, AnalysisLimitKinds.Skip, $"The {described} '{shown}' could not be read, so its packages were not reviewed.");
-                return;
-            }
-        }
-        else if (headStatus != SafeReadStatus.Missing)
-        {
-            Note(context, AnalysisLimitKinds.Skip, $"The {described} '{shown}' was not read ({DescribeStatus(headStatus)}), so its packages were not reviewed.");
+        var file = new LockfileUnderReview(path, kind, PolicyLoader.SanitiseForMessage(path), DependencyLockfiles.Describe(kind), DependencyLockfiles.EcosystemOf(kind));
+        if (!TryReadHead(run.Context, file, out var headText))
             return;
-        }
+        var baseVersion = ReadBase(run, file);
+        if (headText == null && !baseVersion.Known)
+            return; // deleted, and the base cannot be read: nothing to list and nothing added
 
-        // The version on the base commit. Null text with baseKnown true means there is none.
-        string? baseText = null;
-        var baseKnown = true;
-        var baseRead = reader.Read(path);
+        var head = headText == null ? new Dictionary<string, PackageState>() : ReadPackages(run.Context, kind, headText, file.Shown, file.Described, "the pull request's version");
+        if (head == null)
+            return;
+        var toCheck = PackagesToCheck(run, file, head, baseVersion);
+        if (toCheck != null)
+            CheckPackages(run, file, toCheck);
+    }
+
+    // The pull request's version, from the checkout: true with null text when the file is missing (deleted), false when it is not read.
+    private static bool TryReadHead(ReviewContext context, LockfileUnderReview file, out string? headText)
+    {
+        headText = null;
+        var headStatus = SafeFileReader.Check(context.RepoRoot, file.Path, out var fullPath, MaxLockfileBytes);
+        if (headStatus == SafeReadStatus.Missing)
+            return true;
+        if (headStatus != SafeReadStatus.Ok)
+        {
+            Note(context, AnalysisLimitKinds.Skip, $"The {file.Described} '{file.Shown}' was not read ({DescribeStatus(headStatus)}), so its packages were not reviewed.");
+            return false;
+        }
+        try
+        {
+            headText = File.ReadAllText(fullPath);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Note(context, AnalysisLimitKinds.Skip, $"The {file.Described} '{file.Shown}' could not be read, so its packages were not reviewed.");
+            return false;
+        }
+    }
+
+    // The version on the base commit, with a note under Analysis limits when it cannot be read.
+    private static BaseVersion ReadBase(LockfileRun run, LockfileUnderReview file)
+    {
+        var baseRead = run.Reader.Read(file.Path);
         switch (baseRead.Status)
         {
             case BaseFileStatus.Read:
-                baseText = baseRead.Content;
-                break;
+                return new BaseVersion(true, baseRead.Content);
             case BaseFileStatus.NotFound:
-                break;
-            case BaseFileStatus.BaseUnavailable when newFiles.Contains(path):
-                break;
+                return new BaseVersion(true, null);
+            case BaseFileStatus.BaseUnavailable when run.NewFiles.Contains(file.Path):
+                return new BaseVersion(true, null);
             case BaseFileStatus.Refused:
-                baseKnown = false;
-                Note(context, AnalysisLimitKinds.Skip, $"The base version of '{shown}' was not read, because EIP does not read a file at this path from git ({Show(baseRead.RefusalReason ?? "the path is not safe to read")}), so the changes could not be listed; every package in the pull request's version was checked against the lists.");
-                break;
+                Note(run.Context, AnalysisLimitKinds.Skip, $"The base version of '{file.Shown}' was not read, because EIP does not read a file at this path from git ({Show(baseRead.RefusalReason ?? "the path is not safe to read")}), so the changes could not be listed; every package in the pull request's version was checked against the lists.");
+                return new BaseVersion(false, null);
             case BaseFileStatus.TooLarge:
-                baseKnown = false;
-                Note(context, AnalysisLimitKinds.Skip, $"The base version of '{shown}' is over the {MaxLockfileBytes / (1024 * 1024)} MiB size cap, so the changes could not be listed; every package in the pull request's version was checked against the lists.");
-                break;
+                Note(run.Context, AnalysisLimitKinds.Skip, $"The base version of '{file.Shown}' is over the {MaxLockfileBytes / (1024 * 1024)} MiB size cap, so the changes could not be listed; every package in the pull request's version was checked against the lists.");
+                return new BaseVersion(false, null);
             default:
-                baseKnown = false;
-                Note(context, AnalysisLimitKinds.Skip, $"The base version of '{shown}' could not be read ({GitBaseCommitReader.BaseUnavailableReason}: the base commit is not in the checkout), so the changes could not be listed; every package in the pull request's version was checked against the lists. Fetch the base commit, for example with fetch-depth: 0 in the checkout step.");
-                break;
+                Note(run.Context, AnalysisLimitKinds.Skip, $"The base version of '{file.Shown}' could not be read ({GitBaseCommitReader.BaseUnavailableReason}: the base commit is not in the checkout), so the changes could not be listed; every package in the pull request's version was checked against the lists. Fetch the base commit, for example with fetch-depth: 0 in the checkout step.");
+                return new BaseVersion(false, null);
         }
+    }
 
-        if (headText == null && !baseKnown)
-            return; // deleted, and the base cannot be read: nothing to list and nothing added
+    // The packages to check: the added and changed ones when the base version is read (with the changes finding added), every package in the
+    // pull request's version when it is not, or null when nothing changed.
+    private static List<PackageState>? PackagesToCheck(LockfileRun run, LockfileUnderReview file, Dictionary<string, PackageState> head, BaseVersion baseVersion)
+    {
+        var baseline = ReadBaseline(run.Context, file, baseVersion);
+        if (baseline == null)
+            return head.Values.OrderBy(p => p.Name, StringComparer.Ordinal).ToList();
+        var changes = Compare(baseline, head);
+        if (changes.Count == 0)
+            return null;
+        run.Findings.Add(ChangesFinding(file.Path, file.Shown, file.Described, changes));
+        return changes.Where(c => c.Head != null).Select(c => c.Head!).ToList();
+    }
 
-        var head = headText == null ? new Dictionary<string, PackageState>() : ReadPackages(context, kind, headText, shown, described, "the pull request's version");
-        if (head == null)
-            return;
-        Dictionary<string, PackageState>? baseline = null;
-        if (baseKnown)
-        {
-            baseline = baseText == null ? new Dictionary<string, PackageState>() : ReadPackages(context, kind, baseText, shown, described, "the base version");
-            if (baseline == null)
-                Note(context, AnalysisLimitKinds.Skip, $"The changes in '{shown}' could not be listed; every package in the pull request's version was checked against the lists.");
-        }
+    // The base version's packages (none for a new file), or null when the base version is not known or cannot be read.
+    private static Dictionary<string, PackageState>? ReadBaseline(ReviewContext context, LockfileUnderReview file, BaseVersion baseVersion)
+    {
+        if (!baseVersion.Known)
+            return null;
+        if (baseVersion.Text == null)
+            return new Dictionary<string, PackageState>();
+        var baseline = ReadPackages(context, file.Kind, baseVersion.Text, file.Shown, file.Described, "the base version");
+        if (baseline == null)
+            Note(context, AnalysisLimitKinds.Skip, $"The changes in '{file.Shown}' could not be listed; every package in the pull request's version was checked against the lists.");
+        return baseline;
+    }
 
-        List<PackageState> toCheck;
-        if (baseline != null)
-        {
-            var changes = Compare(baseline, head);
-            if (changes.Count == 0)
-                return;
-            findings.Add(ChangesFinding(path, shown, described, changes));
-            toCheck = changes.Where(c => c.Head != null).Select(c => c.Head!).ToList();
-        }
-        else
-        {
-            toCheck = head.Values.OrderBy(p => p.Name, StringComparer.Ordinal).ToList();
-        }
-
+    // Checks each package against the denied package list and the licence lists, and adds one finding for the packages whose licence is unknown.
+    private static void CheckPackages(LockfileRun run, LockfileUnderReview file, List<PackageState> toCheck)
+    {
         var unknown = new List<PackageState>();
         foreach (var package in toCheck)
         {
-            if (denied.Matches(ecosystem, package.Name))
+            if (run.Denied.Matches(file.Ecosystem, package.Name))
             {
-                packageFindings.Add(PackageFinding(DeniedPackageId, config.Severity, "Security", path, package,
+                run.PackageFindings.Add(PackageFinding(DeniedPackageId, run.Config.Severity, "Security", file.Path, package,
                     $"The package '{Show(package.Name)}' ({ShowVersions(package)}) is on the denied package list of the policy (dependencyReview.deniedPackages).",
                     "Remove the package, or use an approved alternative."));
                 continue;
             }
-            var (verdict, licence) = WorstLicence(licences, package);
-            switch (verdict)
-            {
-                case LicenceVerdict.Denied:
-                    packageFindings.Add(PackageFinding(DeniedLicenceId, config.Severity, "Governance", path, package,
-                        $"The package '{Show(package.Name)}' ({ShowVersions(package)}) has the licence '{Show(licence)}', which the policy denies (dependencyReview.deniedLicences).",
-                        "Remove the package or use one under an allowed licence; if the use is approved, record the decision and suppress this finding."));
-                    break;
-                case LicenceVerdict.NotAllowed when LicencePolicy.IsUnlicensed(licence):
-                    packageFindings.Add(PackageFinding(LicenceNotAllowedId, config.Severity, "Governance", path, package,
-                        $"The package '{Show(package.Name)}' ({ShowVersions(package)}) gives '{LicencePolicy.Unlicensed}', npm's word for a package whose owner grants no licence to use it, so it is not allowed unless the allowed licence list of the policy (dependencyReview.allowedLicences) names {LicencePolicy.Unlicensed}.",
-                        UnlicensedSuggestion));
-                    break;
-                case LicenceVerdict.NotAllowed:
-                    packageFindings.Add(PackageFinding(LicenceNotAllowedId, config.Severity, "Governance", path, package,
-                        $"The package '{Show(package.Name)}' ({ShowVersions(package)}) has the licence '{Show(licence)}', which is not on the allowed licence list of the policy (dependencyReview.allowedLicences).",
-                        "Use a package under an allowed licence, or add the licence to dependencyReview.allowedLicences once it is approved."));
-                    break;
-                case LicenceVerdict.Unknown or LicenceVerdict.Unreadable when licences.HasAllowedList:
-                    unknown.Add(package);
-                    break;
-            }
+            var (verdict, licence) = WorstLicence(run.Licences, package);
+            if (LicenceFinding(run.Config.Severity, file.Path, package, verdict, licence) is { } finding)
+                run.PackageFindings.Add(finding);
+            else if ((verdict is LicenceVerdict.Unknown or LicenceVerdict.Unreadable) && run.Licences.HasAllowedList)
+                unknown.Add(package);
         }
         if (unknown.Count > 0)
-            findings.Add(UnknownLicenceFinding(path, shown, described, unknown, config.UnknownLicenceSeverity));
+            run.Findings.Add(UnknownLicenceFinding(file.Path, file.Shown, file.Described, unknown, run.Config.UnknownLicenceSeverity));
     }
+
+    // The finding for a package whose licence is denied or not on the allowed list, or null for any other verdict.
+    private static Finding? LicenceFinding(Severity severity, string path, PackageState package, LicenceVerdict verdict, string? licence) => verdict switch
+    {
+        LicenceVerdict.Denied => PackageFinding(DeniedLicenceId, severity, "Governance", path, package,
+            $"The package '{Show(package.Name)}' ({ShowVersions(package)}) has the licence '{Show(licence)}', which the policy denies (dependencyReview.deniedLicences).",
+            "Remove the package or use one under an allowed licence; if the use is approved, record the decision and suppress this finding."),
+        LicenceVerdict.NotAllowed when LicencePolicy.IsUnlicensed(licence) => PackageFinding(LicenceNotAllowedId, severity, "Governance", path, package,
+            $"The package '{Show(package.Name)}' ({ShowVersions(package)}) gives '{LicencePolicy.Unlicensed}', npm's word for a package whose owner grants no licence to use it, so it is not allowed unless the allowed licence list of the policy (dependencyReview.allowedLicences) names {LicencePolicy.Unlicensed}.",
+            UnlicensedSuggestion),
+        LicenceVerdict.NotAllowed => PackageFinding(LicenceNotAllowedId, severity, "Governance", path, package,
+            $"The package '{Show(package.Name)}' ({ShowVersions(package)}) has the licence '{Show(licence)}', which is not on the allowed licence list of the policy (dependencyReview.allowedLicences).",
+            "Use a package under an allowed licence, or add the licence to dependencyReview.allowedLicences once it is approved."),
+        _ => null,
+    };
 
     /// <summary>
     /// What to do about a package marked <see cref="LicencePolicy.Unlicensed"/>. An allowed list allows only the licences it names, so adding
