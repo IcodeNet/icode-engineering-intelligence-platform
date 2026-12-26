@@ -906,6 +906,13 @@ prRisk:
     riskUnknowns: 0.10
 ```
 
+**What counts as a delete.** `warnIfDeletesUnderPaths` lists the paths where removing a file needs a second look. The finding `PrRisk-DeletesUnderPath` ("PR deletes files under ...") and the "Sensitive deletes under" note of `PrRisk-RiskUnknowns` count only a file that the pull request takes away from such a path:
+
+- a file the diff deletes (its header has `deleted file mode`, or its new side is `/dev/null`, which is how git marks a file that no longer exists);
+- a file the pull request renames (moves) from inside the path to a place outside it, because the file is then gone from the path.
+
+A file that is only edited does not count, even when the edit removes lines: removed lines inside a file are part of a normal change. A file renamed to another name inside the same path does not count either, edited or not, because the file still exists under the path. Editing or renaming a file under `criticalPathPrefixes` still gives the "Critical path(s) touched" note, so such a change is still called out. Only the file headers of the diff are read, not its changed lines, so a removed line that happens to start with `---` is never taken for a header.
+
 A complexity finding exists only for a function that is over a limit of its own. These keys set the limit per function; the PR-wide keys (`warnIfConditionalLogicOver`, `warnIfBranchingLogicOver`, `warnIfCyclomaticComplexityOver`) only score each dimension from the PR total.
 
 | Key | Default | A function is over its limit when it has more than this |

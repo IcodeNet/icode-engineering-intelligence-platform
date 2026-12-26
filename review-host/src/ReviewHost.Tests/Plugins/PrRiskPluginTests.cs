@@ -102,7 +102,7 @@ public class PrRiskPluginTests : IDisposable
     public void DeletesUnderSensitivePath_ProducesFinding()
     {
         var policy = WriteTempPolicy(DefaultPolicy);
-        var diff = "--- a/src/core/module.ts\n-export const foo = 1;\n";
+        var diff = "diff --git a/src/core/module.ts b/src/core/module.ts\ndeleted file mode 100644\n--- a/src/core/module.ts\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-export const foo = 1;\n";
         var ctx = new ReviewContext
         {
             RepoRoot = ".",

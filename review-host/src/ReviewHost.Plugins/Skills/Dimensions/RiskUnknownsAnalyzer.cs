@@ -68,23 +68,6 @@ public sealed class RiskUnknownsAnalyzer : IDimensionAnalyzer
         };
     }
 
-    private static bool HasDeletesUnderPath(string unifiedDiff, string pathPrefix)
-    {
-        string? currentFile = null;
-        foreach (var line in unifiedDiff.Split('\n'))
-        {
-            if (line.StartsWith("--- a/"))
-                currentFile = line["--- a/".Length..].Trim();
-            else if (line.StartsWith("-") && !line.StartsWith("---") && currentFile != null)
-            {
-                var normalized = currentFile.Replace('\\', '/');
-                if (PathPrefix.Matches(normalized, pathPrefix))
-                    return true;
-            }
-        }
-        return false;
-    }
-
     private static List<string> GetPathPrefixesWithDeletes(string? unifiedDiff, IReadOnlyList<string> pathPrefixes)
     {
         var result = new List<string>();

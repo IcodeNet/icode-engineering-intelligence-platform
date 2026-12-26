@@ -116,19 +116,23 @@ public static class ChangeWalkthroughBuilder
         return DiffAnalysisHelpers.NormalizePath(text);
     }
 
-    /// <summary>The paths read from the file headers of a diff.</summary>
-    internal sealed record DiffHeaders(HashSet<string> Added, List<string> Deleted, Dictionary<string, int> DeletedLines);
+    /// <summary>
+    /// The paths read from the file headers of a diff. <c>Renamed</c> holds each rename (<c>rename from</c> and <c>rename to</c> lines) as its old and new
+    /// path; a renamed file is in neither <c>Added</c> nor <c>Deleted</c>.
+    /// </summary>
+    internal sealed record DiffHeaders(HashSet<string> Added, List<string> Deleted, Dictionary<string, int> DeletedLines, List<(string From, string To)> Renamed);
 
     // Reads the header lines of each file of a diff, one line at a time.
     private sealed class HeaderReader
     {
-        public DiffHeaders Result { get; } = new(new HashSet<string>(StringComparer.Ordinal), new List<string>(), new Dictionary<string, int>(StringComparer.Ordinal));
+        public DiffHeaders Result { get; } = new(new HashSet<string>(StringComparer.Ordinal), new List<string>(), new Dictionary<string, int>(StringComparer.Ordinal), new List<(string From, string To)>());
 
         private bool _inHeader = true;
         private string? _oldPath;
         private bool _oldIsNull;
         private string? _gitPath;
         private string? _deletedPath;
+        private string? _renamedFrom;
 
         public void Read(string line)
         {
@@ -158,6 +162,7 @@ public static class ChangeWalkthroughBuilder
             _oldIsNull = false;
             _gitPath = null;
             _deletedPath = null;
+            _renamedFrom = null;
         }
 
         private void ReadHeaderLine(string line)
@@ -167,6 +172,15 @@ public static class ChangeWalkthroughBuilder
                 Result.Added.Add(_gitPath);
             else if (_gitPath != null && line.StartsWith("deleted file mode", StringComparison.Ordinal))
                 AddDeleted(_gitPath);
+            else if (line.StartsWith("rename from ", StringComparison.Ordinal))
+                _renamedFrom = RenamePath(line["rename from ".Length..]);
+            else if (line.StartsWith("rename to ", StringComparison.Ordinal))
+            {
+                var to = RenamePath(line["rename to ".Length..]);
+                if (_renamedFrom != null && to != null)
+                    Result.Renamed.Add((_renamedFrom, to));
+                _renamedFrom = null;
+            }
             else if (line.StartsWith("--- ", StringComparison.Ordinal))
             {
                 _oldPath = HeaderPath(line[4..], "a/");
@@ -174,6 +188,13 @@ public static class ChangeWalkthroughBuilder
             }
             else if (line.StartsWith("+++ ", StringComparison.Ordinal))
                 ReadNewPath(HeaderPath(line[4..], "b/"));
+        }
+
+        // The path of a rename line has no a/ or b/ prefix, and may be C-quoted.
+        private static string? RenamePath(string text)
+        {
+            var path = DiffAnalysisHelpers.NormalizePath(GitQuotedPath.Unquote(text.Trim()));
+            return path.Length == 0 ? null : path;
         }
 
         private void ReadNewPath(string? path)

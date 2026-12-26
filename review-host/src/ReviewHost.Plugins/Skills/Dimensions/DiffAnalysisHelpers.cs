@@ -35,6 +35,24 @@ internal static class DiffAnalysisHelpers
         return false;
     }
 
+    /// <summary>
+    /// True when the diff takes a file away from <paramref name="pathPrefix"/>: it deletes a file there (<c>deleted file mode</c>, or <c>+++ /dev/null</c>),
+    /// or renames a file from there to a path outside it. Only file headers are read, so a modified file with removed lines does not count, and nor does
+    /// a rename that keeps the file under the prefix (the file still exists there).
+    /// </summary>
+    internal static bool HasDeletesUnderPath(string? unifiedDiff, string pathPrefix)
+    {
+        if (string.IsNullOrEmpty(unifiedDiff))
+            return false;
+        var prefix = NormalizePath(pathPrefix).TrimEnd('/');
+        if (prefix.Length == 0)
+            return false;
+        var headers = ChangeWalkthroughBuilder.ReadHeaders(unifiedDiff);
+        if (headers.Deleted.Any(p => PathPrefix.Matches(p, prefix)))
+            return true;
+        return headers.Renamed.Any(r => PathPrefix.Matches(r.From, prefix) && !PathPrefix.Matches(r.To, prefix));
+    }
+
     internal static bool IsLikelySourcePath(string path)
     {
         var n = NormalizePath(path).ToLowerInvariant();
