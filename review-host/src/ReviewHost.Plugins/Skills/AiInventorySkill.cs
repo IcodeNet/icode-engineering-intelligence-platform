@@ -121,18 +121,27 @@ public sealed class AiInventorySkill : IReviewSkill
 
         public List<string> Created { get; } = [];
 
+        // Each header line a section may hold, by how it starts, and what reading it does. The first that matches is used.
+        private static readonly (string Start, Action<CreatedFileReader, string> Read)[] Headers =
+        [
+            ("diff --git ", (r, line) => r.StartSection(line)),
+            ("similarity index ", (r, line) => r._unchanged = line.Trim() == "similarity index 100%"),
+            ("rename from ", (r, line) => r._renamedFrom = line["rename from ".Length..].Trim()),
+            ("new file mode", (r, _) => r.AddIfPlain(r._current)),
+            ("rename to ", (r, line) => r.ReadTarget(line)),
+            ("copy to ", (r, line) => r.ReadTarget(line)),
+        ];
+
         public void Read(string line)
         {
-            if (line.StartsWith("diff --git ", StringComparison.Ordinal))
-                StartSection(line);
-            else if (line.StartsWith("similarity index ", StringComparison.Ordinal))
-                _unchanged = line.Trim() == "similarity index 100%";
-            else if (line.StartsWith("rename from ", StringComparison.Ordinal))
-                _renamedFrom = line["rename from ".Length..].Trim();
-            else if (line.StartsWith("new file mode", StringComparison.Ordinal))
-                AddIfPlain(_current);
-            else if (line.StartsWith("rename to ", StringComparison.Ordinal) || line.StartsWith("copy to ", StringComparison.Ordinal))
-                ReadTarget(line);
+            foreach (var (start, read) in Headers)
+            {
+                if (line.StartsWith(start, StringComparison.Ordinal))
+                {
+                    read(this, line);
+                    return;
+                }
+            }
         }
 
         private void StartSection(string line)
