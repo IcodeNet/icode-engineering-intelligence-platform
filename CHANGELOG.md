@@ -19,6 +19,7 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ### Changed
 
+- **AI use inventory: white space at the end of a line is treated the same for model names as for SDK imports and packages.** A line that is longer than 4,096 characters only because of spaces or tabs at its end is read for model names, as it already was for SDK imports, packages and MCP configuration, and it is not counted in the long-lines Analysis limits entry. The code notes and the policy cookbook also say more exactly what reading long lines leaves out: a match that ends exactly where a try stops reading is dropped, and the Kelvin sign (U+212A, a look-alike of K) inside `<package` is matched on a short line but not found past the start of a long one. No finding message changes.
 - **Dependency review code split into smaller functions.** The lockfile review, the npm, NuGet, pip requirements, Poetry and uv readers, and the reader of licence expressions (such as `MIT OR Apache-2.0`) are split into small steps, so no function of the dependency review is over EIP's per-function limits (cyclomatic complexity, the number of paths through a function, and cognitive complexity, how hard it is to follow, each 15; nesting depth 5). What the check reads and reports, and the wording of every finding and Analysis limits entry, stay the same, so finding fingerprints (the ids that let EIP match a finding from one run to the next) do not change; new tests pin each finding message word for word.
 
 ### Fixed
