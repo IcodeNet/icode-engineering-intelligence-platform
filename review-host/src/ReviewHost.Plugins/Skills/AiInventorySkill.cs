@@ -73,7 +73,8 @@ public sealed class AiInventorySkill : IReviewSkill
             foreach (var file in added.Order.Where(f => !added.UnparsedFiles.Contains(f) && Included(f)))
                 uses.Add(AddedLines(file, added.ByFile[file], scanner, nameCounts: true, PyProjectContext(repoRoot, file, added.ByFile[file])));
             // A file with no added line counts by its name only when the diff creates it under that name (a new empty file, or a rename or copy to it).
-            // A change that only removes lines from a configuration file, or moves it unchanged under the same file name, is not new AI use.
+            // A change that only removes lines from a configuration file, or moves it unchanged under the same file name (other than into an assistant
+            // folder it was not in), is not new AI use.
             foreach (var file in CreatedFiles(context.UnifiedDiff).Where(f => !added.ByFile.ContainsKey(f) && !added.UnparsedFiles.Contains(f) && Included(f)))
                 uses.Add(AddedLines(file, [], scanner, nameCounts: true));
             // A file whose diff the parser could not follow is read whole, so AI use on it is not dropped.
@@ -95,7 +96,9 @@ public sealed class AiInventorySkill : IReviewSkill
     /// <summary>
     /// The paths the diff creates: the new path of a section with <c>new file mode</c>, and the target of <c>rename to</c> or <c>copy to</c>. Paths in quotes
     /// (git quotes unusual characters) are left out, as <see cref="UnifiedDiffLines"/> leaves them out of a rename. A rename with <c>similarity index 100%</c>
-    /// whose old and new file names are the same (a move of <c>tools/.mcp.json</c> to <c>.mcp.json</c>, unchanged) creates nothing new, so it is left out.
+    /// whose old and new file names are the same (a move of <c>tools/.mcp.json</c> to <c>.mcp.json</c>, unchanged) creates nothing new, so it is left out,
+    /// unless the target is in an assistant folder (<see cref="AssistantFolder"/>) the source was not in: a move of <c>examples/mcp.json</c> to
+    /// <c>.cursor/mcp.json</c>, or of <c>.cursor/mcp.json</c> to <c>.vscode/mcp.json</c>, is what makes an assistant start the servers, so it counts.
     /// </summary>
     internal static IReadOnlyList<string> CreatedFiles(string diff)
     {
@@ -123,12 +126,26 @@ public sealed class AiInventorySkill : IReviewSkill
             {
                 var target = line[(line.IndexOf(" to ", StringComparison.Ordinal) + 4)..].Trim();
                 var movedUnchanged = line.StartsWith("rename to ", StringComparison.Ordinal) && unchanged && renamedFrom is not null
-                    && string.Equals(FileName(renamedFrom), FileName(target), StringComparison.OrdinalIgnoreCase);
+                    && string.Equals(FileName(renamedFrom), FileName(target), StringComparison.OrdinalIgnoreCase)
+                    && !(AssistantFolder(target) is { } folder && !string.Equals(folder, AssistantFolder(renamedFrom), StringComparison.OrdinalIgnoreCase));
                 if (target.Length > 0 && target[0] != '"' && !movedUnchanged)
                     created.Add(target);
             }
         }
         return created.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>The folder names whose MCP configuration an assistant reads: Cursor's <c>.cursor</c> and VS Code's <c>.vscode</c>. Letter case is ignored.</summary>
+    internal static IReadOnlySet<string> AssistantFolderNames { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".cursor", ".vscode" };
+
+    /// <summary>The folder of <paramref name="path"/> when an assistant reads configuration there (its last folder is in <see cref="AssistantFolderNames"/>), else null.</summary>
+    internal static string? AssistantFolder(string path)
+    {
+        var slash = path.LastIndexOf('/');
+        if (slash < 0)
+            return null;
+        var folder = path[..slash];
+        return AssistantFolderNames.Contains(FileName(folder)) ? folder : null;
     }
 
     /// <summary>

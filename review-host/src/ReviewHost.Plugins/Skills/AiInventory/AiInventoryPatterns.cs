@@ -104,12 +104,14 @@ internal static class AiInventoryPatterns
         @"^(?:[\^~<>=*]|\d|v\d|latest$|next$|beta$|canary$|workspace:|npm:)",
         Options, MatchTimeout);
 
-    // pyproject.toml: a dependency string ("openai>=1.0") at the start of a line, the same anywhere on a line (a list on one line), or a Poetry key (openai = "^1.0").
+    // pyproject.toml: a dependency string ("openai>=1.0") at the start of a line, the same after a [ or a , anywhere on a line (a list on one line), or
+    // a Poetry key (openai = "^1.0"). A string must start at the start of the line, a [ or a , (spaces aside), so a quoted word in an environment marker
+    // ("requests; extra == 'openai'") is not read as a package.
     private static readonly Regex PyProjectString = new(
         @"^\s*[""'](?<m>[A-Za-z0-9][A-Za-z0-9._\-]{0,100})\s*(?:\[[^\]]{0,200}\])?\s*(?:[=<>!~;@]|[""'])",
         Options, MatchTimeout);
     private static readonly Regex PyProjectStringAnywhere = new(
-        @"[""'](?<m>[A-Za-z0-9][A-Za-z0-9._\-]{0,100})\s*(?:\[[^\]]{0,200}\])?\s*(?:[=<>!~;@]|[""'])",
+        @"(?:^|[\[,])\s*[""'](?<m>[A-Za-z0-9][A-Za-z0-9._\-]{0,100})\s*(?:\[[^\]]{0,200}\])?\s*(?:[=<>!~;@]|[""'])",
         Options, MatchTimeout);
     private static readonly Regex PyProjectKey = new(
         @"^\s*[""']?(?<m>[A-Za-z0-9][A-Za-z0-9._\-]{0,100})[""']?\s*=\s*[{""']",
@@ -135,17 +137,23 @@ internal static class AiInventoryPatterns
         + "|thinking|reasoner|reasoning|coder|codex|code|fast|audio|realtime|search|transcribe|tts|embedding|embed|image|beta|base|hf|vl|omni"
         + "|multimodal|distill|llama|qwen|moe|versatile|instant";
 
-    // One part after a model id: a size (8b, 70B, 1.5b, 128k, 8x7b, a3b), version digits or a date part (2024, 08, 0125), a v-version (v0.2) or a known word.
+    // One part after a model id: a size (8b, 70B, 1.5b, 128k, 8x7b, a3b), short version digits or a date part (2024, 08, 0125, 1212), a v-version (v0.2)
+    // or a known word. Digit parts have at most four digits; a whole date (20241217) may come once, as DatePart, so a run of digits is not carried along.
     private const string ModelPart =
-        @"(?:\d{1,3}(?:\.\d)?[bBkKmM]|\d{1,2}x\d{1,3}[bB]|[aA]\d{1,2}[bB]|\d{1,8}(?:\.\d{1,2})?|[vV]\d{1,2}(?:\.\d{1,2})?|(?i:" + ModelWord + "))";
+        @"(?:\d{1,3}(?:\.\d)?[bBkKmM]|\d{1,2}x\d{1,3}[bB]|[aA]\d{1,2}[bB]|\d{1,4}(?:\.\d{1,2})?|[vV]\d{1,2}(?:\.\d{1,2})?|(?i:" + ModelWord + "))";
 
-    // Up to six parts, after a dash; and the same after a dash or a colon, for the families Ollama tags as name:tag (llama3.1:8b, qwen2.5:7b).
-    private const string DashParts = "(?:-" + ModelPart + "){0,6}";
-    private const string TagParts = "(?:[-:]" + ModelPart + "){0,6}";
+    // A part that names a size or a variant, not a number: the first part after a bare phi-N must be one, as phi-3-1 is a sum.
+    private const string ModelWordPart = @"(?:\d{1,3}(?:\.\d)?[bBkKmM]|(?i:" + ModelWord + "))";
+
+    // Up to six parts, after a dash, then at most one whole date with up to three parts after it; and the same after a dash or a colon, for the families
+    // Ollama tags as name:tag (llama3.1:8b, qwen2.5:7b).
+    private const string DashParts = "(?:-" + ModelPart + "){0,6}(?:-\\d{8}(?:-" + ModelPart + "){0,3})?";
+    private const string TagParts = "(?:[-:]" + ModelPart + "){0,6}(?:[-:]\\d{8}(?:[-:]" + ModelPart + "){0,3})?";
 
     // Model ids, in the lower-case shape the providers' APIs take (some also with a capital, as Hugging Face names them). Each needs a version, size or
     // family word after the name, so the bare word (claude, gemini, llama, mistral, deepseek, grok, qwen, phi) is never a match. A provider prefix such
-    // as `anthropic.` or `meta-llama/` may come before the id. Phi needs version 3 or later (phi-3, phi-4-mini), as `phi-1` and `phi-2` read as sums.
+    // as `anthropic.` or `meta-llama/` may come before the id. Phi needs version 3 or later, and a bare phi-N reads as a sum (w = phi-3), so it needs a
+    // minor version (phi-3.5), a size or variant after it (phi-3-mini, phi-4-reasoning) or a quote straight before it ("phi-4"); an Ollama tag (phi4:14b) counts.
     private static readonly Regex ModelName = new(
         @"(?<![A-Za-z0-9_\-])(?<model>"
         + @"gpt-(?:3\.5|4(?:\.\d)?o?|5(?:\.\d)?|oss)" + DashParts
@@ -159,7 +167,9 @@ internal static class AiInventoryPatterns
         + @"|[Dd]eep[Ss]eek-(?i:chat|reasoner|coder|r1|v\d(?:\.\d{1,2})?|vl2?|math|prover|llm)" + TagParts
         + @"|grok-(?:\d(?:\.\d)?|beta|code|vision)" + DashParts
         + @"|[Qq]wen(?:\d(?:\.\d)?|-(?i:max|plus|turbo|long|vl|coder|math|audio|omni))" + TagParts
-        + @"|[Pp]hi-[3-9](?:\.\d)?" + TagParts
+        + @"|[Pp]hi-[3-9]\.\d" + TagParts
+        + @"|[Pp]hi-[3-9][-:]" + ModelWordPart + TagParts
+        + @"|(?<=[""'`])[Pp]hi-[3-9]" + TagParts
         + @"|[Pp]hi[3-9](?:\.\d)?:" + ModelPart + TagParts
         + @")(?![A-Za-z0-9_])",
         Options, MatchTimeout);
@@ -234,6 +244,8 @@ internal static class AiInventoryPatterns
         ("mistralai", "Mistral"), ("cohere", "Cohere"),
         ("huggingface-hub", "Hugging Face"), ("transformers", "Hugging Face"),
         ("ollama", "Ollama"),
+        // `deepseek` on PyPI is a third party's client, not DeepSeek's own SDK (DeepSeek documents the OpenAI SDK). It still calls DeepSeek, and the
+        // inventory answers "which provider is used", so it maps to DeepSeek.
         ("groq", "Groq"), ("together", "Together AI"), ("xai-sdk", "xAI"), ("deepseek", "DeepSeek"),
         ("langchain", "LangChain"), ("langchain-", "LangChain"),
         ("llama-index", "LlamaIndex"), ("llama-index-", "LlamaIndex"),
@@ -447,7 +459,10 @@ internal static class AiInventoryPatterns
         /// file could hold a header). The dependency lists are <c>dependencies</c> under <c>[project]</c> and <c>dev-dependencies</c> under
         /// <c>[tool.uv]</c>, and every key under <c>[project.optional-dependencies]</c>, <c>[dependency-groups]</c> and <c>[tool.pdm.dev-dependencies]</c>;
         /// the dependency tables are Poetry's <c>[tool.poetry.dependencies]</c>, <c>[tool.poetry.dev-dependencies]</c> and
-        /// <c>[tool.poetry.group.&lt;name&gt;.dependencies]</c>. <c>[build-system] requires</c> lists build tools, not what the code uses, so it is not read.
+        /// <c>[tool.poetry.group.&lt;name&gt;.dependencies]</c>. Hatch's <c>dependencies</c> and <c>extra-dependencies</c> under
+        /// <c>[tool.hatch.envs.&lt;name&gt;]</c> are dependency lists too. <c>[build-system] requires</c> lists build tools, not what the code uses, so it
+        /// is not read. Multi-line strings (<c>"""</c> and <c>'''</c>) are not followed, so a line inside one that looks like a table header or a key is
+        /// read as one; that is rare, and it can only report more, never less.
         /// </summary>
         public IReadOnlyDictionary<int, PyProjectPlace> PyProjectPlaces(IEnumerable<ScanLine> lines, bool wholeFile)
         {
@@ -459,12 +474,7 @@ internal static class AiInventoryPatterns
             foreach (var line in lines)
             {
                 if (!wholeFile && !(previous is { } p && line.Number == p + 1))
-                {
-                    // The first added line, or one after a gap: only the first line of the file is known to be in the root table.
-                    table = previous is null && line.Number == 1 ? "" : null;
-                    depth = 0;
-                    inList = false;
-                }
+                    (table, depth, inList) = AfterGap(previous, line.Number);
                 previous = line.Number;
                 var text = line.Text;
                 var unknownOr = table is null ? PyProjectPlace.Unknown : PyProjectPlace.Other;
@@ -495,24 +505,38 @@ internal static class AiInventoryPatterns
                     places[line.Number] = unknownOr;
                     continue;
                 }
-                var place = unknownOr;
-                if (table is not null)
-                {
-                    var name = TomlName(key.Groups["k"].Value);
-                    var full = table.Length == 0 ? name : table + "." + name;
-                    var dot = full.LastIndexOf('.');
-                    var parent = dot < 0 ? "" : full[..dot];
-                    if (DependencyListKeys.Contains(full) || DependencyListTables.Contains(parent))
-                        place = PyProjectPlace.DependencyList;
-                    else if (IsPoetryDependencyTable(parent))
-                        place = PyProjectPlace.DependencyKey;
-                }
+                var place = table is null ? PyProjectPlace.Unknown : PlaceOf(table, key.Groups["k"].Value);
                 places[line.Number] = place;
                 depth = Math.Max(0, Brackets(text[key.Groups["v"].Index..]));
                 inList = place == PyProjectPlace.DependencyList && depth > 0;
             }
             return places;
         }
+
+        // The first added line, or one after a gap: only the first line of the file is known to be in the root table, and no list is open.
+        private static (string? Table, int Depth, bool InList) AfterGap(int? previous, int number) =>
+            (previous is null && number == 1 ? "" : null, 0, false);
+
+        // Where a key line sits, by the table it is in and its key: a dependency list, a Poetry dependency key, or neither.
+        private static PyProjectPlace PlaceOf(string table, string key)
+        {
+            var name = TomlName(key);
+            var full = table.Length == 0 ? name : table + "." + name;
+            var dot = full.LastIndexOf('.');
+            var parent = dot < 0 ? "" : full[..dot];
+            if (DependencyListKeys.Contains(full) || DependencyListTables.Contains(parent) || IsHatchEnvironmentList(parent, full[(dot + 1)..]))
+                return PyProjectPlace.DependencyList;
+            return IsPoetryDependencyTable(parent) ? PyProjectPlace.DependencyKey : PyProjectPlace.Other;
+        }
+
+        private const string HatchEnvironments = "tool.hatch.envs.";
+
+        // [tool.hatch.envs.<name>] dependencies = [...] and extra-dependencies = [...]: the packages of a Hatch environment.
+        private static bool IsHatchEnvironmentList(string table, string key) =>
+            table.StartsWith(HatchEnvironments, StringComparison.OrdinalIgnoreCase)
+            && table.Length > HatchEnvironments.Length
+            && !table[HatchEnvironments.Length..].Contains('.')
+            && (string.Equals(key, "dependencies", StringComparison.OrdinalIgnoreCase) || string.Equals(key, "extra-dependencies", StringComparison.OrdinalIgnoreCase));
 
         private static readonly HashSet<string> DependencyListKeys = new(StringComparer.OrdinalIgnoreCase)
         {
