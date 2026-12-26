@@ -82,12 +82,13 @@ Shows how the Review Host was obtained. OK when a prebuilt release binary passed
 
 ## Some changed files are not read
 
-An Info `EIP-Config` note says `Safe file reads: N changed file(s) were not read`, with a count for each reason: a symbolic link (or a file under one) and a file larger than 2 MB. A run shows this one combined note, however many checks skipped a file, and each file counts once.
+An Info `EIP-Config` note says `Safe file reads: N changed file(s) were not read`, with a count for each reason: a symbolic link (or a file under one), a file larger than 2 MB, and a file whose name is not valid UTF-8. A run shows this one combined note, however many checks skipped a file, and each file counts once.
 
 - The secret scan reads the unified diff, so the diff path is not affected by file size or links. When no diff is available (a run without base and head commits), the scan falls back to reading the changed files and does not read files over 2 MB or symbolic links, so a secret in one of them is not reported on that path.
 - Custom rules in whole-file mode, the inline `eip-ignore` scan, the architecture boundary check and AST metrics skip the same files.
 - A named pipe (FIFO), a socket or a device at a changed path is not a regular file. It is skipped without waiting on it and without a count in this note; a check that names such files, such as the changed-line coverage, action pinning and dependency review checks, says so in its own Analysis limits entry. The SARIF ingest names a refused scanner file in an Info `EIP-Config` note for an advisory source, or in the source's `ingest-incomplete` finding for a gating source (see [Ingest scanner results](Ingest-scanner-results.md)).
-- To have a file read, replace the symbolic link with a regular file or keep the file under 2 MB.
+- A file whose name is not valid UTF-8 (UTF-8 is the usual way of writing text as bytes) is one that git writes in quotes with escapes that do not form text, such as `"src/caf\351.js"`. Its name is kept as git wrote it, so it is never taken for a different file whose name holds the replacement character U+FFFD (the symbol shown for unreadable text). The file is not read whole, because opening it by that name could open a different file; checks of the added lines, the secret scan included, still read them from the diff.
+- To have a file read, replace the symbolic link with a regular file, keep the file under 2 MB, or rename the file so that its name is valid UTF-8.
 
 ## Why does my report say analysis was limited?
 
@@ -99,7 +100,7 @@ Each entry names an area and a kind. What to do about each one:
 |------|------|----------------------------------|
 | `Paths` | `excluded` | `paths.exclude` removed files from the checks (by default lock files, `node_modules`, `dist`, `vendor`, `generated`, snapshots and minified scripts). Intended; change the `paths.exclude` list if a file should be analysed. The secret scan and ingested scanner results still read excluded files. |
 | `Diff` | `skip` | Changed files larger than `EIP_MAX_FILE_BYTES` (1 MiB by default) are not read by any check. Keep generated or large files out of the pull request, or raise the variable. |
-| `SafeFileReader` | `skip` | Changed files that are a symbolic link or larger than 2 MB were not read (see "Some changed files are not read"). |
+| `SafeFileReader` | `skip` | Changed files that are a symbolic link, larger than 2 MB, or have a name that is not valid UTF-8 were not read (see "Some changed files are not read"). |
 | `PrRisk.BlastRadius` | `cap`, `timeout`, `skip` | The importer scan stopped at 20,000 source files or 10 seconds, skipped a source file over 512 KB or a directory it could not read, or its pattern timed out on a file. The count of downstream importers is a lower bound. |
 | `PrRisk.HotspotChurn` | `cap`, `truncated`, `skip` | The git log reached 20,000 commits, the checkout is shallow (set `fetch-depth` to `0`), or the history could not be read. Churn counts are lower bounds. |
 | `PrRisk.<Dimension>` | `skip`, `timeout` | A dimension did not run because the run budget (`prRisk.timeBudgetSeconds`, 25 seconds by default) was used up, or its git call timed out. The risk score counts it as unknown, not as zero. Raise the budget or review a smaller change. |

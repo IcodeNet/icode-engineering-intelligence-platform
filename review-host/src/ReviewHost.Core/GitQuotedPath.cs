@@ -16,13 +16,35 @@ public static class GitQuotedPath
     /// <summary>
     /// A path as git writes it in a header: a path in double quotes is C-quoted and is decoded; any other text is returned as it is.
     /// Fallbacks, which never throw: an escape that git does not write (a backslash before any other character, before fewer than three octal digits,
-    /// or before an octal value above <c>\377</c>) is kept as written, backslash included; a lone backslash before the closing quote is kept; and a byte
-    /// sequence that is not valid UTF-8 becomes the replacement character U+FFFD, once per invalid sequence.
+    /// or before an octal value above <c>\377</c>) is kept as written, backslash included; and a lone backslash before the closing quote is kept.
+    /// A name whose bytes are not valid UTF-8 (the usual way of writing text as bytes) has no exact form as text: decoding it would put the
+    /// replacement character U+FFFD (the symbol, often a question mark in a diamond, shown for unreadable text) in place of the bad bytes, and so give the name of a
+    /// different file whose name really holds that character. Such a name is returned as written instead, quotes and escapes included, and
+    /// <see cref="IsLossy"/> is true for it.
     /// </summary>
     public static string Unquote(string text)
     {
-        if (text.Length < 2 || text[0] != '"' || text[^1] != '"')
+        if (!IsQuoted(text))
             return text;
+        var bytes = Decode(text);
+        return IsUtf8(bytes) ? Utf8.GetString(bytes) : text;
+    }
+
+    /// <summary>
+    /// True when <paramref name="path"/> is a quoted name that <see cref="Unquote"/> kept as written because its bytes are not valid UTF-8: the
+    /// name of a file whose real name cannot be written as text without losing bytes. A caller must not open a file by such a name: the name on
+    /// disk is the bytes, not this text. Its added lines in the diff are still read.
+    /// </summary>
+    public static bool IsLossy(string path) => IsQuoted(path) && !IsUtf8(Decode(path));
+
+    private static bool IsQuoted(string text) => text.Length >= 2 && text[0] == '"' && text[^1] == '"';
+
+    // True when the bytes are valid UTF-8: decoding and encoding them again gives the same bytes.
+    private static bool IsUtf8(byte[] bytes) => Utf8.GetBytes(Utf8.GetString(bytes)).AsSpan().SequenceEqual(bytes);
+
+    // The bytes of a quoted name, escapes read; the text must be quoted (IsQuoted).
+    private static byte[] Decode(string text)
+    {
         var bytes = new List<byte>(text.Length);
         var end = text.Length - 1;
         var i = 1;
@@ -36,7 +58,7 @@ public static class GitQuotedPath
                 break;
             i = slash + 1 + ReadEscape(text, slash + 1, end, bytes);
         }
-        return Utf8.GetString(bytes.ToArray());
+        return bytes.ToArray();
     }
 
     // Appends the bytes of the escape that starts at text[start] (after the backslash) and returns the characters it used after the backslash.
@@ -136,9 +158,17 @@ public static class GitQuotedPath
         }
         if (text.Length == 0 || text == "/dev/null")
             return null;
-        if (text.StartsWith(prefix, StringComparison.Ordinal))
-            text = text[prefix.Length..];
+        text = WithoutPrefix(text, prefix);
         return text.Length == 0 ? null : text;
+    }
+
+    // The path without a leading prefix (a/ or b/). A name kept as written (IsLossy) loses the prefix inside its quotes, so it reads the same
+    // in a "+++" header, a "diff --git" line and a "rename to" line, which has no prefix.
+    private static string WithoutPrefix(string path, string prefix)
+    {
+        if (path.StartsWith(prefix, StringComparison.Ordinal))
+            return path[prefix.Length..];
+        return IsLossy(path) && string.CompareOrdinal(path, 1, prefix, 0, prefix.Length) == 0 ? "\"" + path[(1 + prefix.Length)..] : path;
     }
 
     /// <summary>
@@ -211,6 +241,7 @@ public static class GitQuotedPath
         return split >= 0;
     }
 
+    // The path without its prefix, or null when it does not start with the prefix or holds nothing after it.
     private static string? Strip(string path, string prefix) =>
-        path.StartsWith(prefix, StringComparison.Ordinal) && path.Length > prefix.Length ? path[prefix.Length..] : null;
+        WithoutPrefix(path, prefix) is { Length: > 0 } stripped && stripped.Length < path.Length ? stripped : null;
 }

@@ -31,15 +31,18 @@ public static class SafeFileReader
 
     /// <summary>
     /// Checks a repository-relative path without reading it. <paramref name="fullPath"/> is the resolved path when the status is <see cref="SafeReadStatus.Ok"/>.
-    /// A file larger than <paramref name="maxBytes"/> gives <see cref="SafeReadStatus.TooLarge"/>.
+    /// A file larger than <paramref name="maxBytes"/> gives <see cref="SafeReadStatus.TooLarge"/>. A name that git wrote in quotes with bytes that are not
+    /// valid UTF-8, kept as written (<see cref="GitQuotedPath.IsLossy"/>), gives <see cref="SafeReadStatus.NameNotUtf8"/> and is never opened, so a file
+    /// whose name differs from it on disk is never read in its place.
     /// </summary>
     public static SafeReadStatus Check(string repoRoot, string relativePath, out string fullPath, long maxBytes = MaxFileBytes)
     {
         fullPath = "";
         try
         {
-            if (string.IsNullOrWhiteSpace(relativePath))
-                return SafeReadStatus.Missing;
+            var named = NameStatus(relativePath);
+            if (named != SafeReadStatus.Ok)
+                return named;
 
             var root = Path.GetFullPath(repoRoot);
             var full = Path.GetFullPath(Path.Combine(root, relativePath.Replace('/', Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar)));
@@ -77,6 +80,14 @@ public static class SafeFileReader
         {
             return SafeReadStatus.Missing;
         }
+    }
+
+    // Missing for an empty path, NameNotUtf8 for a name kept as git wrote it because its bytes are not valid UTF-8 (GitQuotedPath.IsLossy), otherwise Ok.
+    private static SafeReadStatus NameStatus(string relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath))
+            return SafeReadStatus.Missing;
+        return GitQuotedPath.IsLossy(relativePath) ? SafeReadStatus.NameNotUtf8 : SafeReadStatus.Ok;
     }
 
     // Ok for a regular file. On Linux and macOS, .NET gives a named pipe, a socket and a device the attributes of a regular file, so the type comes from lstat there.
