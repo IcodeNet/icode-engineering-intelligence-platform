@@ -153,7 +153,9 @@ internal static class AiInventoryPatterns
     // Model ids, in the lower-case shape the providers' APIs take (some also with a capital, as Hugging Face names them). Each needs a version, size or
     // family word after the name, so the bare word (claude, gemini, llama, mistral, deepseek, grok, qwen, phi) is never a match. A provider prefix such
     // as `anthropic.` or `meta-llama/` may come before the id. Phi needs version 3 or later, and a bare phi-N reads as a sum (w = phi-3), so it needs a
-    // minor version (phi-3.5), a size or variant after it (phi-3-mini, phi-4-reasoning) or a quote straight before it ("phi-4"); an Ollama tag (phi4:14b) counts.
+    // minor version (phi-3.5), a size or variant after it (phi-3-mini, phi-4-reasoning) or, straight before it, a quote ("phi-4"),
+    // the microsoft/ prefix, an Azure /models/ path, a key whose name contains "model" in any letter case (model: phi-4, MODEL=phi-4, chat_model = phi-3)
+    // or --model; an Ollama tag (phi4:14b) counts.
     private static readonly Regex ModelName = new(
         @"(?<![A-Za-z0-9_\-])(?<model>"
         + @"gpt-(?:3\.5|4(?:\.\d)?o?|5(?:\.\d)?|oss)" + DashParts
