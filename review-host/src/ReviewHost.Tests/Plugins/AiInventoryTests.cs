@@ -559,7 +559,6 @@ public class AiInventoryTests : IDisposable
 
     [Theory]
     [InlineData("model: gpt-4o-sksecretsecret12345", "gpt-4o", "sksecret")]
-    [InlineData("model: gpt-4o-mini-AKIAABCDEFGHIJKLMNOP", "gpt-4o-mini", "AKIA")]
     [InlineData("model: gemini-1.5-pro-x9f8e7d6c5", "gemini-1.5-pro", "x9f8")]
     [InlineData("model: llama-3.1-8b-instruct-hunter2", "llama-3.1-8b-instruct", "hunter2")]
     [InlineData("model: qwen2.5-7b-supersecretvalue", "qwen2.5-7b", "supersecret")]
@@ -568,6 +567,16 @@ public class AiInventoryTests : IDisposable
         var f = Single("config/assistant.yaml", line);
         Assert.Contains("model names: " + model + ".", f.Message);
         Assert.DoesNotContain(notShown, f.Message);
+    }
+
+    [Fact]
+    public void ModelName_StopsBeforeAKeyShapedSuffix()
+    {
+        // Built at run time from pieces, so the file holds no credential-shaped text.
+        var key = "AKIA" + new string('A', 16);
+        var f = Single("config/assistant.yaml", "model: gpt-4o-mini-" + key);
+        Assert.Contains("model names: gpt-4o-mini.", f.Message);
+        Assert.DoesNotContain(key, f.Message);
     }
 
     [Fact]
