@@ -1046,6 +1046,56 @@ public class AiInventoryTests : IDisposable
         Assert.StartsWith("1 line(s) in src/long.py are longer than 4,096 characters", limit.Detail);
     }
 
+    // ReadWhole measures the white space at the end of a long line before it copies anything: a line still too long once that white space is left
+    // out is handed back as it is, with the length of its text, and only a line that becomes short is copied without the white space.
+    [Fact]
+    public void ReadWhole_DoesNotCopyALine_ThatIsStillTooLongOnceTheWhiteSpaceAtItsEndIsLeftOut()
+    {
+        var max = AiInventoryPatterns.MaxModelLineLength;
+        var tooLong = new string(';', max + 1) + new string(' ', 10_000);
+        Assert.False(AiInventoryPatterns.ReadWhole(tooLong, out var line, out var length));
+        Assert.Same(tooLong, line);
+        Assert.Equal(max + 1, length);
+
+        var shortOnce = new string(';', max) + " \t" + new string(' ', 10_000);
+        Assert.True(AiInventoryPatterns.ReadWhole(shortOnce, out line, out length));
+        Assert.Equal(new string(';', max), line);
+        Assert.Equal(max, length);
+
+        var spaces = new string(' ', max + 1);
+        Assert.True(AiInventoryPatterns.ReadWhole(spaces, out line, out length));
+        Assert.Equal("", line);
+        Assert.Equal(0, length);
+
+        Assert.True(AiInventoryPatterns.ReadWhole("import openai  ", out line, out length));
+        Assert.Equal("import openai  ", line);
+        Assert.Equal(15, length);
+    }
+
+    // A long line gives the same results with or without white space at its end, also when a match ends where the text of the line ends, so a
+    // try that reads up to there is not cut.
+    [Theory]
+    [InlineData("src/app.js", "require(\"openai\")", "OpenAI")]
+    [InlineData("src/app.js", "import(\"@anthropic-ai/sdk\")", "Anthropic")]
+    [InlineData("src/Acme.Orders.csproj", "<PackageReference Include=\"OpenAI\" />", "OpenAI")]
+    [InlineData("src/Acme.Orders.csproj", "<PackageReference Include=\"Acme.Orders\" />", null)]
+    public void LongLines_GiveTheSameResults_WithOrWithoutWhiteSpaceAtTheEnd(string file, string tail, string? provider)
+    {
+        var kind = AiInventoryPatterns.KindOf(file);
+        var line = new string(';', 2 * AiInventoryPatterns.MaxModelLineLength) + tail;
+        var scanner = new AiInventoryPatterns.Scanner();
+        var plain = scanner.Scan(line, kind, readModels: true);
+        var padded = scanner.Scan(line + " \t" + new string(' ', 10_000), kind, readModels: true);
+        Assert.Equal(plain.Providers, padded.Providers);
+        Assert.Equal(plain.Models, padded.Models);
+        Assert.Equal(plain.McpKey, padded.McpKey);
+        if (provider is null)
+            Assert.Empty(padded.Providers);
+        else
+            Assert.Contains(provider, padded.Providers);
+        Assert.Equal(0, scanner.Timeouts);
+    }
+
     // A try reads at most MaxModelLineLength characters, and a match that reaches the cut is dropped: here the cut falls straight after the longest
     // name a requirement may have (101 characters), where the end of the line ($) would match, but the line goes on with more letters, so the whole
     // line names no package and neither does the cut.
