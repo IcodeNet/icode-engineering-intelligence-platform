@@ -267,6 +267,14 @@ public class DependencyReviewTests : IDisposable
     }
 
     [Fact]
+    public void Toml_AnEscapedQuoteInAMultiLineString_DoesNotCloseIt()
+    {
+        var read = DependencyLockfiles.Read(LockfileKind.PoetryLock, "[[package]]\nname = \"acme-denied\"\nversion = \"1.0.0\"\ndescription = \"\"\"\nEscaped delimiter: \\\"\"\"\n[not a header\n\"\"\"\n\n[[package]]\nname = \"acme-json\"\nversion = \"2.0.0\"\n");
+        Assert.True(read.Ok);
+        Assert.Equal(["acme-denied", "acme-json"], read.Packages.Select(p => p.Name));
+    }
+
+    [Fact]
     public void LongLine_IsSkipped_AndSaidUnderAnalysisLimits()
     {
         var repo = Repo();

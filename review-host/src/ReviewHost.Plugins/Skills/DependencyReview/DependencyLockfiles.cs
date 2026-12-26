@@ -380,7 +380,7 @@ public static class DependencyLockfiles
             // Lines inside a multi-line string or array are values, never headers.
             if (openString != null)
             {
-                if (trimmed.Contains(openString, StringComparison.Ordinal))
+                if (HasClosingDelimiter(trimmed, openString))
                     openString = null;
                 continue;
             }
@@ -407,7 +407,7 @@ public static class DependencyLockfiles
                 var assigned = trimmed[(assign + 1)..].Trim();
                 foreach (var delimiter in new[] { "\"\"\"", "'''" })
                 {
-                    if (assigned.StartsWith(delimiter, StringComparison.Ordinal) && !assigned[3..].Contains(delimiter, StringComparison.Ordinal))
+                    if (assigned.StartsWith(delimiter, StringComparison.Ordinal) && !HasClosingDelimiter(assigned[3..], delimiter))
                         openString = delimiter;
                 }
                 if (openString == null)
@@ -444,6 +444,23 @@ public static class DependencyLockfiles
     {
         var bare = WithoutComment(TomlQuoted.Replace(value, "\"\""));
         return bare.Count(c => c == '[') - bare.Count(c => c == ']');
+    }
+
+    // True when text holds the closing delimiter of a multi-line string. In a basic string (""") a quote after an odd number of backslashes is
+    // escaped and closes nothing; a literal string (''') has no escapes.
+    private static bool HasClosingDelimiter(string text, string delimiter)
+    {
+        for (var at = text.IndexOf(delimiter, StringComparison.Ordinal); at >= 0; at = text.IndexOf(delimiter, at + 1, StringComparison.Ordinal))
+        {
+            if (delimiter[0] == '\'')
+                return true;
+            var backslashes = 0;
+            for (var k = at - 1; k >= 0 && text[k] == '\\'; k--)
+                backslashes++;
+            if (backslashes % 2 == 0)
+                return true;
+        }
+        return false;
     }
 
     // A TOML value whose quoted strings are already removed, without its trailing comment.
