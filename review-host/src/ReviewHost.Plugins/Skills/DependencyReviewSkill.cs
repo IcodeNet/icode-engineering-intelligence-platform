@@ -1,0 +1,516 @@
+// The packages a pull request adds, removes or changes in the lockfiles it changes, checked against licence and package lists in policy.
+
+using ReviewHost.Contracts;
+using ReviewHost.Core;
+using ReviewHost.Skills.DependencyReview;
+
+namespace ReviewHost.Skills;
+
+/// <summary>
+/// Compares each lockfile the pull request changes (npm <c>package-lock.json</c>, NuGet <c>packages.lock.json</c>, pip <c>requirements*.txt</c>,
+/// <c>poetry.lock</c> and <c>uv.lock</c>) as it is on the base commit (read through <see cref="IBaseCommitReader"/>) with the version in the checkout,
+/// and lists the packages added, removed and changed in one Info finding per lockfile. The added and changed packages are checked against
+/// <c>dependencyReview.deniedPackages</c>, <c>deniedLicences</c> and <c>allowedLicences</c>. Licences come only from the lockfile, and a licence the
+/// lockfile does not give is unknown: nothing is guessed and nothing is fetched. A lockfile that cannot be read safely (outside the checkout, a
+/// symbolic link, over <see cref="MaxLockfileBytes"/>, not well-formed) is noted under Analysis limits and skipped. Off by default
+/// (<c>dependencyReview.enabled</c>).
+/// </summary>
+public sealed class DependencyReviewSkill : IReviewSkill
+{
+    /// <summary>The rule of every finding of this check, and the Analysis limits area of its notes.</summary>
+    public const string RuleName = "DependencyReview";
+
+    /// <summary>The Info finding, one per changed lockfile, that lists the packages added, removed and changed.</summary>
+    public const string ChangesId = "DependencyReview-Changes";
+
+    /// <summary>A package on <c>deniedPackages</c> is added or changed.</summary>
+    public const string DeniedPackageId = "DependencyReview-DeniedPackage";
+
+    /// <summary>An added or changed package has a licence on <c>deniedLicences</c>.</summary>
+    public const string DeniedLicenceId = "DependencyReview-DeniedLicence";
+
+    /// <summary>An added or changed package has a licence that is not on <c>allowedLicences</c>.</summary>
+    public const string LicenceNotAllowedId = "DependencyReview-LicenceNotAllowed";
+
+    /// <summary>One finding per lockfile that lists the added or changed packages whose licence is not known, when <c>allowedLicences</c> is set.</summary>
+    public const string UnknownLicenceId = "DependencyReview-UnknownLicence";
+
+    /// <summary>
+    /// Largest lockfile read, at the base commit and in the checkout, in bytes. The npm lockfile of a large monorepo runs to 10 or 15 MB, so
+    /// 20 MiB reads real files while bounding the memory one file can take. This is larger than the 2 MB cap of files the other checks read,
+    /// because a lockfile is machine-written and often large.
+    /// </summary>
+    public const long MaxLockfileBytes = 20L * 1024 * 1024;
+
+    /// <summary>Most lockfiles read per run; the rest are counted under Analysis limits. A monorepo can hold one per package, and each can be large.</summary>
+    public const int MaxLockfiles = 50;
+
+    /// <summary>Most findings per run for denied or not-allowed packages; the rest are counted under Analysis limits, so one large change cannot flood the comment.</summary>
+    public const int MaxPackageFindings = 100;
+
+    /// <summary>Packages named per group (added, removed, changed, unknown licence) in one message; the rest are counted, so a message stays readable.</summary>
+    public const int MaxListedPerGroup = 20;
+
+    private readonly Func<ReviewContext, IBaseCommitReader> _baseReaderFactory;
+
+    public DependencyReviewSkill()
+        : this(null)
+    {
+    }
+
+    /// <summary>A skill that reads the base commit through <paramref name="baseReaderFactory"/> (tests); null gives <see cref="GitBaseCommitReader"/>.</summary>
+    internal DependencyReviewSkill(Func<ReviewContext, IBaseCommitReader>? baseReaderFactory) =>
+        _baseReaderFactory = baseReaderFactory ?? (context => new GitBaseCommitReader(context.RepoRoot, context.BaseSha, MaxLockfileBytes));
+
+    public string Name => RuleName;
+    public string Version => "1.0";
+
+    public bool IsApplicable(ReviewContext context) => !string.IsNullOrEmpty(context.PolicyPath);
+
+    /// <summary>How a package differs between the base commit and the pull request.</summary>
+    internal enum ChangeKind { Added, Removed, Upgraded, Downgraded, Changed }
+
+    /// <summary>
+    /// One package name in a lockfile. A name can appear more than once (for example nested npm copies), so <see cref="Versions"/> holds every version
+    /// and <see cref="Licences"/> every distinct licence given; <see cref="Licence"/> is the first licence given, or null when no copy gives one.
+    /// </summary>
+    internal sealed record PackageState(string Name, SortedSet<string> Versions, string? Licence, int? Line)
+    {
+        /// <summary>Every distinct licence that a copy of the package gives, so a copy under a denied licence is not hidden by another copy.</summary>
+        public SortedSet<string> Licences { get; init; } = Licence == null ? new(StringComparer.Ordinal) : new([Licence], StringComparer.Ordinal);
+
+        /// <summary>True when at least one copy of the package gives no licence, so that copy is reported as unknown, not hidden by a sibling.</summary>
+        public bool AnyCopyWithoutLicence { get; set; } = Licence == null;
+    }
+
+    /// <summary>One difference between the two versions of a lockfile.</summary>
+    internal sealed record PackageChange(ChangeKind Kind, PackageState? Base, PackageState? Head)
+    {
+        public PackageState Current => Head ?? Base!;
+    }
+
+    public IReadOnlyList<Finding> Evaluate(ReviewContext context)
+    {
+        if (string.IsNullOrEmpty(context.PolicyPath))
+            return [];
+        var config = PolicyLoader.LoadDependencyReview(context.PolicyPath);
+        if (!config.Enabled)
+            return [];
+
+        var lockfiles = ChangedLockfiles(context, config);
+        if (lockfiles.Count == 0)
+            return [];
+        if (lockfiles.Count > MaxLockfiles)
+        {
+            Note(context, AnalysisLimitKinds.Cap, $"The pull request changes {lockfiles.Count} lockfiles; only the first {MaxLockfiles} were read.", lockfiles.Count - MaxLockfiles);
+            lockfiles = lockfiles.Take(MaxLockfiles).ToList();
+        }
+
+        var reader = _baseReaderFactory(context);
+        var newFiles = NewFilesInDiff(context.FullUnifiedDiff);
+        var licences = new LicencePolicy(config.AllowedLicences, config.DeniedLicences);
+        var denied = DeniedPackageList.Parse(config.DeniedPackages);
+        var findings = new List<Finding>();
+        var packageFindings = new List<Finding>();
+        foreach (var (path, kind) in lockfiles)
+            ReviewLockfile(context, config, reader, newFiles, licences, denied, path, kind, findings, packageFindings);
+
+        if (packageFindings.Count > MaxPackageFindings)
+        {
+            Note(context, AnalysisLimitKinds.Cap, $"{packageFindings.Count} packages were denied or not allowed; only the first {MaxPackageFindings} are reported.", packageFindings.Count - MaxPackageFindings);
+            packageFindings = packageFindings.Take(MaxPackageFindings).ToList();
+        }
+        findings.AddRange(packageFindings);
+        return findings;
+    }
+
+    /// <summary>
+    /// The lockfiles the pull request adds, changes, renames or deletes, sorted by path. Read from every path the pull request touches, before
+    /// <c>paths.exclude</c> (lockfiles are often excluded from the other checks because they are noisy, and that must not hide a new dependency),
+    /// and without the lockfiles that <c>dependencyReview.exclude</c> names.
+    /// </summary>
+    internal static List<(string Path, LockfileKind Kind)> ChangedLockfiles(ReviewContext context, DependencyReviewConfig config)
+    {
+        var paths = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var raw in (context.PullRequestPaths ?? []).Concat(context.AllChangedFiles))
+        {
+            var path = raw.Replace('\\', '/').TrimStart('/');
+            if (path.Length > 0)
+                paths.Add(path);
+        }
+        var result = new List<(string, LockfileKind)>();
+        foreach (var path in paths)
+        {
+            if (DependencyLockfiles.KindOf(path) is { } kind && !PathExclusion.IsExcluded(config.Exclude, path))
+                result.Add((path, kind));
+        }
+        return result;
+    }
+
+    /// <summary>The paths the diff marks as new files (<c>new file mode</c>), whose base version is empty even when the base commit is not in the checkout.</summary>
+    internal static HashSet<string> NewFilesInDiff(string? diff)
+    {
+        var result = new HashSet<string>(StringComparer.Ordinal);
+        if (string.IsNullOrEmpty(diff))
+            return result;
+        var isNew = false;
+        foreach (var raw in diff.Split('\n'))
+        {
+            var line = raw.TrimEnd('\r');
+            if (line.StartsWith("diff --git ", StringComparison.Ordinal))
+                isNew = false;
+            else if (line.StartsWith("new file mode", StringComparison.Ordinal))
+                isNew = true;
+            else if (isNew && line.StartsWith("+++ b/", StringComparison.Ordinal))
+                result.Add(line["+++ b/".Length..]);
+        }
+        return result;
+    }
+
+    private void ReviewLockfile(ReviewContext context, DependencyReviewConfig config, IBaseCommitReader reader, HashSet<string> newFiles,
+        LicencePolicy licences, DeniedPackageList denied, string path, LockfileKind kind, List<Finding> findings, List<Finding> packageFindings)
+    {
+        var shown = PolicyLoader.SanitiseForMessage(path);
+        var described = DependencyLockfiles.Describe(kind);
+        var ecosystem = DependencyLockfiles.EcosystemOf(kind);
+
+        // The pull request's version, from the checkout.
+        string? headText = null;
+        var headStatus = SafeFileReader.Check(context.RepoRoot, path, out var fullPath, MaxLockfileBytes);
+        if (headStatus == SafeReadStatus.Ok)
+        {
+            try
+            {
+                headText = File.ReadAllText(fullPath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Note(context, AnalysisLimitKinds.Skip, $"The {described} '{shown}' could not be read, so its packages were not reviewed.");
+                return;
+            }
+        }
+        else if (headStatus != SafeReadStatus.Missing)
+        {
+            Note(context, AnalysisLimitKinds.Skip, $"The {described} '{shown}' was not read ({DescribeStatus(headStatus)}), so its packages were not reviewed.");
+            return;
+        }
+
+        // The version on the base commit. Null text with baseKnown true means there is none.
+        string? baseText = null;
+        var baseKnown = true;
+        var baseRead = reader.Read(path);
+        switch (baseRead.Status)
+        {
+            case BaseFileStatus.Read:
+                baseText = baseRead.Content;
+                break;
+            case BaseFileStatus.NotFound:
+                break;
+            case BaseFileStatus.BaseUnavailable when newFiles.Contains(path):
+                break;
+            case BaseFileStatus.TooLarge:
+                baseKnown = false;
+                Note(context, AnalysisLimitKinds.Skip, $"The base version of '{shown}' is over the {MaxLockfileBytes / (1024 * 1024)} MiB size cap, so the changes could not be listed; every package in the pull request's version was checked against the lists.");
+                break;
+            default:
+                baseKnown = false;
+                Note(context, AnalysisLimitKinds.Skip, $"The base version of '{shown}' could not be read ({GitBaseCommitReader.BaseUnavailableReason}: the base commit is not in the checkout), so the changes could not be listed; every package in the pull request's version was checked against the lists. Fetch the base commit, for example with fetch-depth: 0 in the checkout step.");
+                break;
+        }
+
+        if (headText == null && !baseKnown)
+            return; // deleted, and the base cannot be read: nothing to list and nothing added
+
+        var head = headText == null ? new Dictionary<string, PackageState>() : ReadPackages(context, kind, headText, shown, described, "the pull request's version");
+        if (head == null)
+            return;
+        Dictionary<string, PackageState>? baseline = null;
+        if (baseKnown)
+        {
+            baseline = baseText == null ? new Dictionary<string, PackageState>() : ReadPackages(context, kind, baseText, shown, described, "the base version");
+            if (baseline == null)
+                Note(context, AnalysisLimitKinds.Skip, $"The changes in '{shown}' could not be listed; every package in the pull request's version was checked against the lists.");
+        }
+
+        List<PackageState> toCheck;
+        if (baseline != null)
+        {
+            var changes = Compare(baseline, head);
+            if (changes.Count == 0)
+                return;
+            findings.Add(ChangesFinding(path, shown, described, changes));
+            toCheck = changes.Where(c => c.Head != null).Select(c => c.Head!).ToList();
+        }
+        else
+        {
+            toCheck = head.Values.OrderBy(p => p.Name, StringComparer.Ordinal).ToList();
+        }
+
+        var unknown = new List<PackageState>();
+        foreach (var package in toCheck)
+        {
+            if (denied.Matches(ecosystem, package.Name))
+            {
+                packageFindings.Add(PackageFinding(DeniedPackageId, config.Severity, "Security", path, package,
+                    $"The package '{Show(package.Name)}' ({ShowVersions(package)}) is on the denied package list of the policy (dependencyReview.deniedPackages).",
+                    "Remove the package, or use an approved alternative."));
+                continue;
+            }
+            var (verdict, licence) = WorstLicence(licences, package);
+            switch (verdict)
+            {
+                case LicenceVerdict.Denied:
+                    packageFindings.Add(PackageFinding(DeniedLicenceId, config.Severity, "Governance", path, package,
+                        $"The package '{Show(package.Name)}' ({ShowVersions(package)}) has the licence '{Show(licence)}', which the policy denies (dependencyReview.deniedLicences).",
+                        "Remove the package or use one under an allowed licence; if the use is approved, record the decision and suppress this finding."));
+                    break;
+                case LicenceVerdict.NotAllowed:
+                    packageFindings.Add(PackageFinding(LicenceNotAllowedId, config.Severity, "Governance", path, package,
+                        $"The package '{Show(package.Name)}' ({ShowVersions(package)}) has the licence '{Show(licence)}', which is not on the allowed licence list of the policy (dependencyReview.allowedLicences).",
+                        "Use a package under an allowed licence, or add the licence to dependencyReview.allowedLicences once it is approved."));
+                    break;
+                case LicenceVerdict.Unknown or LicenceVerdict.Unreadable when licences.HasAllowedList:
+                    unknown.Add(package);
+                    break;
+            }
+        }
+        if (unknown.Count > 0)
+            findings.Add(UnknownLicenceFinding(path, shown, described, unknown, config.UnknownLicenceSeverity));
+    }
+
+    /// <summary>
+    /// The worst verdict over every licence that a copy of <paramref name="package"/> gives, and the licence that gave it.
+    /// From worst to best: denied, not on the allowed list, unknown or unreadable, allowed.
+    /// </summary>
+    internal static (LicenceVerdict Verdict, string? Licence) WorstLicence(LicencePolicy licences, PackageState package)
+    {
+        if (package.Licences.Count == 0)
+            return (licences.Check(null), null);
+        (LicenceVerdict Verdict, string? Licence)? worst = package.AnyCopyWithoutLicence ? (licences.Check(null), null) : null;
+        foreach (var licence in package.Licences)
+        {
+            var verdict = licences.Check(licence);
+            if (worst == null || Badness(verdict) > Badness(worst.Value.Verdict))
+                worst = (verdict, licence);
+        }
+        return worst!.Value;
+    }
+
+    private static int Badness(LicenceVerdict verdict) => verdict switch
+    {
+        LicenceVerdict.Denied => 3,
+        LicenceVerdict.NotAllowed => 2,
+        LicenceVerdict.Unknown or LicenceVerdict.Unreadable => 1,
+        _ => 0,
+    };
+
+    private static Dictionary<string, PackageState>? ReadPackages(ReviewContext context, LockfileKind kind, string text, string shown, string described, string which)
+    {
+        var read = DependencyLockfiles.Read(kind, text);
+        if (!read.Ok)
+        {
+            Note(context, AnalysisLimitKinds.Skip, $"{Capitalise(which)} of the {described} '{shown}' could not be read ({read.Problem}).");
+            return null;
+        }
+        if (read.Truncated)
+            Note(context, AnalysisLimitKinds.Cap, $"{Capitalise(which)} of '{shown}' holds more than {DependencyLockfiles.MaxPackagesPerLockfile} package entries; only the first {DependencyLockfiles.MaxPackagesPerLockfile} were read.");
+        if (read.LongLinesSkipped > 0)
+            Note(context, AnalysisLimitKinds.Cap, $"{Capitalise(which)} of '{shown}' has {read.LongLinesSkipped} line(s) longer than {DependencyLockfiles.MaxLineLength} characters, which were not read; a package on such a line is not checked.");
+        var ecosystem = DependencyLockfiles.EcosystemOf(kind);
+        var result = new Dictionary<string, PackageState>(StringComparer.Ordinal);
+        foreach (var package in read.Packages)
+        {
+            var key = DependencyLockfiles.NameKey(ecosystem, package.Name);
+            if (result.TryGetValue(key, out var state))
+            {
+                state.Versions.Add(package.Version);
+                if (package.Licence != null)
+                    state.Licences.Add(package.Licence);
+                else
+                    state.AnyCopyWithoutLicence = true;
+                if (state.Licence == null && package.Licence != null)
+                    result[key] = state with { Licence = package.Licence };
+            }
+            else
+            {
+                result[key] = new PackageState(package.Name, new SortedSet<string>([package.Version], StringComparer.Ordinal), package.Licence, package.Line);
+            }
+        }
+        return result;
+    }
+
+    /// <summary>The packages added, removed and changed between <paramref name="baseline"/> and <paramref name="head"/>, sorted by kind, then name.</summary>
+    internal static List<PackageChange> Compare(IReadOnlyDictionary<string, PackageState> baseline, IReadOnlyDictionary<string, PackageState> head)
+    {
+        var changes = new List<PackageChange>();
+        foreach (var (key, after) in head)
+        {
+            if (!baseline.TryGetValue(key, out var before))
+                changes.Add(new PackageChange(ChangeKind.Added, null, after));
+            else if (!before.Versions.SetEquals(after.Versions))
+                changes.Add(new PackageChange(Direction(before, after), before, after));
+        }
+        foreach (var (key, before) in baseline)
+        {
+            if (!head.ContainsKey(key))
+                changes.Add(new PackageChange(ChangeKind.Removed, before, null));
+        }
+        return changes.OrderBy(c => c.Kind).ThenBy(c => c.Current.Name, StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>Upgraded or downgraded when each side holds one version and their release numbers (the dotted numbers before any <c>-</c> or <c>+</c>) differ; changed otherwise.</summary>
+    internal static ChangeKind Direction(PackageState before, PackageState after)
+    {
+        if (before.Versions.Count != 1 || after.Versions.Count != 1)
+            return ChangeKind.Changed;
+        var a = ReleaseNumbers(before.Versions.Min!);
+        var b = ReleaseNumbers(after.Versions.Min!);
+        if (a == null || b == null)
+            return ChangeKind.Changed;
+        for (var i = 0; i < Math.Max(a.Count, b.Count); i++)
+        {
+            var x = i < a.Count ? a[i] : 0;
+            var y = i < b.Count ? b[i] : 0;
+            if (x != y)
+                return y > x ? ChangeKind.Upgraded : ChangeKind.Downgraded;
+        }
+        return ChangeKind.Changed;
+    }
+
+    private static List<long>? ReleaseNumbers(string version)
+    {
+        var core = version.TrimStart('v', 'V');
+        var cut = core.IndexOfAny(['-', '+']);
+        if (cut >= 0)
+            core = core[..cut];
+        var parts = new List<long>();
+        foreach (var part in core.Split('.'))
+        {
+            if (!long.TryParse(part, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n))
+                return null;
+            parts.Add(n);
+        }
+        return parts.Count == 0 ? null : parts;
+    }
+
+    private static Finding ChangesFinding(string path, string shown, string described, List<PackageChange> changes)
+    {
+        var groups = new List<string>();
+        var parts = new List<string>();
+        foreach (var kind in Enum.GetValues<ChangeKind>())
+        {
+            var group = changes.Where(c => c.Kind == kind).ToList();
+            if (group.Count == 0)
+                continue;
+            var word = kind.ToString().ToLowerInvariant();
+            groups.Add($"{group.Count} {word}");
+            var listed = group.Take(MaxListedPerGroup).Select(c => kind switch
+            {
+                ChangeKind.Added => $"{Show(c.Head!.Name)} {ShowVersions(c.Head)}",
+                ChangeKind.Removed => $"{Show(c.Base!.Name)} {ShowVersions(c.Base)}",
+                _ => $"{Show(c.Head!.Name)} {ShowVersions(c.Base!)} to {ShowVersions(c.Head)}",
+            });
+            var more = group.Count > MaxListedPerGroup ? $" and {group.Count - MaxListedPerGroup} more" : "";
+            parts.Add($"{Capitalise(word)}: {string.Join(", ", listed)}{more}.");
+        }
+        return new Finding
+        {
+            Id = ChangesId,
+            Severity = Severity.Info,
+            Rule = RuleName,
+            Message = $"Dependency changes in the {described} '{shown}': {string.Join(", ", groups)}. {string.Join(" ", parts)}",
+            File = path,
+            Category = "Governance",
+            Suggestion = "Check that each new or changed package is needed and comes from a source you trust.",
+            Confidence = 1.0,
+        };
+    }
+
+    private static Finding UnknownLicenceFinding(string path, string shown, string described, List<PackageState> unknown, Severity severity)
+    {
+        var listed = string.Join(", ", unknown.Take(MaxListedPerGroup).Select(p => Show(p.Name)));
+        var more = unknown.Count > MaxListedPerGroup ? $" and {unknown.Count - MaxListedPerGroup} more" : "";
+        return new Finding
+        {
+            Id = UnknownLicenceId,
+            Severity = severity,
+            Rule = RuleName,
+            Message = $"The {described} '{shown}' does not give a licence that can be read for {unknown.Count} added or changed package(s), so they could not be checked against the allowed licence list: {listed}{more}.",
+            File = path,
+            Category = "Governance",
+            Suggestion = "Check the licence of each package where it is published. EIP reads licences only from the lockfile and never guesses one.",
+            Confidence = 1.0,
+        };
+    }
+
+    private static Finding PackageFinding(string id, Severity severity, string category, string path, PackageState package, string message, string suggestion) => new()
+    {
+        Id = id,
+        Severity = severity,
+        Rule = RuleName,
+        Message = message,
+        File = path,
+        Line = package.Line,
+        Category = category,
+        Suggestion = suggestion,
+        Confidence = 1.0,
+    };
+
+    // Package names, versions and licences come from the pull request, so they are untrusted text.
+    private static string Show(string? text) => PolicyLoader.SanitiseForMessage(text);
+
+    private static string ShowVersions(PackageState package) => string.Join(" and ", package.Versions.Select(Show));
+
+    private static string Capitalise(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
+
+    private static string DescribeStatus(SafeReadStatus status) => status switch
+    {
+        SafeReadStatus.TooLarge => $"over the {MaxLockfileBytes / (1024 * 1024)} MiB size cap",
+        SafeReadStatus.OutsideRepository => "outside the repository",
+        _ => "not a regular file, or a symbolic link",
+    };
+
+    private static void Note(ReviewContext context, string kind, string detail, int? count = null) =>
+        context.Limits.Record(RuleName, kind, detail, count);
+}
+
+/// <summary>
+/// The <c>dependencyReview.deniedPackages</c> list: a bare name denies the package in every ecosystem, and <c>npm:</c>, <c>nuget:</c> or <c>pip:</c>
+/// before the name (letter case ignored) denies it in one. Names are compared as the ecosystem compares them (see <see cref="DependencyLockfiles.NameKey"/>).
+/// </summary>
+internal sealed class DeniedPackageList
+{
+    private readonly List<(PackageEcosystem? Ecosystem, string Name)> _entries = [];
+
+    public static DeniedPackageList Parse(IEnumerable<string> entries)
+    {
+        var list = new DeniedPackageList();
+        foreach (var entry in entries)
+        {
+            var colon = entry.IndexOf(':');
+            PackageEcosystem? ecosystem = null;
+            var name = entry;
+            if (colon > 0)
+            {
+                ecosystem = entry[..colon].Trim().ToLowerInvariant() switch
+                {
+                    "npm" => PackageEcosystem.Npm,
+                    "nuget" => PackageEcosystem.NuGet,
+                    "pip" or "pypi" => PackageEcosystem.Pip,
+                    _ => null,
+                };
+                if (ecosystem != null)
+                    name = entry[(colon + 1)..];
+            }
+            if (name.Trim().Length > 0)
+                list._entries.Add((ecosystem, name.Trim()));
+        }
+        return list;
+    }
+
+    public bool Matches(PackageEcosystem ecosystem, string name)
+    {
+        var key = DependencyLockfiles.NameKey(ecosystem, name);
+        return _entries.Any(e => (e.Ecosystem == null || e.Ecosystem == ecosystem) && DependencyLockfiles.NameKey(ecosystem, e.Name) == key);
+    }
+}

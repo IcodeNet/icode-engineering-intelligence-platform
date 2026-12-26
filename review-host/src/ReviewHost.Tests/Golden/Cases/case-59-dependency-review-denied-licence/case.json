@@ -1,0 +1,15 @@
+{
+  "description": "acme-orders-web: the pull request adds an npm lockfile with two packages. acme-http is MIT; acme-copyleft-chart is AGPL-3.0-only, which the policy denies, so it is a Major finding on its line in the lockfile, next to the Info list of added packages, and the Major gate fails.",
+  "skills": [
+    "DependencyReview"
+  ],
+  "changedFiles": [
+    "package-lock.json"
+  ],
+  "files": {
+    "package-lock.json": "{\n  \"name\": \"acme-orders-web\",\n  \"lockfileVersion\": 3,\n  \"requires\": true,\n  \"packages\": {\n    \"\": {\n      \"name\": \"acme-orders-web\",\n      \"version\": \"1.0.0\"\n    },\n    \"node_modules/acme-http\": {\n      \"version\": \"2.1.0\",\n      \"license\": \"MIT\"\n    },\n    \"node_modules/acme-copyleft-chart\": {\n      \"version\": \"0.4.0\",\n      \"license\": \"AGPL-3.0-only\"\n    }\n  }\n}\n"
+  },
+  "unifiedDiff": "diff --git a/package-lock.json b/package-lock.json\nnew file mode 100644\n--- /dev/null\n+++ b/package-lock.json\n@@ -0,0 +1,19 @@\n+{\n+  \"name\": \"acme-orders-web\",\n+  \"lockfileVersion\": 3,\n+  \"requires\": true,\n+  \"packages\": {\n+    \"\": {\n+      \"name\": \"acme-orders-web\",\n+      \"version\": \"1.0.0\"\n+    },\n+    \"node_modules/acme-http\": {\n+      \"version\": \"2.1.0\",\n+      \"license\": \"MIT\"\n+    },\n+    \"node_modules/acme-copyleft-chart\": {\n+      \"version\": \"0.4.0\",\n+      \"license\": \"AGPL-3.0-only\"\n+    }\n+  }\n+}\n",
+  "policyYaml": "gate:\n  failThreshold: Major\n  advisoryOnly: false\ndependencyReview:\n  enabled: true\n  deniedLicences: [AGPL-3.0-only]\n",
+  "expectGatePass": false
+}

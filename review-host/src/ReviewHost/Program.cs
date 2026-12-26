@@ -205,6 +205,7 @@ var allPlugins = new IReviewPlugin[]
     new ReviewHost.Plugins.SarifIngestPlugin(),
     new ReviewHost.Plugins.TestExpectationPlugin(),
     new ReviewHost.Plugins.ChangedLineCoveragePlugin(),
+    new ReviewHost.Plugins.DependencyReviewPlugin(),
     prRiskPlugin,
     new ReviewHost.Plugins.CrossRepoBoundaryPlugin(),
     new ReviewHost.Plugins.WorkItemLinkagePlugin(),

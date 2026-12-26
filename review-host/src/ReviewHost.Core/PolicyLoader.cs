@@ -194,6 +194,7 @@ public static class PolicyLoader
         ("actionPinning", "honourLockfile", true),
         ("testExpectation", "enabled", false),
         ("changedLineCoverage", "enabled", false),
+        ("dependencyReview", "enabled", false),
         ("prRisk", "enabled", true),
         ("inlineSuppressions", "enabled", true),
         ("ai", "enabled", false),
@@ -531,6 +532,64 @@ public static class PolicyLoader
             return fallback;
         }
         return PathExclusion.CleanGlobs(list.Select(x => x?.ToString() ?? ""), $"changedLineCoverage.{key}", warnings);
+    }
+
+    /// <summary>
+    /// Load the dependencyReview section. A missing section or file gives the defaults (off). An unknown <c>severity</c> gives Major and an unknown
+    /// <c>unknownLicenceSeverity</c> gives Info; a list key whose value is not a list gives an empty list. Each of these is described in
+    /// <see cref="DependencyReviewConfig.Warnings"/>. Licence names and package names are trimmed, empty entries are dropped, and at most
+    /// <see cref="DependencyReviewConfig.MaxListEntries"/> entries of each list are read.
+    /// </summary>
+    public static DependencyReviewConfig LoadDependencyReview(string policyPath)
+    {
+        if (!File.Exists(policyPath))
+            return new DependencyReviewConfig();
+        var section = GetSection(DeserializeRoot(policyPath), "dependencyReview");
+        if (section == null)
+            return new DependencyReviewConfig();
+        var warnings = new List<string>();
+        var exclude = DependencyReviewList(section, "exclude", warnings);
+        return new DependencyReviewConfig
+        {
+            Enabled = GetBool(section, "enabled", false),
+            Severity = DependencyReviewSeverity(section, "severity", Severity.Major, warnings),
+            UnknownLicenceSeverity = DependencyReviewSeverity(section, "unknownLicenceSeverity", Severity.Info, warnings),
+            AllowedLicences = DependencyReviewList(section, "allowedLicences", warnings),
+            DeniedLicences = DependencyReviewList(section, "deniedLicences", warnings),
+            DeniedPackages = DependencyReviewList(section, "deniedPackages", warnings),
+            Exclude = PathExclusion.CleanGlobs(exclude, "dependencyReview.exclude", warnings),
+            Warnings = warnings,
+        };
+    }
+
+    private static Severity DependencyReviewSeverity(Dictionary<object, object> section, string key, Severity fallback, List<string> warnings)
+    {
+        if (GetString(section, key) is not { } text)
+            return fallback;
+        // By name only: Enum.TryParse would also take a number such as "3".
+        if (Enum.GetNames<Severity>().FirstOrDefault(n => string.Equals(n, text.Trim(), StringComparison.OrdinalIgnoreCase)) is { } name)
+            return Enum.Parse<Severity>(name);
+        warnings.Add($"dependencyReview.{key}: '{SanitiseForMessage(text)}' is not Info, Minor, Major or Blocker; using {fallback}");
+        return fallback;
+    }
+
+    private static IReadOnlyList<string> DependencyReviewList(Dictionary<object, object> section, string key, List<string> warnings)
+    {
+        if (!section.TryGetValue(key, out var raw) || raw == null)
+            return Array.Empty<string>();
+        var list = GetList(section, key);
+        if (list == null)
+        {
+            warnings.Add($"dependencyReview.{key}: expected a list; using an empty list");
+            return Array.Empty<string>();
+        }
+        var cleaned = list.Select(x => x?.ToString()?.Trim() ?? "").Where(x => x.Length > 0).ToList();
+        if (cleaned.Count > DependencyReviewConfig.MaxListEntries)
+        {
+            warnings.Add($"dependencyReview.{key}: more than {DependencyReviewConfig.MaxListEntries} entries; only the first {DependencyReviewConfig.MaxListEntries} are read");
+            cleaned = cleaned.Take(DependencyReviewConfig.MaxListEntries).ToList();
+        }
+        return cleaned;
     }
 
     /// <summary>Load testExpectation section.</summary>

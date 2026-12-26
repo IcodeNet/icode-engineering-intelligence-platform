@@ -15,7 +15,7 @@ public enum BaseFileStatus
     BaseUnavailable,
     /// <summary>The path was refused by <see cref="TemplatePaths.Check"/> before git ran.</summary>
     Refused,
-    /// <summary>The file is larger than <see cref="TemplatesLimits.MaxBaseFileBytes"/>, so it was not read.</summary>
+    /// <summary>The file is larger than the reader's size cap (<see cref="TemplatesLimits.MaxBaseFileBytes"/> unless the reader was given another), so it was not read.</summary>
     TooLarge
 }
 
@@ -45,12 +45,17 @@ public sealed class GitBaseCommitReader : IBaseCommitReader
 
     private readonly string _repoRoot;
     private readonly string? _baseSha;
+    private readonly long _maxFileBytes;
 
-    /// <summary>A reader for the checkout at <paramref name="repoRoot"/> and the commit <paramref name="baseSha"/> (normally <c>EIP_BASE_SHA</c>).</summary>
-    public GitBaseCommitReader(string repoRoot, string? baseSha)
+    /// <summary>
+    /// A reader for the checkout at <paramref name="repoRoot"/> and the commit <paramref name="baseSha"/> (normally <c>EIP_BASE_SHA</c>). A file larger than
+    /// <paramref name="maxFileBytes"/> (by default <see cref="TemplatesLimits.MaxBaseFileBytes"/>) is not read and gives <see cref="BaseFileStatus.TooLarge"/>.
+    /// </summary>
+    public GitBaseCommitReader(string repoRoot, string? baseSha, long maxFileBytes = TemplatesLimits.MaxBaseFileBytes)
     {
         _repoRoot = repoRoot;
         _baseSha = baseSha?.Trim();
+        _maxFileBytes = maxFileBytes;
     }
 
     /// <inheritdoc />
@@ -71,7 +76,7 @@ public sealed class GitBaseCommitReader : IBaseCommitReader
         var size = Git("cat-file", "-s", $"{_baseSha}:{cleaned}");
         if (size is not { ExitCode: 0 } || !long.TryParse(size.Output.Trim(), out var bytes))
             return new BaseFileResult(BaseFileStatus.NotFound);
-        if (bytes > TemplatesLimits.MaxBaseFileBytes)
+        if (bytes > _maxFileBytes)
             return new BaseFileResult(BaseFileStatus.TooLarge);
 
         var shown = Git("show", "--no-textconv", $"{_baseSha}:{cleaned}");

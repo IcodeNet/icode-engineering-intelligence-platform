@@ -152,6 +152,19 @@ changedLineCoverage:
   reports: ["coverage/**/*cobertura*.xml", "coverage/**/lcov.info"]  # globs from the repository root
   exclude: []           # globs of changed files whose lines are not counted, for example "**/Migrations/**"
 
+# Dependency review. Off by default. Lists the packages that the pull request adds, removes or changes in the lockfiles it changes
+# (npm package-lock.json, NuGet packages.lock.json, pip requirements*.txt, poetry.lock and uv.lock), comparing each lockfile on the base
+# commit with the pull request's version, and checks the added and changed packages against the lists below. Licences come only from the
+# lockfile (npm lockfiles carry some; the others carry none); a licence the lockfile does not give is "unknown". Nothing is fetched.
+dependencyReview:
+  enabled: false
+  severity: Major                 # a denied package, a denied licence, or a licence outside allowedLicences
+  unknownLicenceSeverity: Info    # the list of packages with an unknown licence, reported only when allowedLicences is set
+  allowedLicences: []             # SPDX identifiers, for example [MIT, Apache-2.0]; empty: any licence that is not denied
+  deniedLicences: []              # SPDX identifiers, for example [GPL-3.0-only, AGPL-3.0-only]
+  deniedPackages: []              # names, for example [left-pad] for any ecosystem or [npm:left-pad] for one
+  exclude: []                     # globs of lockfiles not to read, for example "test/fixtures/**"
+
 prRisk:
   enabled: true
   warnIfChangedFilesOver: 50

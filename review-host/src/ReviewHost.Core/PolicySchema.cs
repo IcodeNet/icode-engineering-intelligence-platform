@@ -59,6 +59,7 @@ public static class PolicySchema
         Obj("actionPinning", B("enabled"), S("severity"), L("allowedOwners"), B("honourLockfile")),
         Obj("testExpectation", B("enabled"), L("stacks"), L("watchPathPrefixes"), L("testPathPrefixes"), L("testFileNameRegexes")),
         Obj("changedLineCoverage", B("enabled"), N("minimumPercent"), S("severity"), L("reports"), L("exclude")),
+        Obj("dependencyReview", B("enabled"), S("severity"), S("unknownLicenceSeverity"), L("allowedLicences"), L("deniedLicences"), L("deniedPackages"), L("exclude")),
         Obj("prRisk",
             B("enabled"),
             I("warnIfChangedFilesOver"),
