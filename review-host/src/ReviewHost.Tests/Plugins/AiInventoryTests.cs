@@ -865,8 +865,8 @@ public class AiInventoryTests : IDisposable
 
     // Patterns
 
-    // Hostile lines for the bare o-series forms: long runs of word characters before a model key, many keys and quotes with no closing quote. Each
-    // pattern must stay well inside its 100 ms limit, so no line is skipped for a timeout.
+    // Hostile lines for the bare o-series and phi-N forms: long runs of word characters or spaces before a model key, many keys, and quotes with no
+    // closing quote. The id is matched before the bounded look back, so each pattern stays well inside its 100 ms limit and no line is skipped.
     [Fact]
     public void BareOSeries_StaysInsideTheTimeLimit_OnHostileLines()
     {
@@ -876,6 +876,8 @@ public class AiInventoryTests : IDisposable
             string.Concat(Enumerable.Repeat("model=o1-", 20_000)),
             string.Concat(Enumerable.Repeat("\"o3", 30_000)),
             new string('_', 100_000) + "model" + new string(' ', 50_000) + "= o4",
+            new string(' ', 100_000) + "= o3 " + new string(' ', 100_000) + "phi-4",
+            string.Concat(Enumerable.Repeat("model" + new string(' ', 19) + "= o3 ", 5_000)),
         };
         var scanner = new AiInventoryPatterns.Scanner();
         foreach (var line in lines)

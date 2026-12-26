@@ -163,13 +163,18 @@ internal static class AiInventoryPatterns
     // not count). A bare o1, o3 or o4 is a common variable name (o1 = 2), so alone it counts only straight after the same model key or --model as a
     // bare phi-N (model: o3, MODEL=o1, --model o4) and not when a -, . or : with a letter or digit follows (model: o1-2 is a sum), or inside matching
     // quotes ("o3", 'o1'), so "o3 notation" in prose does not count.
+    // What may stand straight before a bare phi-N or o-series id: a key whose name contains "model" in any letter case, then : or =, or --model. The
+    // id is matched first and this is checked behind it, and every repeat is bounded (a key name of up to 40 characters each side of "model", up to 20
+    // spaces), so a long run of spaces or word characters cannot make the look back run for every position of the line.
+    private const string ModelKey = @"(?i:\w{0,40}model\w{0,40})[""']?\s{0,20}[:=]\s{0,20}|--model\s{1,20}";
+
     private static readonly Regex ModelName = new(
         @"(?<![A-Za-z0-9_\-])(?<model>"
         + @"gpt-(?:3\.5|4(?:\.\d)?o?|5(?:\.\d)?|oss)" + DashParts
         + @"|o[13]-(?:mini|preview|pro|20\d{2}-\d{2}-\d{2})" + DashParts
         + @"|o4-mini" + DashParts
-        + @"|(?<=(?i:\w*model\w*)[""']?\s*[:=]\s*|--model\s+)o[134](?![-.:]?[A-Za-z0-9_])"
-        + @"|(?<=(?<oq>[""'`]))o[134](?=\k<oq>)"
+        + @"|o[134](?<=(?:" + ModelKey + @")o[134])(?![-.:]?[A-Za-z0-9_])"
+        + @"|o[134](?<=(?<oq>[""'`])o[134])(?=\k<oq>)"
         + @"|claude-(?:(?:\d(?:[.-]\d)?-)?(?:opus|sonnet|haiku|instant)(?:-\d{1,2}(?:[.-]\d{1,2})?)?|\d(?:\.\d)?)(?:-\d{8}|-latest)?(?:-v\d{1,2}(?::\d{1,2})?)?"
         + @"|gemini-(?:\d(?:\.\d)?|pro|ultra|nano|flash|exp)" + DashParts
         + @"|[Ll]lama-?\d(?:\.\d)?" + TagParts
@@ -181,7 +186,7 @@ internal static class AiInventoryPatterns
         + @"|[Qq]wen(?:\d(?:\.\d)?|-(?i:max|plus|turbo|long|vl|coder|math|audio|omni))" + TagParts
         + @"|[Pp]hi-[3-9]\.\d" + TagParts
         + @"|[Pp]hi-[3-9][-:]" + ModelWordPart + TagParts
-        + @"|(?<=[""'`]|(?i:microsoft)/|/models/|(?i:\w*model\w*)[""']?\s*[:=]\s*|--model\s+)[Pp]hi-[3-9]" + TagParts
+        + @"|[Pp]hi-[3-9](?<=(?:[""'`]|(?i:microsoft)/|/models/|" + ModelKey + @")[Pp]hi-[3-9])" + TagParts
         + @"|[Pp]hi[3-9](?:\.\d)?:" + ModelPart + TagParts
         + @")(?![A-Za-z0-9_])",
         Options, MatchTimeout);
