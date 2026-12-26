@@ -582,20 +582,26 @@ internal static class AiInventoryPatterns
             var result = new System.Text.StringBuilder(name.Length);
             char? quote = null;
             foreach (var c in name)
-            {
-                if (quote is { } q)
-                {
-                    if (c == q)
-                        quote = null;
-                    else
-                        result.Append(c == '.' ? QuotedDot : c);
-                }
-                else if (c is '"' or '\'')
-                    quote = c;
-                else if (!char.IsWhiteSpace(c))
-                    result.Append(c);
-            }
+                quote = TomlNameChar(c, quote, result);
             return result.ToString();
+        }
+
+        // Adds one character of a name to the result and gives the quote that is open after it: inside quotes every character but the closing quote
+        // is kept (a dot as QuotedDot); outside them a quote opens a string and white space is dropped.
+        private static char? TomlNameChar(char c, char? quote, System.Text.StringBuilder result)
+        {
+            if (quote is { } q)
+            {
+                if (c == q)
+                    return null;
+                result.Append(c == '.' ? QuotedDot : c);
+                return q;
+            }
+            if (c is '"' or '\'')
+                return c;
+            if (!char.IsWhiteSpace(c))
+                result.Append(c);
+            return null;
         }
 
         // How many brackets ([ and {) the text opens less those it closes, outside strings and before a comment.
@@ -607,24 +613,32 @@ internal static class AiInventoryPatterns
             {
                 var c = text[i];
                 if (quote is { } q)
-                {
-                    if (c == '\\' && q == '"')
-                        i++;
-                    else if (c == q)
-                        quote = null;
-                    continue;
-                }
-                if (c == '#')
+                    (quote, i) = InString(c, i, q);
+                else if (c == '#')
                     break;
-                if (c is '"' or '\'')
+                else if (c is '"' or '\'')
                     quote = c;
-                else if (c is '[' or '{')
-                    depth++;
-                else if (c is ']' or '}')
-                    depth--;
+                else
+                    depth += BracketStep(c);
             }
             return depth;
         }
+
+        // Inside a string opened by q: a backslash in a double-quoted string skips the next character, and q closes the string.
+        private static (char? Quote, int Index) InString(char c, int i, char q)
+        {
+            if (c == '\\' && q == '"')
+                return (q, i + 1);
+            return (c == q ? null : q, i);
+        }
+
+        // +1 for a bracket that opens ([ or {), -1 for one that closes, 0 for any other character.
+        private static int BracketStep(char c) => c switch
+        {
+            '[' or '{' => 1,
+            ']' or '}' => -1,
+            _ => 0,
+        };
 
         private List<string> Models(string text)
         {

@@ -465,6 +465,16 @@ public class AiInventoryTests : IDisposable
         None("pyproject.toml", lines);
     }
 
+    // Brackets inside strings (also after an escaped quote) and after a comment do not open or close the list, so the list ends at its own ].
+    [Fact]
+    public void PyProject_BracketsInStringsAndComments_DoNotMoveTheEndOfTheList()
+    {
+        var f = Single("pyproject.toml", "[project]", "dependencies = [ \"acme-orders\\\"[x\", 'acme-web[{', # [ {", "  \"openai\",", "]",
+            "[tool.acme]", "plugins = [\"anthropic\"]");
+        Assert.Contains("AI provider SDK or package: OpenAI.", f.Message);
+        Assert.DoesNotContain("Anthropic", f.Message);
+    }
+
     [Fact]
     public void PyProject_LineAfterACommentedLine_StillCounts()
     {
