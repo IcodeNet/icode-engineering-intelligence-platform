@@ -13,14 +13,8 @@ public sealed class RiskUnknownsAnalyzer : IDimensionAnalyzer
         var config = LoadConfig(context);
         var normalizedPaths = context.ChangedFiles.Select(NormalizePath).ToList();
 
-        var hasTestChange = normalizedPaths.Any(p => MatchesAnyIndicator(p, config.TestPathIndicators));
-        var hasSourceChange = normalizedPaths.Any(IsLikelySourcePath) && !hasTestChange;
-        var sourceFilesWithoutTest = hasSourceChange
-            ? normalizedPaths.Where(p => IsLikelySourcePath(p) && !MatchesAnyIndicator(p, config.TestPathIndicators)).ToList()
-            : new List<string>();
-        var criticalPathFiles = config.CriticalPathPrefixes.Count > 0
-            ? normalizedPaths.Where(p => MatchesAnyPrefix(p, config.CriticalPathPrefixes)).ToList()
-            : new List<string>();
+        var sourceFilesWithoutTest = SourceFilesWithoutTest(normalizedPaths, config.TestPathIndicators);
+        var criticalPathFiles = normalizedPaths.Where(p => MatchesAnyPrefix(p, config.CriticalPathPrefixes)).ToList();
         var deletePathPrefixes = GetPathPrefixesWithDeletes(context.UnifiedDiff, config.WarnIfDeletesUnderPaths);
         var hasSensitiveDelete = deletePathPrefixes.Count > 0;
 
@@ -30,32 +24,7 @@ public sealed class RiskUnknownsAnalyzer : IDimensionAnalyzer
         var findings = new List<Finding>();
 
         if (signals > 0)
-        {
-            var reasons = new List<string>();
-            if (deletePathPrefixes.Count > 0)
-                reasons.Add($"Sensitive deletes under: {string.Join(", ", deletePathPrefixes.Select(p => "`" + p + "`"))}");
-            if (criticalPathFiles.Count > 0)
-                reasons.Add($"Critical path(s) touched: {string.Join(", ", criticalPathFiles.Take(5).Select(f => "`" + f + "`"))}{(criticalPathFiles.Count > 5 ? " (+" + (criticalPathFiles.Count - 5) + " more)" : "")}");
-            if (sourceFilesWithoutTest.Count > 0)
-                reasons.Add($"Source changed without test change: {string.Join(", ", sourceFilesWithoutTest.Take(5).Select(f => "`" + f + "`"))}{(sourceFilesWithoutTest.Count > 5 ? " (+" + (sourceFilesWithoutTest.Count - 5) + " more)" : "")}");
-
-            var firstFile = criticalPathFiles.FirstOrDefault()
-                ?? sourceFilesWithoutTest.FirstOrDefault()
-                ?? "";
-            var message = "Risk unknowns: " + string.Join(" ", reasons) + ".";
-            findings.Add(new Finding
-            {
-                Id = "PrRisk-RiskUnknowns",
-                Severity = Severity.Info,
-                Rule = "PrRisk",
-                Message = message,
-                File = firstFile,
-                Category = "Risk",
-                Suggestion = "Call out unknowns explicitly in the PR and add targeted validation steps.",
-                Confidence = 0.75,
-                RuleDocUrl = PrRiskRuleDocs.GetUrl("PrRisk-RiskUnknowns")
-            });
-        }
+            findings.Add(BuildFinding(deletePathPrefixes, criticalPathFiles, sourceFilesWithoutTest));
 
         return new DimensionResult
         {
@@ -68,22 +37,41 @@ public sealed class RiskUnknownsAnalyzer : IDimensionAnalyzer
         };
     }
 
-    private static bool HasDeletesUnderPath(string unifiedDiff, string pathPrefix)
+    // The changed source files, when the pull request changes no test file; none when it changes a test.
+    private static List<string> SourceFilesWithoutTest(List<string> paths, IReadOnlyList<string> testIndicators)
     {
-        string? currentFile = null;
-        foreach (var line in unifiedDiff.Split('\n'))
-        {
-            if (line.StartsWith("--- a/"))
-                currentFile = line["--- a/".Length..].Trim();
-            else if (line.StartsWith("-") && !line.StartsWith("---") && currentFile != null)
-            {
-                var normalized = currentFile.Replace('\\', '/');
-                if (PathPrefix.Matches(normalized, pathPrefix))
-                    return true;
-            }
-        }
-        return false;
+        if (paths.Any(p => MatchesAnyIndicator(p, testIndicators)))
+            return new List<string>();
+        return paths.Where(IsLikelySourcePath).ToList();
     }
+
+    private static Finding BuildFinding(List<string> deletePathPrefixes, List<string> criticalPathFiles, List<string> sourceFilesWithoutTest)
+    {
+        var reasons = new List<string>();
+        if (deletePathPrefixes.Count > 0)
+            reasons.Add($"Sensitive deletes under: {string.Join(", ", deletePathPrefixes.Select(p => "`" + p + "`"))}");
+        if (criticalPathFiles.Count > 0)
+            reasons.Add($"Critical path(s) touched: {FirstFiveWithRest(criticalPathFiles)}");
+        if (sourceFilesWithoutTest.Count > 0)
+            reasons.Add($"Source changed without test change: {FirstFiveWithRest(sourceFilesWithoutTest)}");
+
+        return new Finding
+        {
+            Id = "PrRisk-RiskUnknowns",
+            Severity = Severity.Info,
+            Rule = "PrRisk",
+            Message = "Risk unknowns: " + string.Join(" ", reasons) + ".",
+            File = criticalPathFiles.FirstOrDefault() ?? sourceFilesWithoutTest.FirstOrDefault() ?? "",
+            Category = "Risk",
+            Suggestion = "Call out unknowns explicitly in the PR and add targeted validation steps.",
+            Confidence = 0.75,
+            RuleDocUrl = PrRiskRuleDocs.GetUrl("PrRisk-RiskUnknowns")
+        };
+    }
+
+    // The first five files as code spans, then "(+N more)" when there are more.
+    private static string FirstFiveWithRest(List<string> files) =>
+        string.Join(", ", files.Take(5).Select(f => "`" + f + "`")) + (files.Count > 5 ? " (+" + (files.Count - 5) + " more)" : "");
 
     private static List<string> GetPathPrefixesWithDeletes(string? unifiedDiff, IReadOnlyList<string> pathPrefixes)
     {

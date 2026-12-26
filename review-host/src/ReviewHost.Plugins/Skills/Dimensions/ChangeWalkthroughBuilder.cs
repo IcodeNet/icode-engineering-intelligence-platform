@@ -116,19 +116,23 @@ public static class ChangeWalkthroughBuilder
         return DiffAnalysisHelpers.NormalizePath(text);
     }
 
-    /// <summary>The paths read from the file headers of a diff.</summary>
-    internal sealed record DiffHeaders(HashSet<string> Added, List<string> Deleted, Dictionary<string, int> DeletedLines);
+    /// <summary>
+    /// The paths read from the file headers of a diff. <c>Renamed</c> holds each rename (<c>rename from</c> and <c>rename to</c> lines) as its old and new
+    /// path; a renamed file is in neither <c>Added</c> nor <c>Deleted</c>.
+    /// </summary>
+    internal sealed record DiffHeaders(HashSet<string> Added, List<string> Deleted, Dictionary<string, int> DeletedLines, List<(string From, string To)> Renamed);
 
     // Reads the header lines of each file of a diff, one line at a time.
     private sealed class HeaderReader
     {
-        public DiffHeaders Result { get; } = new(new HashSet<string>(StringComparer.Ordinal), new List<string>(), new Dictionary<string, int>(StringComparer.Ordinal));
+        public DiffHeaders Result { get; } = new(new HashSet<string>(StringComparer.Ordinal), new List<string>(), new Dictionary<string, int>(StringComparer.Ordinal), new List<(string From, string To)>());
 
         private bool _inHeader = true;
         private string? _oldPath;
         private bool _oldIsNull;
         private string? _gitPath;
         private string? _deletedPath;
+        private string? _renamedFrom;
 
         public void Read(string line)
         {
@@ -158,22 +162,70 @@ public static class ChangeWalkthroughBuilder
             _oldIsNull = false;
             _gitPath = null;
             _deletedPath = null;
+            _renamedFrom = null;
         }
 
+        // Each header line is read by the first reader that takes it.
         private void ReadHeaderLine(string line)
         {
-            // An empty file has no --- and +++ lines: its mode line and the path of the diff --git line tell.
-            if (_gitPath != null && line.StartsWith("new file mode", StringComparison.Ordinal))
+            _ = ReadModeLine(line) || ReadRenameLine(line) || ReadPathLine(line);
+        }
+
+        // An empty file has no --- and +++ lines: its mode line and the path of the diff --git line tell.
+        private bool ReadModeLine(string line)
+        {
+            if (_gitPath == null)
+                return false;
+            if (line.StartsWith("new file mode", StringComparison.Ordinal))
+            {
                 Result.Added.Add(_gitPath);
-            else if (_gitPath != null && line.StartsWith("deleted file mode", StringComparison.Ordinal))
-                AddDeleted(_gitPath);
-            else if (line.StartsWith("--- ", StringComparison.Ordinal))
+                return true;
+            }
+            if (!line.StartsWith("deleted file mode", StringComparison.Ordinal))
+                return false;
+            AddDeleted(_gitPath);
+            return true;
+        }
+
+        private bool ReadRenameLine(string line)
+        {
+            if (line.StartsWith("rename from ", StringComparison.Ordinal))
+            {
+                _renamedFrom = RenamePath(line["rename from ".Length..]);
+                return true;
+            }
+            if (!line.StartsWith("rename to ", StringComparison.Ordinal))
+                return false;
+            AddRename(RenamePath(line["rename to ".Length..]));
+            return true;
+        }
+
+        private void AddRename(string? to)
+        {
+            if (_renamedFrom != null && to != null)
+                Result.Renamed.Add((_renamedFrom, to));
+            _renamedFrom = null;
+        }
+
+        private bool ReadPathLine(string line)
+        {
+            if (line.StartsWith("--- ", StringComparison.Ordinal))
             {
                 _oldPath = HeaderPath(line[4..], "a/");
                 _oldIsNull = _oldPath == null;
+                return true;
             }
-            else if (line.StartsWith("+++ ", StringComparison.Ordinal))
-                ReadNewPath(HeaderPath(line[4..], "b/"));
+            if (!line.StartsWith("+++ ", StringComparison.Ordinal))
+                return false;
+            ReadNewPath(HeaderPath(line[4..], "b/"));
+            return true;
+        }
+
+        // The path of a rename line has no a/ or b/ prefix, and may be C-quoted.
+        private static string? RenamePath(string text)
+        {
+            var path = DiffAnalysisHelpers.NormalizePath(GitQuotedPath.Unquote(text.Trim()));
+            return path.Length == 0 ? null : path;
         }
 
         private void ReadNewPath(string? path)
