@@ -163,6 +163,15 @@
       },
       "additionalProperties": false
     },
+    "aiInventory": {
+      "description": "Off by default. One Info finding per changed file whose added lines import an AI provider's SDK or name its package, name a model, or configure an MCP (Model Context Protocol) server, and per MCP server configuration file the pull request adds. Info only, so it never gates a merge.",
+      "type": "object",
+      "properties": {
+        "enabled": {"type": ["boolean", "integer", "string"]},
+        "exclude": {"description": "Globs of changed files that are not read, for example test fixtures. paths.exclude also applies. Default: none.", "type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
     "prRisk": {
       "type": "object",
       "properties": {

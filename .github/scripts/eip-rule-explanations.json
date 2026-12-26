@@ -422,6 +422,13 @@
       "fix": "Tick \"Write the PR template and issue forms\" in the EIP controls issue, which opens a pull request that adds the file for a person to merge. Without the controls issue, write the file with `ReviewHost --render-templates` into a new folder, copy it into a branch and open a pull request.",
       "doc": "docs/wiki/Policy-cookbook.md#template-drift",
       "suppress": "Templates"
+    },
+    "AiInventory-Use": {
+      "title": "AI use inventory",
+      "checks": "Lists the AI use a pull request adds to a file: an import of an AI provider's SDK (software development kit, the code library for its service) or its package, a model name such as gpt-4o, or an MCP (Model Context Protocol) server configuration such as .mcp.json. Read from added lines and file names only. Always Info, so it never gates.",
+      "fix": "Nothing to fix. Check that this AI use is approved and recorded where your organisation lists its AI use, and that any key comes from a secret store.",
+      "doc": "docs/wiki/Policy-cookbook.md#ai-use-inventory",
+      "suppress": null
     }
   },
   "families": [

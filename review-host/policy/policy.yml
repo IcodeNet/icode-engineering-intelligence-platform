@@ -165,6 +165,14 @@ dependencyReview:
   deniedPackages: []              # names, for example [left-pad] for any ecosystem or [npm:left-pad] for one
   exclude: []                     # globs of lockfiles not to read, for example "test/fixtures/**"
 
+# AI use inventory. Off by default. One Info finding per changed file whose added lines import an AI provider's SDK (software development kit,
+# the code library for its service) or name its package, name a model (for example gpt-4o or claude-sonnet-4-5), or configure an MCP (Model
+# Context Protocol) server, and per MCP server configuration file (for example .mcp.json or .vscode/mcp.json) the pull request adds. The
+# patterns are built in. Info only, so it never gates a merge.
+aiInventory:
+  enabled: false
+  exclude: []                     # globs of changed files not to read, for example "test/fixtures/**"
+
 prRisk:
   enabled: true
   warnIfChangedFilesOver: 50

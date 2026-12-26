@@ -113,6 +113,21 @@ public sealed record DependencyReviewConfig
 }
 
 /// <summary>
+/// The <c>aiInventory</c> policy section: an Info finding for each changed file whose added lines import an AI provider's SDK (software development kit, the code
+/// library for its service), name a model, or configure an MCP (Model Context Protocol) server, and for each MCP server configuration file the pull request adds.
+/// Off by default, so a policy without the section changes nothing. Its findings are Info, so they never gate a merge.
+/// </summary>
+public sealed record AiInventoryConfig
+{
+    /// <summary>Whether the check runs. Default false.</summary>
+    public bool Enabled { get; init; }
+    /// <summary>Globs of changed files that are not read, for example test fixtures. Empty by default. <c>paths.exclude</c> also applies.</summary>
+    public IReadOnlyList<string> Exclude { get; init; } = Array.Empty<string>();
+    /// <summary>Problems found while reading the section; the check still runs with the defaults for those keys.</summary>
+    public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
+}
+
+/// <summary>
 /// The <c>actionPinning</c> policy section: GitHub Actions references in changed workflow and composite action files must name a full commit SHA.
 /// Off by default, so a policy without the section changes nothing.
 /// </summary>
