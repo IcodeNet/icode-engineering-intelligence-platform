@@ -53,15 +53,20 @@ internal static class DiffAnalysisHelpers
         return headers.Renamed.Any(r => PathPrefix.Matches(r.From, prefix) && !PathPrefix.Matches(r.To, prefix));
     }
 
+    // Extensions of files that are never counted as source, the parts of a path that mark a test, and the extensions of source files.
+    private static readonly string[] NonSourceExtensions = [".md", ".json", ".yml", ".yaml", ".txt"];
+    private static readonly string[] TestPathMarkers = ["/test/", "/tests/", "__tests__", ".test.", ".spec."];
+    private static readonly string[] SourceExtensions = [".cs", ".ts", ".tsx", ".js", ".jsx", ".py", ".java"];
+
     internal static bool IsLikelySourcePath(string path)
     {
         var n = NormalizePath(path).ToLowerInvariant();
-        if (n.EndsWith(".md") || n.EndsWith(".json") || n.EndsWith(".yml") || n.EndsWith(".yaml") || n.EndsWith(".txt"))
+        if (EndsWithAny(n, NonSourceExtensions) || TestPathMarkers.Any(n.Contains))
             return false;
-        if (n.Contains("/test/") || n.Contains("/tests/") || n.Contains("__tests__") || n.Contains(".test.") || n.Contains(".spec."))
-            return false;
-        return n.EndsWith(".cs") || n.EndsWith(".ts") || n.EndsWith(".tsx") || n.EndsWith(".js") || n.EndsWith(".jsx") || n.EndsWith(".py") || n.EndsWith(".java");
+        return EndsWithAny(n, SourceExtensions);
     }
+
+    private static bool EndsWithAny(string path, string[] suffixes) => suffixes.Any(path.EndsWith);
 
     internal static int CountMatches(string input, string pattern) =>
         Regex.Matches(input, pattern, RegexOptions.IgnoreCase).Count;

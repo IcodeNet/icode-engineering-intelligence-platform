@@ -165,29 +165,60 @@ public static class ChangeWalkthroughBuilder
             _renamedFrom = null;
         }
 
+        // Each header line is read by the first reader that takes it.
         private void ReadHeaderLine(string line)
         {
-            // An empty file has no --- and +++ lines: its mode line and the path of the diff --git line tell.
-            if (_gitPath != null && line.StartsWith("new file mode", StringComparison.Ordinal))
-                Result.Added.Add(_gitPath);
-            else if (_gitPath != null && line.StartsWith("deleted file mode", StringComparison.Ordinal))
-                AddDeleted(_gitPath);
-            else if (line.StartsWith("rename from ", StringComparison.Ordinal))
-                _renamedFrom = RenamePath(line["rename from ".Length..]);
-            else if (line.StartsWith("rename to ", StringComparison.Ordinal))
+            _ = ReadModeLine(line) || ReadRenameLine(line) || ReadPathLine(line);
+        }
+
+        // An empty file has no --- and +++ lines: its mode line and the path of the diff --git line tell.
+        private bool ReadModeLine(string line)
+        {
+            if (_gitPath == null)
+                return false;
+            if (line.StartsWith("new file mode", StringComparison.Ordinal))
             {
-                var to = RenamePath(line["rename to ".Length..]);
-                if (_renamedFrom != null && to != null)
-                    Result.Renamed.Add((_renamedFrom, to));
-                _renamedFrom = null;
+                Result.Added.Add(_gitPath);
+                return true;
             }
-            else if (line.StartsWith("--- ", StringComparison.Ordinal))
+            if (!line.StartsWith("deleted file mode", StringComparison.Ordinal))
+                return false;
+            AddDeleted(_gitPath);
+            return true;
+        }
+
+        private bool ReadRenameLine(string line)
+        {
+            if (line.StartsWith("rename from ", StringComparison.Ordinal))
+            {
+                _renamedFrom = RenamePath(line["rename from ".Length..]);
+                return true;
+            }
+            if (!line.StartsWith("rename to ", StringComparison.Ordinal))
+                return false;
+            AddRename(RenamePath(line["rename to ".Length..]));
+            return true;
+        }
+
+        private void AddRename(string? to)
+        {
+            if (_renamedFrom != null && to != null)
+                Result.Renamed.Add((_renamedFrom, to));
+            _renamedFrom = null;
+        }
+
+        private bool ReadPathLine(string line)
+        {
+            if (line.StartsWith("--- ", StringComparison.Ordinal))
             {
                 _oldPath = HeaderPath(line[4..], "a/");
                 _oldIsNull = _oldPath == null;
+                return true;
             }
-            else if (line.StartsWith("+++ ", StringComparison.Ordinal))
-                ReadNewPath(HeaderPath(line[4..], "b/"));
+            if (!line.StartsWith("+++ ", StringComparison.Ordinal))
+                return false;
+            ReadNewPath(HeaderPath(line[4..], "b/"));
+            return true;
         }
 
         // The path of a rename line has no a/ or b/ prefix, and may be C-quoted.
