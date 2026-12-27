@@ -93,6 +93,7 @@ public static class GoldenCaseEngine
             AgentPrompt(applied, policyPath))
         {
             PreMergeChecks = PreMergeChecks(input, applied, policyPath, gate, advisoryOnly, skills.Contains("PrHygiene")),
+            SecuritySurface = SecuritySurface(ctx, applied, policyPath, skills.Contains("DependencyReview")),
             ChangeType = ChangeType(input, ctx, policyPath)
         };
     }
@@ -183,6 +184,20 @@ public static class GoldenCaseEngine
         var lines = new List<string>();
         ReviewDetailsMarkdown.AppendSection(lines, details);
         return string.Join("\n", lines).TrimEnd() + (lines.Count > 0 ? "\n" : "");
+    }
+
+    /// <summary>
+    /// The security surface section as <c>report.md</c> carries it (report.securitySurface.enabled), from the whole change (paths.exclude not applied) and every
+    /// finding of the run, or empty when the policy turns it off. Compared with <c>expected_security_surface.md</c> when a case has that file.
+    /// </summary>
+    public static string SecuritySurface(ReviewContext ctx, IReadOnlyList<Finding> findings, string policyPath, bool dependencyReviewRan)
+    {
+        if (!PolicyLoader.LoadReportSecuritySurface(policyPath).Enabled)
+            return "";
+        var surface = ReviewHost.Skills.SecuritySurfaceBuilder.Build(new ReviewHost.Skills.SecuritySurfaceInput(ctx.AllChangedFiles, ctx.FullUnifiedDiff, findings, dependencyReviewRan));
+        var lines = new List<string>();
+        SecuritySurfaceMarkdown.AppendSection(lines, surface);
+        return string.Join("\n", lines).TrimEnd() + "\n";
     }
 
     /// <summary>
@@ -411,6 +426,9 @@ public sealed record GoldenRunOutput(IReadOnlyList<Finding> Findings, bool GateP
 {
     /// <summary>The "Pre-merge checks" block of <c>report.md</c> (see <see cref="GoldenCaseEngine.PreMergeChecks"/>).</summary>
     public string PreMergeChecks { get; init; } = "";
+
+    /// <summary>The security surface section of <c>report.md</c> (see <see cref="GoldenCaseEngine.SecuritySurface"/>).</summary>
+    public string SecuritySurface { get; init; } = "";
 
     /// <summary>The change type line of <c>report.md</c> (see <see cref="GoldenCaseEngine.ChangeType"/>).</summary>
     public string ChangeType { get; init; } = "";

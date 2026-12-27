@@ -89,6 +89,7 @@ internal static class Program
                     ("expected_pre_merge_checks.md", output.PreMergeChecks, "PRE-MERGE CHECKS"),
                     ("expected_review_details.md", output.ReviewDetails, "REVIEW DETAILS"),
                     ("expected_agent_prompt.md", output.AgentPrompt, "AGENT PROMPT"),
+                    ("expected_security_surface.md", output.SecuritySurface, "SECURITY SURFACE"),
                     ("expected_change_type.md", output.ChangeType, "CHANGE TYPE")
                 })
                 {

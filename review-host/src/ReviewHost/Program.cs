@@ -477,6 +477,20 @@ var mergeRisk = PolicyLoader.LoadReportMergeRisk(effectivePolicyPath).Enabled
             GitFailed: gitFailureFailsRun),
         overrideEvaluation)
     : null;
+// report.securitySurface.enabled (default on): one rating from Low to High for the security surface of the change, with one line per signal, from the
+// changed paths, the diff (paths.exclude not applied, so an excluded file still counts) and the findings. Display and outputs only: it never changes a
+// finding or the gate.
+SecuritySurfaceSummary? securitySurface = null;
+if (PolicyLoader.LoadReportSecuritySurface(effectivePolicyPath).Enabled)
+{
+    var policyRelative = string.IsNullOrEmpty(fullRepoPolicyPath) ? null : Path.GetRelativePath(repoRoot, fullRepoPolicyPath).Replace('\\', '/');
+    securitySurface = ReviewHost.Skills.SecuritySurfaceBuilder.Build(new ReviewHost.Skills.SecuritySurfaceInput(
+        context.AllChangedFiles,
+        context.FullUnifiedDiff,
+        findings,
+        pluginOutcomes.Any(o => o.Name == ReviewHost.Skills.DependencyReviewSkill.RuleName && o.Status == "success"),
+        policyRelative != null && !policyRelative.StartsWith("../", StringComparison.Ordinal) ? policyRelative : null));
+}
 // report.changeType.enabled (default on): the kind of change and, for a bug fix, the severity of the issue fixed, from the title prefix, the labels of the
 // linked issues the host read and every changed file (paths.exclude not applied). Display only: it never changes a finding or the gate.
 var changeType = PolicyLoader.LoadReportChangeType(effectivePolicyPath).Enabled
@@ -487,8 +501,8 @@ var changeType = PolicyLoader.LoadReportChangeType(effectivePolicyPath).Enabled
 var walkthrough = PolicyLoader.LoadReportWalkthrough(effectivePolicyPath).Enabled
     ? ReviewHost.Skills.Dimensions.ChangeWalkthroughBuilder.Build(context.ChangedFiles, context.UnifiedDiff, skippedFiles)
     : null;
-// report.sequenceDiagram.enabled (default on): the call view of the changed code for report.md, drawn from the parsed source. Display-only: it adds no
-// finding and never affects the gate; a view too large to draw, or with no call that resolves, records one Report.CallView limit instead.
+// report.sequenceDiagram.enabled (default on): the call view of the changed code for report.md, drawn from the parsed source, shown only with at least
+// three steps (CallViewMermaid.MinSteps). Display-only: it adds no finding and never affects the gate; a view too large to draw, or with no call that resolves, records one Report.CallView limit instead.
 CallViewDiagram? callView = null;
 if (PolicyLoader.LoadReportSequenceDiagram(effectivePolicyPath).Enabled)
 {
@@ -576,7 +590,7 @@ var commitUrlPrefix = RelatedPullRequestsMarkdown.IsValidRepository(metadata.Rep
     : null;
 // Every check has finished: the limits of the run go to report.md and run-summary.json.
 var analysisLimitList = context.Limits.Snapshot();
-ArtifactWriter.Write(outputDir, findings, metadata, routing, advisoryOnlyPlugins, analysisLimitList, reportAnnotations.MinSeverity, walkthrough, callView, relatedPullRequests, reviewDetails, agentPrompt, sinceLastReview, runUrlPrefix, mergeRisk, commitUrlPrefix, changeType);
+ArtifactWriter.Write(outputDir, findings, metadata, routing, advisoryOnlyPlugins, analysisLimitList, reportAnnotations.MinSeverity, walkthrough, callView, relatedPullRequests, reviewDetails, agentPrompt, sinceLastReview, runUrlPrefix, mergeRisk, commitUrlPrefix, securitySurface, changeType);
 BaselineStore.Write(outputDir, findings, metadata);
 
 // A refused repository policy fails a gating run. EIP-Config findings never gate and a policy suppression could hide a new rule,
@@ -608,7 +622,7 @@ var runCost = RunCostBuilder.Build(
 var reviewEffort = PolicyLoader.LoadReportReviewEffort(effectivePolicyPath).Enabled
     ? ReviewHost.Skills.Dimensions.ReviewEffortEstimator.Estimate(context.ChangedFiles, context.UnifiedDiff, metadata.PrRiskMetrics)
     : null;
-var runSummary = RunSummaryWriter.Build(findings, metadata, passed, aiAudit, baselineSummary, orgSummary, analysisLimitList, runCost, reviewEffort, preMergeChecksSummary, mergeRisk, templatesDrift, overrideEvaluation);
+var runSummary = RunSummaryWriter.Build(findings, metadata, passed, aiAudit, baselineSummary, orgSummary, analysisLimitList, runCost, reviewEffort, preMergeChecksSummary, mergeRisk, templatesDrift, overrideEvaluation, securitySurface);
 RunSummaryWriter.Write(outputDir, runSummary);
 // dashboard-record.json: a compact projection of run-summary.json and findings.json for an organisation-wide dashboard; dashboard.details (default true)
 // adds one entry per finding. GITHUB_BASE_REF, GITHUB_RUN_ATTEMPT and GITHUB_EVENT_NAME are set by the runner on every step.

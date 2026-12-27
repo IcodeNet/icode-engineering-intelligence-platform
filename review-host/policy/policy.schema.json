@@ -586,6 +586,17 @@
           },
           "additionalProperties": false
         },
+        "securitySurface": {
+          "description": "The security surface rating: Low, Medium or High for how much of what guards the system the change touches, with one line per signal (paths about auth, crypto, secrets or permissions; workflow permissions: or secrets: lines; added network calls or process starts; a new dependency; CODEOWNERS or policy files; unpinned actions), in a folded block near the top of report.md and the pull request comment. The rating is also written to run-summary.json (SecuritySurface). It never adds a finding or affects the gate.",
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "description": "Rate the security surface. Default true. false leaves the block out and writes SecuritySurface as null.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
         "changeType": {
           "description": "The change type line: the kind of change (for example Bug fix, Feature or Documentation, or not sure when the signals disagree) and, for a bug fix, the severity of the issue fixed, near the top of report.md and the pull request comment. It comes from fixed rules: the conventional-commit prefix of the title, the labels of the linked issues and the files changed. It never adds a finding or affects the gate.",
           "type": "object",

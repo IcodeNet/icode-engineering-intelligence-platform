@@ -36,6 +36,7 @@ Defaults that matter when you write a section:
 | `report` | `preMergeChecks.enabled` | On: `report.md` and the comment carry the [pre-merge checks](#pre-merge-checks) table when a `prHygiene` rule is on |
 | `report` | `checkRuns.enabled` | Off: `run-summary.json` records `PreMergeChecks.CheckRunsEnabled: false`, and the opt-in `eip-check-runs.yml` makes no check run; see [pre-merge checks](#pre-merge-checks) |
 | `report` | `mergeRisk.enabled` | On: `report.md` and the comment carry the [merge risk](#merge-risk) line, and the workflow outputs `merge-risk` and `merge-risk-sha` are set |
+| `report` | `securitySurface.enabled` | On: `report.md` and the comment carry the folded [security surface](#security-surface) rating, and `run-summary.json` has `SecuritySurface` |
 | `report` | `reviewDetails.enabled` | On: `report.md` and the comment end with the [review details](#review-details) block |
 | `report` | `changeType.enabled` | On: `report.md` and the comment carry the [change type](#change-type) line |
 | `report` | `agentPrompt.enabled` | On: `report.md` and the comment carry the [prompt for AI agents](#prompt-for-ai-agents) block |
@@ -574,7 +575,10 @@ report:
 sequenceDiagram
     participant p1_checkout_ts as checkout.ts
     participant p2_pricing_ts as pricing.ts
+    participant p3_reservations_ts as reservations.ts
     p1_checkout_ts->>p2_pricing_ts: priceBasket()
+    p1_checkout_ts->>p3_reservations_ts: reserve()
+    p1_checkout_ts->>p1_checkout_ts: total()
 ```
 
 - **What is drawn.** The changed files are parsed with tree-sitter (C#, TypeScript, TSX, JavaScript, Python and Java). A named function is changed when an added or removed line of the diff falls inside it. The lifelines are the classes, or the file for a module-level function, of the changed functions and of their direct callers and callees in the changed files. An arrow is a call to or from a changed function, labelled with the name that is called, in source order within each caller.
@@ -584,6 +588,7 @@ sequenceDiagram
   - A call on another receiver resolves when the file shows the receiver's class: `new Ledger().post()`, `Gateway().send()`, a static call on the name of a class the file can see (declared in the file, imported by name, or in C# in the file's namespace or a namespace it imports with `using`), or a field, property, parameter or local that the file declares with that one type (`private readonly Ledger _ledger;`, `stock: StockClient`). One parsed class of that name must declare the function. A receiver that is an imported module alias (`import * as pricing from './pricing'`, `import app.console as console`) resolves to that module.
 - **Type bindings are per file.** A name's type is read from the whole file, not from the scope of the call: a name declared with two types anywhere in the file is ambiguous and its calls are not drawn.
 - **What is not drawn.** Every other call: library and built-in calls (`_items.Add(x)` on a `List<int>`, `print()`, `fetch()`), a receiver whose type the file does not declare, a type that no parsed class has, a name that two classes of that name declare, and calls into files that are not part of the change. Constructors (`new Ledger()` itself) and property reads are not drawn as arrows either, so the view never guesses.
+- **At least three steps.** The section is shown only when the diagram has at least 3 steps (arrows). A view of one or two calls says no more than the [walkthrough](#walkthrough) table, so it is left out, with no analysis limit line, because nothing was missed.
 - **No diagram.** A view with more than 8 lifelines or 20 calls, a change with more than 40 source files, 5,000 functions or 2,000,000 characters of source, or changed functions with no call that resolves give no diagram and one `Report.CallView` line under [analysis limits](Troubleshooting.md#why-does-my-report-say-analysis-was-limited). A change with no changed function in a parsed file (documentation or config only) has neither.
 - **Names from the pull request.** Function, class and file names come from the pull request, so the view keeps only letters, digits, spaces and `_ . / ( ) -` in a label and gives each lifeline a generated id. A name cannot close the code block, start a Mermaid directive or link, or add text outside the diagram.
 - **Section.** `report` replaces the whole base section like any other section, and a `report` section without `sequenceDiagram` keeps the view on.
@@ -1386,6 +1391,30 @@ The level is the highest that any rule gives. Each rule that applies adds its re
 ```yaml
 report:
   mergeRisk:
+    enabled: false   # default true
+```
+
+## Security surface
+
+The security surface answers "does this change touch what guards the system?" with a rating of `Low`, `Medium` or `High` and one line per signal. `report.md` carries it as a folded block right after the merge risk line; the comment shows it with the rest of the report. For example, the summary line reads "Security surface: Medium (check the parts that the signals name), 2 signals". It comes from fixed path and line rules and from the findings of the run, not AI, and it never adds a finding or changes the gate.
+
+| Signal | Level | What fires it |
+|--------|-------|---------------|
+| Sensitive paths | Medium | A changed source or config file whose path has a whole word about auth, crypto, secrets or permissions, such as `auth`, `oauth`, `login`, `session`, `jwt`, `token`, `crypto`, `encrypt`, `secret`, `credential`, `password`, `permission`, `rbac` or `vault`. `author` and documentation files do not count. |
+| Workflow access | High or Medium | An added or removed `permissions:`, permission scope (such as `contents: read`), `secrets:` or `pull_request_target` line in a workflow file (`.github/workflows/*.yml` or `*.yaml`). A line that reads a secret (`${{ secrets.ACME_TOKEN }}`) counts too, and so do the removed lines of a deleted workflow file. High when an added line grants write access (`write`, `write-all`), passes every secret (`secrets: inherit`) or adds the `pull_request_target` trigger (`on: pull_request_target` or a `pull_request_target:` key), which runs with the base repository's token and secrets. A removed line is never High. |
+| Network call or process start | Medium | An added line of a source file, not a test, that makes a network call (such as `fetch(`, `axios(`, `new HttpClient`, `requests.get(`, `curl`) or starts a process (such as `Process.Start(`, `subprocess.run(`, `child_process`, `exec.Command(`). Comment lines do not count. |
+| New dependency | Medium | A dependency manifest or lockfile (such as `package.json`, `*.csproj`, `requirements*.txt`, `go.mod`, `go.sum`, `yarn.lock`, `pnpm-lock.yaml`, `Cargo.lock`, `Gemfile.lock` or `composer.lock`) with added lines, together with each lockfile that the [dependency review](#dependency-review), when it ran, lists added packages for. A file named by both counts once; a suppressed review finding does not count. |
+| CODEOWNERS or policy | High | A changed CODEOWNERS file (`.github/CODEOWNERS`, `CODEOWNERS` or `docs/CODEOWNERS`), the repository policy file, or any file under `.github/eip/`. |
+| Unpinned actions | Medium | Active unpinned action findings of the [action pinning check](#action-pinning). |
+
+- **Rating.** `High` when a signal is High or three or more signals fire; `Medium` when one or two fire; `Low` when none does. High signals are listed first.
+- **What is read.** Every changed file and the whole diff, so a file that `paths.exclude` leaves out still counts. Each line is a fixed sentence with a count: no file name, pull request text or finding message.
+- **Records.** `run-summary.json` has `SecuritySurface` ([Security surface](../artefact-schemas.md#security-surface)).
+- **Switch.** On by default. `false` leaves the block out and writes `SecuritySurface: null`. A value that is not a boolean is an Info `EIP-Config` finding and the block stays on.
+
+```yaml
+report:
+  securitySurface:
     enabled: false   # default true
 ```
 

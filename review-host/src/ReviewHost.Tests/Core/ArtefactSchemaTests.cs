@@ -117,6 +117,16 @@ public class ArtefactSchemaTests : IDisposable
         ]
     };
 
+    private static SecuritySurfaceSummary RichSecuritySurface() => new()
+    {
+        Level = "High",
+        Signals =
+        [
+            new SecuritySurfaceSignal(SecuritySurfaceCodes.OwnershipOrPolicy, "High", 1, "1 CODEOWNERS or policy file changes, so who reviews or what EIP checks may change."),
+            new SecuritySurfaceSignal(SecuritySurfaceCodes.SensitivePaths, "Medium", 2, "2 changed files have a path about auth, crypto, secrets or permissions.")
+        ]
+    };
+
     private static TemplatesDriftSummary RichTemplates() => new()
     {
         Status = TemplateDriftStatus.Unknown,
@@ -167,7 +177,8 @@ public class ArtefactSchemaTests : IDisposable
             RichPreMergeChecks(),
             RichMergeRisk(),
             RichTemplates(),
-            RichOverrides());
+            RichOverrides(),
+            RichSecuritySurface());
         RunSummaryWriter.Write(dir, summary);
         DashboardRecordWriter.Write(dir, DashboardRecordWriter.Build(summary, findings, advisory: false, includeDetails: true, baseRef: "main", runAttempt: "2", eventName: "pull_request"));
     }
@@ -421,6 +432,21 @@ public class ArtefactSchemaTests : IDisposable
         Assert.Equal("0123456789abcdef0123456789abcdef01234567", recordRisk.GetProperty("sha").GetString());
         using var bareRecord = ReadJson(Path.Combine(Sample("minimal"), "dashboard-record.json"));
         Assert.Equal(JsonValueKind.Null, bareRecord.RootElement.GetProperty("mergeRisk").ValueKind);
+    }
+
+    [Fact]
+    public void RunSummary_SecuritySurface_HasTheLevelAndSignals_AndIsNullWhenNotGiven()
+    {
+        WriteRich();
+        WriteMinimal();
+        using var rich = ReadJson(Path.Combine(Sample("rich"), "run-summary.json"));
+        using var minimal = ReadJson(Path.Combine(Sample("minimal"), "run-summary.json"));
+        var surface = rich.RootElement.GetProperty("SecuritySurface");
+        Assert.Equal(new[] { "Level", "Signals" }, surface.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal("High", surface.GetProperty("Level").GetString());
+        Assert.Equal(new[] { "Code", "Level", "Count", "Text" }, surface.GetProperty("Signals")[0].EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal("ownership-or-policy", surface.GetProperty("Signals")[0].GetProperty("Code").GetString());
+        Assert.Equal(JsonValueKind.Null, minimal.RootElement.GetProperty("SecuritySurface").ValueKind);
     }
 
     [Fact]

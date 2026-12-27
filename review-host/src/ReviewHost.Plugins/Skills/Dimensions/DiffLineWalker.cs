@@ -112,4 +112,10 @@ internal sealed class DiffLineWalker
     /// </summary>
     public string? AddedCode(string line) =>
         line.StartsWith('+') && (_lineInHunk || !line.StartsWith("+++")) ? line[1..] : null;
+
+    /// <summary>
+    /// The code of a removed line, without its <c>-</c>, or null for any other line. Outside a hunk, a line that starts with <c>---</c> is a header, not removed code.
+    /// </summary>
+    public string? RemovedCode(string line) =>
+        line.StartsWith('-') && (_lineInHunk || !line.StartsWith("---")) ? line[1..] : null;
 }

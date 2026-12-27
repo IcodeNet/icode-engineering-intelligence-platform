@@ -32,6 +32,7 @@ public static class ArtifactWriter
         string? runUrlPrefix = null,
         MergeRiskSummary? mergeRisk = null,
         string? commitUrlPrefix = null,
+        SecuritySurfaceSummary? securitySurface = null,
         ChangeTypeSummary? changeType = null)
     {
         Directory.CreateDirectory(outputDir);
@@ -45,7 +46,7 @@ public static class ArtifactWriter
         var annotations = AnnotationBudget.Select(findings, minAnnotationSeverity);
 
         WriteFindingsJson(findingsPath, findings, metadata, advisoryOnlyPluginNames);
-        WriteReportMd(reportPath, findings, metadata, limits, annotations, walkthrough, callView, relatedPullRequests, reviewDetails, agentPrompt, sinceLastReview, runUrlPrefix, mergeRisk, commitUrlPrefix, changeType);
+        WriteReportMd(reportPath, findings, metadata, limits, annotations, walkthrough, callView, relatedPullRequests, reviewDetails, agentPrompt, sinceLastReview, runUrlPrefix, mergeRisk, commitUrlPrefix, securitySurface, changeType);
         SarifWriter.Write(sarifPath, annotations.Annotated, EipVersion.Current, annotations);
         if (routing != null)
             WriteRoutingJson(Path.Combine(outputDir, "routing.json"), routing);
@@ -152,7 +153,7 @@ public static class ArtifactWriter
         File.WriteAllText(path, root.ToJsonString(options));
     }
 
-    private static void WriteReportMd(string path, IReadOnlyList<Finding> findings, ArtifactMetadata? metadata, IReadOnlyList<AnalysisLimit>? limits, AnnotationSelection annotations, ChangeWalkthrough? walkthrough, CallViewDiagram? callView, RelatedPullRequestList? relatedPullRequests, ReviewDetails? reviewDetails, AgentPromptOptions? agentPrompt, SinceLastReview? sinceLastReview, string? runUrlPrefix, MergeRiskSummary? mergeRisk, string? commitUrlPrefix, ChangeTypeSummary? changeType)
+    private static void WriteReportMd(string path, IReadOnlyList<Finding> findings, ArtifactMetadata? metadata, IReadOnlyList<AnalysisLimit>? limits, AnnotationSelection annotations, ChangeWalkthrough? walkthrough, CallViewDiagram? callView, RelatedPullRequestList? relatedPullRequests, ReviewDetails? reviewDetails, AgentPromptOptions? agentPrompt, SinceLastReview? sinceLastReview, string? runUrlPrefix, MergeRiskSummary? mergeRisk, string? commitUrlPrefix, SecuritySurfaceSummary? securitySurface, ChangeTypeSummary? changeType)
     {
         var suppressedCount = findings.Count(f => f.IsSuppressed);
         var activeCount = findings.Count - suppressedCount;
@@ -181,8 +182,11 @@ public static class ArtifactWriter
         // The merge risk line (report.mergeRisk.enabled), right after the header and above the pre-merge checks, between markers so that the comment can show it after its header.
         MergeRiskMarkdown.AppendSection(lines, mergeRisk, commitUrlPrefix);
 
-        // The change type line (report.changeType.enabled), folded: the kind of change and, for a bug fix, the severity of the issue fixed. It belongs right
-        // after the security surface block, so it stays one call that moves as a whole.
+        // The security surface rating (report.securitySurface.enabled), folded, right after the merge risk line: fixed text and counts only.
+        SecuritySurfaceMarkdown.AppendSection(lines, securitySurface);
+
+        // The change type line (report.changeType.enabled), folded: the kind of change and, for a bug fix, the severity of the issue fixed. Right after the
+        // security surface block.
         ChangeTypeMarkdown.AppendSection(lines, changeType);
 
         // What changed since the last reviewed commit (report.sinceLastReview.enabled), between markers so that the comment can show it after the header and run link.
@@ -194,29 +198,7 @@ public static class ArtifactWriter
         // The walkthrough of the changed files by area (report.walkthrough.enabled), between markers so that the comment can show it after the findings table.
         WalkthroughMarkdown.AppendSection(lines, walkthrough);
 
-        if (metadata?.PrRiskMetrics != null)
-        {
-            lines.Add("<details>");
-            lines.Add("<summary><strong>Dimensions</strong></summary>");
-            lines.Add("");
-            lines.Add($"**Risk tier:** {MarkdownText.Escape(metadata.PrRiskMetrics.RiskTier)}");
-            if (metadata.PrRiskMetrics.RiskScore.HasValue)
-                lines.Add($"**Risk score:** {metadata.PrRiskMetrics.RiskScore}/100");
-            lines.Add("");
-            if (metadata.PrRiskMetrics.DimensionScores.Count > 0)
-            {
-                lines.Add("| Dimension | Score | Level | Summary |");
-                lines.Add("|-----------|-------|-------|---------|");
-                foreach (var d in metadata.PrRiskMetrics.DimensionScores)
-                {
-                    var levelCell = FormatDimensionLevel(d.Level);
-                    lines.Add($"| {MarkdownText.EscapeTableCell(d.Name)} | {d.RawScore:F2} | {levelCell} | {MarkdownText.EscapeTableCell(d.Summary)} |");
-                }
-                lines.Add("");
-            }
-            lines.Add("</details>");
-            lines.Add("");
-        }
+        AppendDimensions(lines, metadata?.PrRiskMetrics);
 
         // The call view of the changed code (report.sequenceDiagram.enabled): display-only, drawn from the parsed source.
         CallViewMermaid.AppendSection(lines, callView);
@@ -225,36 +207,7 @@ public static class ArtifactWriter
         AppendAnalysisLimits(lines, limits);
         AppendAnnotationNote(lines, annotations);
 
-        if (findings.Count == 0)
-        {
-            lines.Add("No findings.");
-        }
-        else
-        {
-            lines.Add("<details>");
-            lines.Add($"<summary><strong>Findings ({activeCount})</strong></summary>");
-            lines.Add("");
-            var blobBase = BuildGitHubBlobBaseUrl(metadata);
-            foreach (var f in findings.OrderByDescending(x => x.Severity).ThenBy(x => x.File))
-            {
-                var fileRef = FormatFindingFileRef(f, blobBase);
-                lines.Add($"- **{f.Severity}** | {MarkdownText.Escape(f.Rule)}{fileRef}");
-                lines.Add($"  {MarkdownText.Escape(f.Message)}");
-                if (!string.IsNullOrEmpty(f.Suggestion))
-                    lines.Add($"  Suggestion: {MarkdownText.Escape(f.Suggestion)}");
-                // A recorded dismissal: who decided and why. The finding is suppressed, so the findings table of the comment leaves it out.
-                if (IsDismissed(f))
-                    lines.Add($"  Dismissed by {MarkdownText.CodeSpan(f.DecidedBy ?? "")}: {MarkdownText.Escape(f.SuppressionReason)}");
-                // The stable finding id (the v2 fingerprint) that a reviewer quotes in `/eip dismiss <id> <reason>` or `/eip accept <id>`.
-                if (f.FingerprintV2 != null && FindingIdPattern.IsMatch(f.FingerprintV2))
-                    lines.Add($"  Finding id: `{f.FingerprintV2}`");
-                var docUrl = MarkdownText.SafeUrl(f.RuleDocUrl);
-                if (docUrl != null)
-                    lines.Add($"  Docs: [Rule documentation]({docUrl})");
-                lines.Add("");
-            }
-            lines.Add("</details>");
-        }
+        AppendFindings(lines, findings, metadata, activeCount);
 
         // The findings as one code block to paste into an AI coding agent (report.agentPrompt): just before the review details.
         AgentPromptMarkdown.AppendSection(lines, findings, agentPrompt);
@@ -263,6 +216,76 @@ public static class ArtifactWriter
         ReviewDetailsMarkdown.AppendSection(lines, reviewDetails);
 
         File.WriteAllText(path, string.Join(Environment.NewLine, lines));
+    }
+
+    /// <summary>The collapsed "Dimensions" block of the PR risk: the tier, the score and one row per dimension. Nothing when PR risk did not run.</summary>
+    private static void AppendDimensions(List<string> lines, PrRiskMetricsSummary? risk)
+    {
+        if (risk == null)
+            return;
+        lines.Add("<details>");
+        lines.Add("<summary><strong>Dimensions</strong></summary>");
+        lines.Add("");
+        lines.Add($"**Risk tier:** {MarkdownText.Escape(risk.RiskTier)}");
+        if (risk.RiskScore.HasValue)
+            lines.Add($"**Risk score:** {risk.RiskScore}/100");
+        lines.Add("");
+        if (risk.DimensionScores.Count > 0)
+        {
+            lines.Add("| Dimension | Score | Level | Summary |");
+            lines.Add("|-----------|-------|-------|---------|");
+            foreach (var d in risk.DimensionScores)
+            {
+                var levelCell = FormatDimensionLevel(d.Level);
+                lines.Add($"| {MarkdownText.EscapeTableCell(d.Name)} | {d.RawScore:F2} | {levelCell} | {MarkdownText.EscapeTableCell(d.Summary)} |");
+            }
+            lines.Add("");
+        }
+        lines.Add("</details>");
+        lines.Add("");
+    }
+
+    /// <summary>The collapsed findings list, every finding with its severity, rule, place, message, suggestion, dismissal, id and docs; or "No findings.".</summary>
+    private static void AppendFindings(List<string> lines, IReadOnlyList<Finding> findings, ArtifactMetadata? metadata, int activeCount)
+    {
+        if (findings.Count == 0)
+        {
+            lines.Add("No findings.");
+            return;
+        }
+        lines.Add("<details>");
+        lines.Add($"<summary><strong>Findings ({activeCount})</strong></summary>");
+        lines.Add("");
+        var blobBase = BuildGitHubBlobBaseUrl(metadata);
+        foreach (var f in findings.OrderByDescending(x => x.Severity).ThenBy(x => x.File))
+            AppendFinding(lines, f, blobBase);
+        lines.Add("</details>");
+    }
+
+    /// <summary>One finding of the findings list: the severity, rule and place, the message, then its optional detail lines and a blank line.</summary>
+    private static void AppendFinding(List<string> lines, Finding f, string? blobBase)
+    {
+        var fileRef = FormatFindingFileRef(f, blobBase);
+        lines.Add($"- **{f.Severity}** | {MarkdownText.Escape(f.Rule)}{fileRef}");
+        lines.Add($"  {MarkdownText.Escape(f.Message)}");
+        AppendFindingDetails(lines, f);
+        lines.Add("");
+    }
+
+    /// <summary>The optional lines of one finding: the suggestion, a recorded dismissal, the stable finding id and the rule documentation link.</summary>
+    private static void AppendFindingDetails(List<string> lines, Finding f)
+    {
+        if (!string.IsNullOrEmpty(f.Suggestion))
+            lines.Add($"  Suggestion: {MarkdownText.Escape(f.Suggestion)}");
+        // A recorded dismissal: who decided and why. The finding is suppressed, so the findings table of the comment leaves it out.
+        if (IsDismissed(f))
+            lines.Add($"  Dismissed by {MarkdownText.CodeSpan(f.DecidedBy ?? "")}: {MarkdownText.Escape(f.SuppressionReason)}");
+        // The stable finding id (the v2 fingerprint) that a reviewer quotes in `/eip dismiss <id> <reason>` or `/eip accept <id>`.
+        if (f.FingerprintV2 != null && FindingIdPattern.IsMatch(f.FingerprintV2))
+            lines.Add($"  Finding id: `{f.FingerprintV2}`");
+        var docUrl = MarkdownText.SafeUrl(f.RuleDocUrl);
+        if (docUrl != null)
+            lines.Add($"  Docs: [Rule documentation]({docUrl})");
     }
 
     /// <summary>True for a finding that a recorded dismissal of the baseline decisions file suppresses.</summary>

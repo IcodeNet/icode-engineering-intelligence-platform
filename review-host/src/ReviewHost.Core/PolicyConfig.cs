@@ -477,6 +477,13 @@ public sealed record ReportMergeRiskConfig
     public bool Enabled { get; init; } = true;
 }
 
+/// <summary>The <c>report.securitySurface</c> key: whether the run rates the security surface of the change, for <c>report.md</c> and <c>run-summary.json</c>. On by default.</summary>
+public sealed record ReportSecuritySurfaceConfig
+{
+    /// <summary><c>report.securitySurface.enabled</c>; true when absent.</summary>
+    public bool Enabled { get; init; } = true;
+}
+
 /// <summary>
 /// The <c>report.changeType</c> key: whether <c>report.md</c>, and so the pull request comment, carries the change type line: the kind of change and, for a
 /// bug fix, the severity of the issue it fixes, from fixed rules. On by default.
