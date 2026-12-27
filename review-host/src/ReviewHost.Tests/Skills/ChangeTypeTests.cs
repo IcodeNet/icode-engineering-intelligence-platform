@@ -134,6 +134,15 @@ public class ChangeTypeTests : IDisposable
     public void NoBehaviourChange_InCodeOrOtherWords_IsNotRead(string body) => Assert.False(ChangeTypeBuilder.SaysNoBehaviourChange(body));
 
     [Fact]
+    public void ABranchPrefix_ComesBeforeTheFilesType()
+    {
+        var change = ChangeTypeBuilder.Build("Split the guide", null, ["README.md"], aiOn: false, "refactor/split");
+
+        Assert.Equal(ChangeTypeNames.Refactor, change.Type);
+        Assert.Equal(["The branch name prefix says \"Refactor\".", "Every changed file is documentation."], change.Signals);
+    }
+
+    [Fact]
     public void ABranchPrefixAndALabelThatDisagree_AreNotSure_AndNameTheBranch()
     {
         var change = ChangeTypeBuilder.Build("Split the order reader", Issues(["bug"]), SourceFiles, aiOn: false, "refactor/split");

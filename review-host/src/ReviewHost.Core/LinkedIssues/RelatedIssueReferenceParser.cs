@@ -41,26 +41,27 @@ public static class RelatedIssueReferenceParser
     private static readonly TimeSpan MatchTimeout = TimeSpan.FromSeconds(1);
 
     private const string Target =
-        @"(?:https?://(?<uhost>[A-Za-z0-9.:-]+)/(?<uowner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/(?<urepo>[A-Za-z0-9._-]{1,100})/issues/(?<unum>\d{1,9})" +
-        @"|(?<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/(?<repo>[A-Za-z0-9._-]{1,100})#(?<num>\d{1,9})" +
-        @"|#(?<bnum>\d{1,9}))(?![\w/#-])";
+        @"(?:https?://(?<uhost>[A-Za-z0-9.:-]+)/(?<uowner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/(?<urepo>[A-Za-z0-9._-]{1,100})/issues/(?<unum>[0-9]{1,9})" +
+        @"|(?<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/(?<repo>[A-Za-z0-9._-]{1,100})#(?<num>[0-9]{1,9})" +
+        @"|#(?<bnum>[0-9]{1,9}))(?![\w/#-])";
 
     private static readonly Regex Keyword = new(
         @"(?<![\w-])(?:part\s+of|relate[sd]\s+to|related|see(?:\s+also)?|refs?|references?):?\s+" + Target,
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, MatchTimeout);
 
-    private static readonly Regex ListItem = new(@"^\s{0,6}(?:[-*+]|\d{1,3}[.)])\s+", RegexOptions.CultureInvariant, MatchTimeout);
+    private static readonly Regex ListItem = new(@"^\s{0,6}(?:[-*+]|[0-9]{1,3}[.)])\s+", RegexOptions.CultureInvariant, MatchTimeout);
 
     private static readonly Regex ListReference = new(
-        @"(?<![\w/&#.-])(?:(?<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/(?<repo>[A-Za-z0-9._-]{1,100}))?#(?<bnum>\d{1,9})(?![\w/#-])",
+        @"(?<![\w/&#.-])(?:(?<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/(?<repo>[A-Za-z0-9._-]{1,100}))?#(?<bnum>[0-9]{1,9})(?![\w/#-])",
         RegexOptions.CultureInvariant, MatchTimeout);
 
-    private static readonly Regex Fence = new(@"^\s{0,3}(`{3,}|~{3,})", RegexOptions.CultureInvariant, MatchTimeout);
+    private static readonly Regex Fence = new(@"^\s{0,3}(`{3,}|~{3,})(.*)$", RegexOptions.CultureInvariant, MatchTimeout);
 
-    private static readonly Regex InlineCode = new(@"(`+)[^`]*?\1", RegexOptions.CultureInvariant, MatchTimeout);
+    // A code span: a run of backticks, then text up to a run of the same length (CommonMark), across line breaks but not across a blank line.
+    private static readonly Regex InlineCode = new(@"(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)\1(?!`)", RegexOptions.CultureInvariant | RegexOptions.Singleline, MatchTimeout);
 
     // A branch segment that names an issue: "12", "12-rounding", "issue-12", "issues_12", "gh-12".
-    private static readonly Regex BranchSegment = new(@"^(?:(?<word>issues?|gh)[-_]?)?(?<num>\d{1,9})(?:[-_.].*)?$",
+    private static readonly Regex BranchSegment = new(@"^(?:(?<word>issues?|gh)[-_]?)?(?<num>[0-9]{1,9})(?:[-_.].*)?$",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, MatchTimeout);
 
     /// <summary>
@@ -149,13 +150,18 @@ public static class RelatedIssueReferenceParser
             var open = Fence.Match(line);
             if (fence == null && open.Success)
                 fence = open.Groups[1].Value;
-            else if (fence != null && open.Success && open.Groups[1].Value[0] == fence[0] && open.Groups[1].Length >= fence.Length)
+            else if (fence != null && IsClosingFence(open, fence))
                 fence = null;
             else if (fence == null)
-                sb.Append(InlineCode.Replace(line, " ")).Append('\n');
+                sb.Append(line).Append('\n');
         }
-        return sb.ToString();
+        // A span is replaced by its line breaks only, so the lines around it stay lines of their own.
+        return InlineCode.Replace(sb.ToString(), m => new string('\n', m.Value.Count(c => c == '\n')) + " ");
     }
+
+    // A closing fence: the marker of the open fence, at least as long, with only spaces or tabs after it.
+    private static bool IsClosingFence(Match line, string fence) =>
+        line.Success && line.Groups[1].Value[0] == fence[0] && line.Groups[1].Length >= fence.Length && line.Groups[2].Value.Trim(' ', '\t').Length == 0;
 
     /// <summary>
     /// The branch name as untrusted text: null when it is missing, longer than <see cref="MaxBranchLength"/> or holds a control or format character or

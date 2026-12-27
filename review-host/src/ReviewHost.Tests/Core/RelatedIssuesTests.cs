@@ -78,6 +78,34 @@ public class RelatedIssuesTests
     [InlineData("````\n```\nSee #12\n```\n````\n")]
     public void ReferencesInCodeBlocks_AreIgnored(string body) => Assert.Empty(Numbers(body));
 
+    [Theory]
+    [InlineData("``See #12 `literal` ``")]                 // a code span with a shorter run of backticks in it
+    [InlineData("Text `See\n#12` more")]                 // a code span over a line break
+    [InlineData("~~~\n~~~not-a-close\nSee #12\n~~~\n")]   // a marker with text after it does not close the block
+    [InlineData("```\n``` x\n- #12\n```\n")]
+    public void CodeSpansAndFencesThatCommonMarkKeep_AreIgnored(string body) => Assert.Empty(Numbers(body));
+
+    [Fact]
+    public void ACodeSpan_DoesNotReachOverABlankLine_OrJoinTheLinesAroundIt()
+    {
+        Assert.Equal([3], Numbers("A lone ` backtick\n\nPart of #3\n\nand another `\n"));
+        Assert.Equal([5], Numbers("`a\nb`\n- #5\n"));
+    }
+
+    [Fact]
+    public void AClosingFence_MayHaveTrailingSpaces() => Assert.Equal([3], Numbers("```\nSee #9\n```  \t\nSee #3\n"));
+
+    [Theory]
+    [InlineData("See #\u0661\u0662")]              // Arabic-Indic digits
+    [InlineData("- #\u0661\u0662")]
+    [InlineData("Part of acme-co/acme-orders-web#\u0661\u0662")]
+    public void NonAsciiDigits_AreNotRead_AndDoNotThrow(string body) => Assert.Empty(Numbers(body));
+
+    [Theory]
+    [InlineData("fix/\u0661\u0662-rounding")]
+    [InlineData("issue-\u0661\u0662")]
+    public void NonAsciiDigitsInTheBranch_AreNotRead_AndDoNotThrow(string branch) => Assert.Null(RelatedIssueReferenceParser.BranchNumber(branch));
+
     [Fact]
     public void TextAfterACodeBlock_IsRead()
     {
