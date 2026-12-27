@@ -1116,4 +1116,24 @@ public class SarifIngestSkillTests : IDisposable
         Assert.Single(findings, f => f.Rule == "scan.ingest-incomplete" && !f.AlwaysGates);
         Assert.Single(findings, f => f.Rule == "scan.ingest-incomplete" && f.AlwaysGates && f.Message.Contains("maxFindings", StringComparison.Ordinal));
     }
+
+    // A scanner result with no location, the rule id ingest-incomplete and the same message as EIP's incomplete-read finding must not take that
+    // finding's place when copies are deduplicated: with the scanner result in the baseline and newFindingsOnly, the gate still fails.
+    [Fact]
+    public void AScannerResultThatCopiesTheIncompleteReadFinding_DoesNotReplaceIt()
+    {
+        const string message = "Scanner results for source 'scan' were not fully read, so the gate cannot rely on them: 2 results are in scope; only the most severe 1 are reported (maxFindings)";
+        var crafted = "{\"ruleId\":\"ingest-incomplete\",\"level\":\"error\",\"message\":{\"text\":\"" + message + "\"}}";
+        _ws.WriteIngest("a.sarif", Sarif(crafted + "," + Result("B", "error", "z.cs", 1)));
+        var policy = "ingest:\n  - name: scan\n    path: a.sarif\n    advisory: false\n    scope: all\n    maxFindings: 1\n";
+        var findings = FingerprintHelper.PopulateFingerprintsV2(FingerprintHelper.PopulateFingerprints(Run(policy, [])));
+
+        Assert.Single(findings, f => f.Rule == "scan.ingest-incomplete" && !f.AlwaysGates && f.Message == message);
+        var incomplete = Assert.Single(findings, f => f.Rule == "scan.ingest-incomplete" && f.AlwaysGates);
+        Assert.Equal(message, incomplete.Message);
+        var baseline = findings.Where(f => f.Rule == "scan.ingest-incomplete").Select(f => f.FingerprintV2!).ToHashSet();
+        var (statused, _) = BaselineStore.Apply(findings, baseline);
+        var gate = new GateConfig { FailThreshold = Severity.Major, AdvisoryOnly = false, NewFindingsOnly = true };
+        Assert.False(GateLogic.Passes(statused, gate));
+    }
 }

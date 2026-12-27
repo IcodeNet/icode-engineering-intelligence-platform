@@ -9,7 +9,8 @@ namespace ReviewHost.Skills;
 
 /// <summary>
 /// Puts each collected result under the changed names it may be about (<see cref="SarifIngestSkill.UnderChangedNames"/>), keeps one copy per name of
-/// findings with the same rule, file, line and message, and holds each source to its <c>maxFindings</c> again, since copies under several names count
+/// findings with the same rule, file, line and message (never merging EIP's incomplete-read finding, which has <see cref="Finding.AlwaysGates"/>, with a
+/// scanner result), and holds each source to its <c>maxFindings</c> again, since copies under several names count
 /// as findings too. A copy that the cap leaves out is never dropped without a word: it is counted as a cap in Analysis limits and, as for any cap,
 /// gives a note for an advisory source and the incomplete-read finding for a gating one.
 /// </summary>
@@ -20,7 +21,7 @@ internal static class SarifIngestNameCopies
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var reported = collected
             .SelectMany(f => SarifIngestSkill.UnderChangedNames(f, changedFiles))
-            .Where(f => seen.Add($"{f.Rule}|{f.File}|{f.Line}|{f.Message}|{f.IsSecret}"))
+            .Where(f => seen.Add($"{f.Rule}|{f.File}|{f.Line}|{f.Message}|{f.IsSecret}|{f.AlwaysGates}"))
             .ToList();
         foreach (var source in config.Sources)
             reported = HeldToCap(reported, source, config.Sources, limits, notes);
