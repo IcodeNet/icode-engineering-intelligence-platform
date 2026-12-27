@@ -438,4 +438,16 @@ public class FixProposalTests
         Assert.Equal(FixReasons.NotEligibleSecurity, outcome.Reason);
         Assert.Null(outcome.PatchedContent);
     }
+
+    // A path that git writes in quotes is refused, whether it decodes cleanly (é and a tab) or not (the byte 0xFF): the suggestion renderer reads
+    // the headers as plain text, so a quoted patch would be accepted here and then not rendered.
+    [Theory]
+    [InlineData("src/app/caf\\303\\251\\tx.ts")]
+    [InlineData("src/app/bad\\377.ts")]
+    public void Parse_RefusesAQuotedPath(string quoted)
+    {
+        var parsed = FixPatch.Parse($"--- \"a/{quoted}\"\n+++ \"b/{quoted}\"\n" + GoodHunk);
+
+        Assert.Equal((FixReasons.NoPatch, "quoted path"), (parsed.Reason, parsed.Detail));
+    }
 }

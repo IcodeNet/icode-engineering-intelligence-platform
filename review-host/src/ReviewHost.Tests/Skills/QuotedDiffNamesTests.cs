@@ -162,4 +162,14 @@ public class QuotedDiffNamesTests
         var signals = ReviewHost.Skills.Dimensions.ComponentComplexityAnalyzer.AnalyzeDiffComplexitySignalsWithLocations(diff).Contributions;
         Assert.Equal(new[] { "src/x.cs", "src/y.cs" }, signals.Select(c => c.File).Distinct().Order(StringComparer.Ordinal));
     }
+
+    // The PR risk dimensions that group by folder read a backslash as "/" and keep a space at either end, which is part of a name git writes.
+    [Theory]
+    [InlineData("src/acme trail ", "src/acme trail ")]
+    [InlineData(" src/lead.cs", " src/lead.cs")]
+    [InlineData("src\\x.js", "src/x.js")]
+    public void DiffAnalysisHelpers_NormalizePath_KeepsSpaces(string path, string expected)
+    {
+        Assert.Equal(expected, ReviewHost.Skills.Dimensions.DiffAnalysisHelpers.NormalizePath(path));
+    }
 }

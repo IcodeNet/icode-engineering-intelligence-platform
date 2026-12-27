@@ -265,4 +265,34 @@ public class DiffServiceGitTests : IDisposable
             return parts.ToArray();
         }
     }
+
+    // In a linked worktree (git worktree add), .git is a file that points to the repository. The diff and the file list are read there as in the
+    // main checkout, not left empty.
+    [Fact]
+    public void ALinkedWorktree_GivesTheSameFilesAndDiff()
+    {
+        Git("init", "-q");
+        Write("README.md", "acme-orders-web\n");
+        Git("add", "README.md");
+        Git("commit", "-q", "-m", "base");
+        var baseSha = Git("rev-parse", "HEAD");
+        Write("src/acme.cs", "class Acme { }\n");
+        Git("add", "-A");
+        Git("commit", "-q", "-m", "head");
+        var headSha = Git("rev-parse", "HEAD");
+        var worktree = _root + "-worktree";
+        Git("worktree", "add", "-q", worktree, headSha);
+        try
+        {
+            Assert.True(File.Exists(Path.Combine(worktree, ".git")));
+
+            Assert.Equal(new[] { "src/acme.cs" }, DiffService.GetChangedFiles(worktree, baseSha, headSha));
+            Assert.Equal(DiffService.GetUnifiedDiff(_root, baseSha, headSha), DiffService.GetUnifiedDiff(worktree, baseSha, headSha));
+            Assert.NotNull(DiffService.GetUnifiedDiff(worktree, baseSha, headSha));
+        }
+        finally
+        {
+            try { Directory.Delete(worktree, true); } catch { }
+        }
+    }
 }

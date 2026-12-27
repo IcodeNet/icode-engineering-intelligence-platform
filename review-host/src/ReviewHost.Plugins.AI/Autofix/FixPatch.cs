@@ -199,6 +199,8 @@ internal static class FixPatch
         return lines;
     }
 
+    // The path of a "---" or "+++" line as written: to a tab, or trimmed at its end. A quoted path is not decoded, so a patch with one is refused as a
+    // quoted path: the suggestion renderer reads these headers as plain text too, and the two must read a patch's file the same way.
     private static string HeaderPath(string line)
     {
         var path = line[4..];

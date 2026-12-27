@@ -22,8 +22,8 @@ internal enum DiffLineKind
 /// <see cref="UnifiedDiffLines"/> keys it (<see cref="GitQuotedPath.NewHeaderPath"/>): a name git writes in quotes is decoded, a name that is not
 /// valid UTF-8 keeps the quoted text, and <c>/dev/null</c> gives no file. A <c>@@</c> header sets the line number to its new-file start, or 1 when it
 /// does not read, and its old and new line counts (1 when left out) are followed: while either is above zero a line is part of the hunk, so an
-/// added line whose text starts with <c>++ </c> (written <c>+++ </c> in the diff) is content, not a header. A <c>diff --git</c> line ends a hunk
-/// whose counts are not spent.
+/// added line whose text starts with <c>++ </c> (written <c>+++ </c> in the diff) is content, not a header. A <c>diff --git</c>, <c>diff --cc</c> or
+/// <c>diff --combined</c> line ends a hunk whose counts are not spent, as in <see cref="UnifiedDiffLines"/>.
 /// </summary>
 internal sealed class DiffLineWalker
 {
@@ -48,7 +48,7 @@ internal sealed class DiffLineWalker
     /// <summary>Reads one line and says what it is. The comparisons are the culture-aware ones these readers have always used.</summary>
     public DiffLineKind Read(string line)
     {
-        _lineInHunk = InHunk && !line.StartsWith("diff --git ") && !line.StartsWith("@@ ");
+        _lineInHunk = InHunk && !EndsHunk(line);
         if (_lineInHunk)
             return HunkLine(line);
         _old = _new = 0;
@@ -64,6 +64,10 @@ internal sealed class DiffLineWalker
         }
         return Kind(line);
     }
+
+    // A section start (diff --git, diff --cc or diff --combined, as UnifiedDiffLines reads them) or a hunk header ends a hunk whose counts are not spent.
+    private static bool EndsHunk(string line) =>
+        line.StartsWith("diff --git ") || line.StartsWith("diff --cc ") || line.StartsWith("diff --combined ") || line.StartsWith("@@ ");
 
     // A line inside a hunk counts against the hunk's old count, its new count or both; a "\ No newline" marker against neither.
     private DiffLineKind HunkLine(string line)
