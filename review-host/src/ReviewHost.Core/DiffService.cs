@@ -25,7 +25,7 @@ public enum ReviewSkipReason
 /// and otherwise says why it could not, in words fit for a report; the files and the diff are then empty. <see cref="RangeNote"/> is null when the change
 /// is measured from the merge base, and otherwise says, in words fit for an Analysis limits entry, what it is measured from instead.
 /// </summary>
-public sealed record GitChange(IReadOnlyList<string> Files, string? Diff, string? Failure, string? RangeNote = null);
+public sealed record GitChange(IReadOnlyList<string> Files, string? Diff, string? Failure, string? RangeNote = null, string? From = null);
 
 /// <summary>
 /// The two commits that <see cref="DiffService.ReadChange"/> compares: <see cref="From"/> and <see cref="To"/>. <see cref="Note"/> is null when
@@ -98,7 +98,7 @@ public static class DiffService
         if (diff.Failure is { } failure)
             return new GitChange([], null, failure);
         var text = GitOutputText.Diff(diff.Output);
-        return new GitChange(GitOutputText.NameList(names.Output), string.IsNullOrWhiteSpace(text) ? null : text, null, range.Note);
+        return new GitChange(GitOutputText.NameList(names.Output), string.IsNullOrWhiteSpace(text) ? null : text, null, range.Note, range.From);
     }
 
     /// <summary>

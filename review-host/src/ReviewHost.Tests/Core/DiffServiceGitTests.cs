@@ -340,6 +340,8 @@ public class DiffServiceGitTests : IDisposable
         Assert.Equal(new[] { "docs/guide.md" }, change.Files);
         Assert.DoesNotContain("src/orders.cs", change.Diff);
         Assert.Equal(Git("merge-base", baseSha, headSha), DiffService.ResolveRange(_root, baseSha, headSha).From);
+        // The related pull requests section blames the edited lines at the same commit.
+        Assert.Equal(Git("merge-base", baseSha, headSha), change.From);
         // The file list GitHub shows for the pull request is the three-dot diff.
         Assert.Equal(Git("diff", "--name-only", $"{baseSha}...{headSha}"), string.Join('\n', change.Files));
     }
