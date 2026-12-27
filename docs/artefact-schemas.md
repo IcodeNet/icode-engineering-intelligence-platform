@@ -282,9 +282,9 @@ A `risk-tier-*` reason names where the tier comes from: the risk score from 0 to
 | Code | Level | What it counts | Text, for example |
 |------|-------|----------------|-------------------|
 | `sensitive-paths` | Medium | Changed source or config files whose path has a word about auth, crypto, secrets or permissions | 2 changed files have a path about auth, crypto, secrets or permissions. |
-| `workflow-access` | High or Medium | Added or removed `permissions:` or `secrets:` lines in a workflow file; High when an added line grants write access or passes every secret (`secrets: inherit`) | 2 workflow lines add or remove permissions: or secrets:, and 1 added line grants write access or passes every secret. |
+| `workflow-access` | High or Medium | Added or removed `permissions:`, `secrets:`, `${{ secrets.X }}` or `pull_request_target` lines in a workflow file, a deleted workflow file included; High when an added line grants write access, passes every secret (`secrets: inherit`) or adds the `pull_request_target` trigger | 2 workflow lines add or remove `permissions:`, `secrets:` or `pull_request_target`, and 1 added line grants write access, passes every secret or adds the `pull_request_target` trigger. |
 | `network-or-process` | Medium | Added lines of source files, not tests, that make a network call or start a process | 1 added source line makes a network call. |
-| `new-dependency` | Medium | When the dependency review ran, its change findings that list added packages; otherwise dependency manifests and lockfiles with added lines | 1 dependency manifest or lockfile has added lines, so the change may add a dependency. |
+| `new-dependency` | Medium | Dependency manifests and lockfiles with added lines, together with the lockfiles that the dependency review (when it ran) lists added packages for, once per file | 1 dependency manifest or lockfile has added lines or added packages, so the change may add a dependency. |
 | `ownership-or-policy` | High | Changed CODEOWNERS files, the repository policy file and files under `.github/eip/` | 1 CODEOWNERS or policy file changes, so who reviews or what EIP checks may change. |
 | `unpinned-actions` | Medium | Active `ActionPinning-Unpinned` findings of the [action pinning check](wiki/Policy-cookbook.md#action-pinning) | 1 action reference is not pinned to a full commit SHA. |
 ## Template drift

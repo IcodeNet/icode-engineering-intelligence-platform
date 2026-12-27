@@ -38,11 +38,11 @@ public static class SecuritySurfaceCodes
 {
     /// <summary>Changed files whose path names auth, crypto, secrets or permissions (Medium).</summary>
     public const string SensitivePaths = "sensitive-paths";
-    /// <summary>Added or removed <c>permissions:</c> or <c>secrets:</c> lines in a workflow file (High when an added line grants write access or passes every secret, otherwise Medium).</summary>
+    /// <summary>Added or removed <c>permissions:</c>, <c>secrets:</c> or <c>pull_request_target</c> lines in a workflow file (High when an added line grants write access, passes every secret or adds the <c>pull_request_target</c> trigger, otherwise Medium).</summary>
     public const string WorkflowAccess = "workflow-access";
     /// <summary>Added source lines that make a network call or start a process (Medium).</summary>
     public const string NetworkOrProcess = "network-or-process";
-    /// <summary>A new dependency: a dependency manifest or lockfile with added lines, or a dependency review that lists added packages (Medium).</summary>
+    /// <summary>A new dependency: dependency manifests and lockfiles with added lines, together with the lockfiles that the dependency review lists added packages for (Medium).</summary>
     public const string NewDependency = "new-dependency";
     /// <summary>A changed CODEOWNERS file, EIP policy file or other file under <c>.github/eip/</c> (High).</summary>
     public const string OwnershipOrPolicy = "ownership-or-policy";

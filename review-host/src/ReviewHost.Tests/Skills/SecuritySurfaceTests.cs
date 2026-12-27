@@ -30,9 +30,9 @@ public class SecuritySurfaceTests : IDisposable
     private static SecuritySurfaceSummary Build(IReadOnlyList<string> files, string? diff = null, IReadOnlyList<Finding>? findings = null, bool dependencyReviewRan = false, string? policy = null) =>
         SecuritySurfaceBuilder.Build(new SecuritySurfaceInput(files, diff, findings ?? [], dependencyReviewRan, policy));
 
-    private static Finding F(string rule, string id, string message = "A synthetic message.", bool suppressed = false) => new()
+    private static Finding F(string rule, string id, string message = "A synthetic message.", bool suppressed = false, string file = "x") => new()
     {
-        Id = id, Severity = Severity.Major, Rule = rule, Message = message, File = "x", Category = "Security", IsSuppressed = suppressed
+        Id = id, Severity = Severity.Major, Rule = rule, Message = message, File = file, Category = "Security", IsSuppressed = suppressed
     };
 
     [Fact]
@@ -80,7 +80,7 @@ public class SecuritySurfaceTests : IDisposable
         Assert.Equal(SecuritySurfaceCodes.WorkflowAccess, signal.Code);
         Assert.Equal("High", signal.Level);
         Assert.Equal(3, signal.Count);
-        Assert.Equal("3 workflow lines add or remove permissions: or secrets:, and 1 added line grants write access or passes every secret.", signal.Text);
+        Assert.Equal("3 workflow lines add or remove `permissions:`, `secrets:` or `pull_request_target`, and 1 added line grants write access, passes every secret or adds the `pull_request_target` trigger.", signal.Text);
         Assert.Equal("High", surface.Level);
     }
 
@@ -122,20 +122,125 @@ public class SecuritySurfaceTests : IDisposable
         var diff = Diff("package.json", "+    \"left-pad\": \"1.3.0\",");
         var signal = Assert.Single(Build(["package.json"], diff).Signals);
         Assert.Equal(SecuritySurfaceCodes.NewDependency, signal.Code);
-        Assert.Equal("1 dependency manifest or lockfile has added lines, so the change may add a dependency.", signal.Text);
+        Assert.Equal("1 dependency manifest or lockfile has added lines or added packages, so the change may add a dependency.", signal.Text);
         Assert.Empty(Build(["package.json"], Diff("package.json", "-    \"left-pad\": \"1.3.0\",")).Signals);
     }
 
     [Fact]
-    public void DependencyReviewFindings_DecideTheNewDependencySignal_WhenItRan()
+    public void DependencyReviewFindings_AndTheManifestRule_AreCombined_OncePerFile()
     {
-        var diff = Diff("package-lock.json", "+  \"version\": \"2.0.0\",");
-        var added = F(DependencyReviewSkill.RuleName, DependencyReviewSkill.ChangesId, "Dependency changes in the npm lockfile 'package-lock.json': 1 added. Added: left-pad 1.3.0.");
-        var changedOnly = F(DependencyReviewSkill.RuleName, DependencyReviewSkill.ChangesId, "Dependency changes in the npm lockfile 'package-lock.json': 1 changed. Changed: left-pad 1.2.0 to 1.3.0.");
-        var signal = Assert.Single(Build(["package-lock.json"], diff, [added, changedOnly], dependencyReviewRan: true).Signals);
-        Assert.Equal(1, signal.Count);
-        Assert.Equal("1 lockfile adds packages, as the dependency review lists.", signal.Text);
-        Assert.Empty(Build(["package-lock.json"], diff, [changedOnly], dependencyReviewRan: true).Signals);
+        const string added = "Dependency changes in the npm lockfile 'package-lock.json': 1 added. Added: left-pad 1.3.0.";
+        const string changed = "Dependency changes in the npm lockfile 'package-lock.json': 1 changed. Changed: left-pad 1.2.0 to 1.3.0.";
+        var lockAdded = Diff("package-lock.json", "+  \"version\": \"2.0.0\",");
+        var lockRemovedOnly = Diff("package-lock.json", "-  \"version\": \"1.0.0\",");
+        var addedFinding = F(DependencyReviewSkill.RuleName, DependencyReviewSkill.ChangesId, added, file: "package-lock.json");
+        var changedFinding = F(DependencyReviewSkill.RuleName, DependencyReviewSkill.ChangesId, changed, file: "package-lock.json");
+
+        // The same lockfile named by both rules counts once, and the text says what the review lists.
+        var both = Assert.Single(Build(["package-lock.json"], lockAdded, [addedFinding], dependencyReviewRan: true).Signals);
+        Assert.Equal(1, both.Count);
+        Assert.Equal("1 dependency manifest or lockfile has added lines or added packages, so the change may add a dependency; the dependency review lists added packages in 1 lockfile.", both.Text);
+
+        // The manifest rule still counts when the review ran but lists no added package.
+        Assert.Equal(1, Assert.Single(Build(["package-lock.json"], lockAdded, [changedFinding], dependencyReviewRan: true).Signals).Count);
+
+        // The review counts a lockfile whose added lines the diff does not show, and a manifest elsewhere adds to it.
+        var combined = Assert.Single(Build(["package-lock.json", "api/go.sum"], lockRemovedOnly + Diff("api/go.sum", "+example.invalid/acme v1.0.0 h1:x"), [addedFinding], dependencyReviewRan: true).Signals);
+        Assert.Equal(2, combined.Count);
+
+        // Findings count only when the review ran.
+        Assert.Empty(Build(["package-lock.json"], lockRemovedOnly, [addedFinding], dependencyReviewRan: false).Signals);
+    }
+
+    [Fact]
+    public void SuppressedDependencyReviewFindings_DoNotCount()
+    {
+        var suppressed = F(DependencyReviewSkill.RuleName, DependencyReviewSkill.ChangesId,
+            "Dependency changes in the npm lockfile 'package-lock.json': 1 added. Added: left-pad 1.3.0.", suppressed: true, file: "package-lock.json");
+        Assert.Empty(Build(["package-lock.json"], Diff("package-lock.json", "-  \"version\": \"1.0.0\","), [suppressed], dependencyReviewRan: true).Signals);
+    }
+
+    [Theory]
+    [InlineData("yarn.lock")]
+    [InlineData("web/pnpm-lock.yaml")]
+    [InlineData("go.sum")]
+    [InlineData("crates/acme/Cargo.lock")]
+    [InlineData("Gemfile.lock")]
+    [InlineData("composer.lock")]
+    public void MoreLockfiles_AreDependencyFiles(string path) => Assert.True(SecuritySurfaceBuilder.IsDependencyFile(path));
+
+    [Theory]
+    [InlineData("on: pull_request_target")]
+    [InlineData("on: [push, pull_request_target]")]
+    [InlineData("  pull_request_target:")]
+    [InlineData("  pull_request_target:  # forks need labels")]
+    public void AnAddedPullRequestTargetTrigger_IsAHighWorkflowAccessSignal(string line)
+    {
+        const string wf = ".github/workflows/label.yml";
+        var signal = Assert.Single(Build([wf], Diff(wf, "+" + line)).Signals);
+        Assert.Equal(SecuritySurfaceCodes.WorkflowAccess, signal.Code);
+        Assert.Equal("High", signal.Level);
+        Assert.Equal("High", Build([wf], Diff(wf, "+" + line)).Level);
+    }
+
+    [Fact]
+    public void ARemovedPullRequestTargetTrigger_OrAWordThatOnlyContainsIt_IsNotHigh()
+    {
+        const string wf = ".github/workflows/label.yml";
+        Assert.Equal("Medium", Assert.Single(Build([wf], Diff(wf, "-on: pull_request_target")).Signals).Level);
+        Assert.Empty(Build([wf], Diff(wf, "+  run: echo my_pull_request_target_x")).Signals);
+        Assert.Empty(Build([wf], Diff(wf, "+# on: pull_request_target")).Signals);
+    }
+
+    [Fact]
+    public void ExactlyThreeMediumSignals_AreHigh_AndTwoAreMedium()
+    {
+        // Sensitive path, network call and unpinned action: three signals, none of them High on its own.
+        var diff = Diff("src/auth/client.ts", "+await fetch(url);");
+        var unpinned = F(ActionPinningSkill.RuleName, ActionPinningSkill.UnpinnedId);
+        var three = Build(["src/auth/client.ts"], diff, [unpinned]);
+        Assert.Equal(3, three.Signals.Count);
+        Assert.All(three.Signals, s => Assert.Equal("Medium", s.Level));
+        Assert.Equal("High", three.Level);
+
+        var two = Build(["src/auth/client.ts"], diff);
+        Assert.Equal(2, two.Signals.Count);
+        Assert.Equal("Medium", two.Level);
+    }
+
+    [Fact]
+    public void ARemovedWriteGrant_IsNotAWriteGrant()
+    {
+        const string wf = ".github/workflows/release.yml";
+        var signal = Assert.Single(Build([wf], Diff(wf, "-  contents: write", "+  contents: read")).Signals);
+        Assert.Equal("Medium", signal.Level);
+        Assert.Equal(2, signal.Count);
+        Assert.Equal("Medium", Assert.Single(Build([wf], Diff(wf, "-  contents: write")).Signals).Level);
+    }
+
+    [Fact]
+    public void ADeletedWorkflowFile_CountsItsRemovedAccessLines_AsMedium()
+    {
+        const string wf = ".github/workflows/old-release.yml";
+        var diff = $"diff --git a/{wf} b/{wf}\ndeleted file mode 100644\n--- a/{wf}\n+++ /dev/null\n@@ -1,3 +0,0 @@\n-permissions:\n-  contents: write\n-jobs:\n";
+        var signal = Assert.Single(Build([wf], diff).Signals);
+        Assert.Equal(SecuritySurfaceCodes.WorkflowAccess, signal.Code);
+        Assert.Equal("Medium", signal.Level);
+        Assert.Equal(2, signal.Count);
+    }
+
+    [Fact]
+    public void RemovedNetworkOrProcessLines_DoNotCount()
+    {
+        var diff = Diff("src/acme-orders-web/client.ts", "-const r = await fetch(url);", "-execSync('ls');", "-subprocess.run(['ls'])");
+        Assert.Empty(Build(["src/acme-orders-web/client.ts"], diff).Signals);
+    }
+
+    [Fact]
+    public void ACodeownersFileUnderDocs_Counts()
+    {
+        Assert.True(SecuritySurfaceBuilder.IsOwnershipOrPolicyFile("docs/CODEOWNERS", null));
+        Assert.Equal("High", Build(["docs/CODEOWNERS"]).Level);
     }
 
     [Theory]

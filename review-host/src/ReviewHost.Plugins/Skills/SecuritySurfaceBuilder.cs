@@ -30,10 +30,12 @@ public sealed record SecuritySurfaceInput(
 /// Works out the security surface of a change from fixed path and line rules and from the findings EIP already computes. Each signal gives a level on its own:
 /// <list type="bullet">
 /// <item><b>sensitive-paths (Medium):</b> a changed source or config file whose path has a word about auth, crypto, secrets or permissions.</item>
-/// <item><b>workflow-access (High or Medium):</b> an added or removed <c>permissions:</c> or <c>secrets:</c> line in a workflow file; High when an added line grants
-/// write access or passes every secret (<c>secrets: inherit</c>).</item>
+/// <item><b>workflow-access (High or Medium):</b> an added or removed <c>permissions:</c>, <c>secrets:</c>, <c>${{ secrets.X }}</c> or <c>pull_request_target</c>
+/// line in a workflow file, a deleted workflow file included; High when an added line grants write access, passes every secret (<c>secrets: inherit</c>) or adds the
+/// <c>pull_request_target</c> trigger, which runs with the base repository's token and secrets.</item>
 /// <item><b>network-or-process (Medium):</b> an added line of a source file, not a test, that makes a network call or starts a process.</item>
-/// <item><b>new-dependency (Medium):</b> when the dependency review ran, its change findings that list added packages; otherwise a dependency manifest or lockfile with added lines.</item>
+/// <item><b>new-dependency (Medium):</b> each dependency manifest or lockfile with added lines, together with each lockfile that an active change finding of the
+/// dependency review lists added packages for, counted once per file.</item>
 /// <item><b>ownership-or-policy (High):</b> a changed CODEOWNERS file, the repository policy file, or any file under <c>.github/eip/</c>.</item>
 /// <item><b>unpinned-actions (Medium):</b> active unpinned action findings of the action pinning check.</item>
 /// </list>
@@ -66,6 +68,9 @@ public static class SecuritySurfaceBuilder
 
     private static readonly Regex GrantsWide = new(@":\s*write(-all)?\b|\bsecrets\s*:\s*inherit\b", RegexOptions.CultureInvariant, MatchTimeout);
 
+    // The pull_request_target trigger, in either form: "on: pull_request_target", "on: [push, pull_request_target]" or the key "pull_request_target:".
+    private static readonly Regex PullRequestTarget = new(@"(?<![A-Za-z0-9_-])pull_request_target(?![A-Za-z0-9_-])", RegexOptions.CultureInvariant, MatchTimeout);
+
     private static readonly Regex NetworkCall = new(
         @"\bfetch\s*\(|\baxios(\.[a-z]+)?\s*\(|\bnew\s+(HttpClient|WebClient|TcpClient|UdpClient|Socket|WebSocket|XMLHttpRequest)\b|\.(GetAsync|PostAsync|PutAsync|PatchAsync|DeleteAsync|SendAsync|GetStringAsync|GetFromJsonAsync|PostAsJsonAsync)\s*\(|\brequests\.(get|post|put|patch|delete|head|request)\s*\(|\burlopen\s*\(|\bhttpx\.|\baiohttp\.|\bsocket\.socket\s*\(|\bhttps?\.(get|request)\s*\(|\bhttp\.(Get|Post|NewRequest)\b|\bnet\.Dial|\bHttpURLConnection\b|\bHttpRequest\.newBuilder\b|(^|[\s;|&(])(curl|wget)\s",
         RegexOptions.CultureInvariant, MatchTimeout);
@@ -77,7 +82,7 @@ public static class SecuritySurfaceBuilder
     private static readonly HashSet<string> ManifestNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "package.json", "pyproject.toml", "Pipfile", "go.mod", "Cargo.toml", "Gemfile", "pom.xml", "build.gradle", "build.gradle.kts", "composer.json",
-        "Directory.Packages.props", "packages.config"
+        "Directory.Packages.props", "packages.config", "yarn.lock", "pnpm-lock.yaml", "go.sum", "Cargo.lock", "Gemfile.lock", "composer.lock"
     };
 
     private static readonly string[] CodeownersPaths = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"];
@@ -135,9 +140,10 @@ public static class SecuritySurfaceBuilder
     private static SecuritySurfaceSignal WorkflowSignal(LineCounts counts)
     {
         var level = counts.WideGrants > 0 ? SecuritySurfaceLevel.High : SecuritySurfaceLevel.Medium;
-        var text = Count(counts.WorkflowLines, "workflow line adds or removes", "workflow lines add or remove") + " permissions: or secrets:";
+        var text = Count(counts.WorkflowLines, "workflow line adds or removes", "workflow lines add or remove") + " `permissions:`, `secrets:` or `pull_request_target`";
         text += counts.WideGrants > 0
-            ? string.Create(CultureInfo.InvariantCulture, $", and {Count(counts.WideGrants, "added line grants", "added lines grant")} write access or passes every secret.")
+            ? string.Create(CultureInfo.InvariantCulture,
+                $", and {Count(counts.WideGrants, "added line grants", "added lines grant")} write access, passes every secret or adds the `pull_request_target` trigger.")
             : ".";
         return Signal(SecuritySurfaceCodes.WorkflowAccess, level, counts.WorkflowLines, text);
     }
@@ -153,21 +159,30 @@ public static class SecuritySurfaceBuilder
     }
 
     /// <summary>
-    /// The new dependency signal: when the dependency review ran, its active change findings that list added packages; otherwise each dependency manifest or
-    /// lockfile with added lines.
+    /// The new dependency signal: each dependency manifest or lockfile with added lines, together with each lockfile that an active change finding of the
+    /// dependency review (when it ran) lists added packages for. A file counts once, whichever rule names it; a finding with no file counts on its own.
     /// </summary>
     private static SecuritySurfaceSignal? DependencySignal(SecuritySurfaceInput input, LineCounts counts)
     {
-        if (input.DependencyReviewRan)
+        var files = new HashSet<string>(counts.FilesWithAddedLines.Where(IsDependencyFile), StringComparer.Ordinal);
+        var reviewed = input.DependencyReviewRan
+            ? input.Findings.Where(f => !f.IsSuppressed && f.Rule == DependencyReviewSkill.RuleName && f.Id == DependencyReviewSkill.ChangesId
+                && f.Message.Contains(" Added: ", StringComparison.Ordinal)).ToList()
+            : [];
+        var unnamed = 0;
+        foreach (var finding in reviewed)
         {
-            var reviewed = input.Findings.Count(f => !f.IsSuppressed && f.Rule == DependencyReviewSkill.RuleName && f.Id == DependencyReviewSkill.ChangesId
-                && f.Message.Contains(" Added: ", StringComparison.Ordinal));
-            return reviewed == 0 ? null : Signal(SecuritySurfaceCodes.NewDependency, SecuritySurfaceLevel.Medium, reviewed,
-                Count(reviewed, "lockfile adds", "lockfiles add") + " packages, as the dependency review lists.");
+            if (string.IsNullOrEmpty(finding.File))
+                unnamed++;
+            else
+                files.Add(Normalise(finding.File));
         }
-        var manifests = counts.FilesWithAddedLines.Count(IsDependencyFile);
-        return manifests == 0 ? null : Signal(SecuritySurfaceCodes.NewDependency, SecuritySurfaceLevel.Medium, manifests,
-            Count(manifests, "dependency manifest or lockfile has", "dependency manifests or lockfiles have") + " added lines, so the change may add a dependency.");
+        var total = files.Count + unnamed;
+        if (total == 0)
+            return null;
+        var text = Count(total, "dependency manifest or lockfile has", "dependency manifests or lockfiles have") + " added lines or added packages, so the change may add a dependency";
+        text += reviewed.Count > 0 ? string.Create(CultureInfo.InvariantCulture, $"; the dependency review lists added packages in {Count(reviewed.Count, "lockfile", "lockfiles")}.") : ".";
+        return Signal(SecuritySurfaceCodes.NewDependency, SecuritySurfaceLevel.Medium, total, text);
     }
 
     /// <summary>Counts the workflow access lines, the added network and process lines and the files with added lines, in one pass over the diff.</summary>
@@ -177,11 +192,15 @@ public static class SecuritySurfaceBuilder
         if (string.IsNullOrEmpty(diff))
             return counts;
         var walker = new DiffLineWalker();
+        var oldFile = "";
         foreach (var raw in diff.Split('\n'))
         {
             var line = raw.TrimEnd('\r');
             var kind = walker.Read(line);
-            var file = Normalise(walker.File);
+            if (kind == DiffLineKind.Other && line.StartsWith("diff --git ", StringComparison.Ordinal))
+                oldFile = GitQuotedPath.GitHeaderPaths(line["diff --git ".Length..]).Old ?? "";
+            // A deleted file has "+++ /dev/null", so the walker names no file; its removed lines belong to the old path of its "diff --git" line.
+            var file = Normalise(walker.File.Length > 0 ? walker.File : oldFile);
             if (file.Length > 0 && kind != DiffLineKind.FileHeader && kind != DiffLineKind.HunkHeader)
                 counts = CountLine(counts, file, walker.AddedCode(line), walker.RemovedCode(line));
             if (kind == DiffLineKind.NewSide)
@@ -208,9 +227,9 @@ public static class SecuritySurfaceBuilder
     private static LineCounts CountWorkflowLine(LineCounts counts, string? added, string? removed)
     {
         var code = added ?? removed;
-        if (code == null || IsComment(code) || !(SafeMatch(PermissionLine, code) || SafeMatch(SecretLine, code)))
+        if (code == null || IsComment(code) || !(SafeMatch(PermissionLine, code) || SafeMatch(SecretLine, code) || SafeMatch(PullRequestTarget, code)))
             return counts;
-        var wide = added != null && SafeMatch(GrantsWide, added);
+        var wide = added != null && (SafeMatch(GrantsWide, added) || SafeMatch(PullRequestTarget, added));
         return counts with { WorkflowLines = counts.WorkflowLines + 1, WideGrants = counts.WideGrants + (wide ? 1 : 0) };
     }
 

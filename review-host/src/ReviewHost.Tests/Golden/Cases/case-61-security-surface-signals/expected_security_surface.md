@@ -2,7 +2,7 @@
 <details>
 <summary><strong>Security surface: High (check the security impact closely), 5 signals</strong></summary>
 
-- **High:** 2 workflow lines add or remove permissions: or secrets:, and 1 added line grants write access or passes every secret.
+- **High:** 2 workflow lines add or remove `permissions:`, `secrets:` or `pull_request_target`, and 1 added line grants write access, passes every secret or adds the `pull_request_target` trigger.
 - **High:** 1 CODEOWNERS or policy file changes, so who reviews or what EIP checks may change.
 - **Medium:** 1 changed file has a path about auth, crypto, secrets or permissions.
 - **Medium:** 1 added source line makes a network call.

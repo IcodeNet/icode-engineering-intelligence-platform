@@ -1182,7 +1182,8 @@
         },
         "Count": {
           "description": "The number of files, lines or findings the signal counts; at least 1.",
-          "type": "integer"
+          "type": "integer",
+          "minimum": 1
         },
         "Text": {
           "description": "The fixed sentence of the signal, with its count, for example \"2 changed files have a path about auth, crypto, secrets or permissions.\"",

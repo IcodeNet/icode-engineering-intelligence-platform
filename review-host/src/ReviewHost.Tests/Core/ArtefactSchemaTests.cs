@@ -219,6 +219,21 @@ public class ArtefactSchemaTests : IDisposable
     }
 
     [Fact]
+    public void Minimum_RejectsANumberBelowIt_AndTheSecuritySurfaceSignalCountIsAtLeastOne()
+    {
+        using var schema = JsonDocument.Parse("""{ "type": "object", "properties": { "Count": { "type": "integer", "minimum": 1 } } }""");
+        using var zero = JsonDocument.Parse("""{ "Count": 0 }""");
+        using var one = JsonDocument.Parse("""{ "Count": 1 }""");
+        var validator = new MiniJsonSchema(schema.RootElement);
+        Assert.Equal("$.Count: 0 is below the minimum 1", Assert.Single(validator.Validate(zero.RootElement, rejectUndescribed: false)));
+        Assert.Empty(validator.Validate(one.RootElement, rejectUndescribed: false));
+
+        using var runSummary = ReadJson(SchemaPath("run-summary.schema.json"));
+        var count = runSummary.RootElement.GetProperty("$defs").GetProperty("securitySurfaceSignal").GetProperty("properties").GetProperty("Count");
+        Assert.Equal(1, count.GetProperty("minimum").GetInt32());
+    }
+
+    [Fact]
     public void SchemaVersions_AreTheWritersConstants()
     {
         var summary = RunSummaryWriter.Build(Array.Empty<Finding>(), null, gatePassed: true);
