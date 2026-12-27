@@ -280,17 +280,56 @@ public class InterfaceChangeRiskAnalyzerTests
         Assert.Equal("0 public interface/API change(s) detected.", result.Summary);
     }
 
-    // Python: private helpers (a leading _), methods and nested functions (indented) are not counted; public module-level def, async def and class are.
+    // Python: private helpers (a leading _) and dunders are not counted, at module level or as methods; public module-level def, async def and class
+    // count with their name (for __all__), and public methods (indented def or async def) count with no name, as __all__ lists module-level names only.
     [Fact]
-    public void Python_CountsOnlyPublicModuleLevelNames()
+    public void Python_CountsPublicModuleLevelNamesAndPublicMethods()
     {
         var diff = FileDiff("src/acme_orders/api.py", 1,
-            "def _helper():", "def __private():", "class _Hidden:", "    def method(self):", "    def public_inside(self):",
+            "def _helper():", "def __private():", "class _Hidden:", "    def _method(self):", "    def __init__(self):", "    def __eq__(self, other):",
+            "    class Inner:", "    def submit(self):", "    async def refresh(self):",
             "def create_order(order):", "async def fetch_order(order_id):", "class OrderClient:");
 
         var changes = Changes(diff);
 
-        Assert.Equal(new[] { "create_order", "fetch_order", "OrderClient" }, changes.Select(c => c.Name));
+        Assert.Equal(new string?[] { null, null, "create_order", "fetch_order", "OrderClient" }, changes.Select(c => c.Name));
+        Assert.Equal(new int?[] { 8, 9, 10, 11, 12 }, changes.Select(c => c.Line));
+    }
+
+    // Public methods are not filtered by __all__: a class's methods are its interface whether or not the module lists the class.
+    [Fact]
+    public void Python_Methods_AreNotFilteredByAll()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"eip-pyall-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(root, "src"));
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "src", "api.py"), "__all__ = ['OrderClient']\nclass OrderClient:\n    pass\n");
+            var methods = Enumerable.Range(0, 6).Select(i => $"    def submit_{i}(self):").ToArray();
+            var context = new ReviewContext { RepoRoot = root, UnifiedDiff = FileDiff("src/api.py", 3, methods), Limits = new AnalysisLimits() };
+
+            var result = new InterfaceChangeRiskAnalyzer().Analyze(context);
+
+            Assert.Equal("6 public interface/API change(s) detected.", result.Summary);
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    // A Spec suffix alone is a test name only in a test folder or test project: outside one, OrderSpec.cs is often a production specification type.
+    [Theory]
+    [InlineData("src/Orders/OrderSpec.cs", false)]
+    [InlineData("src/Orders/Specifications/ActiveOrdersSpec.cs", false)]
+    [InlineData("tests/Orders/OrderSpec.cs", true)]
+    [InlineData("src/Acme.Orders.Tests/OrderSpec.cs", true)]
+    [InlineData("src/test/java/acme/OrderSpec.java", true)]
+    [InlineData("src/Orders/OrderServiceTests.cs", true)]
+    [InlineData("web/src/orders.spec.ts", true)]
+    public void SpecSuffix_IsATestOnlyInATestFolder(string path, bool test)
+    {
+        Assert.Equal(test, InterfaceChangeRiskAnalyzer.IsTestFile(path));
     }
 
     // Seven private helpers in a Python file: no finding, however many.
@@ -341,10 +380,30 @@ public class InterfaceChangeRiskAnalyzerTests
     [InlineData("__all__ = ['a', \"b\"]\n", "a,b")]
     [InlineData("__all__: list[str] = (\n  'a',\n  'b',  # note\n)\n__all__ += ['c']\n", "a,b,c")]
     [InlineData("__all__ = []\n__all__.extend(['d'])\n", "d")]
+    // A bracket in a comment inside the list is not the list's end: comments are ignored, so the names are read in full.
+    [InlineData("__all__ = [  # see [docs]\n    'a',\n    'b',\n]\n", "a,b")]
+    // __all__ text in a docstring or other triple-quoted string is ignored.
+    [InlineData("\"\"\"Orders.\n\n__all__ = ['hidden']\n\"\"\"\n__all__ = ['a']\n", "a")]
+    [InlineData("'''\n__all__ += _extra\n'''\n__all__ = ['a']\n", "a")]
+    [InlineData("\"\"\"Only a docstring: __all__ = ['a']\"\"\"\n", null)]
+    // Any statement on __all__ that is not read in full leaves the list unknown.
+    [InlineData("__all__ = ['a']\n__all__ += _extra\n", null)]
+    [InlineData("__all__ = ['a']\n__all__.append('b')\n", null)]
+    [InlineData("__all__ = ['a'] + other.__all__\n", null)]
+    [InlineData("__all__ = ['a']; __all__ += ['b']\n", null)]
+    [InlineData("__all__ = ['a']\nif TYPE_CHECKING:\n    __all__ += ['b']\n", null)]
+    [InlineData("__all__ = ['a\\x62']\n", null)]
+    // A closing bracket that does not balance the opening one.
+    [InlineData("__all__ = ['a', 'b')\n", null)]
+    [InlineData("__all__ = ('a', 'b']\n", null)]
+    [InlineData("__all__ = ['a', ['b']]\n", null)]
+    [InlineData("__all__ = ['a'\n", null)]
     [InlineData("__all__ = [name for name in dir()]\n", null)]
     [InlineData("__all__ = BASE + ['a']\n", null)]
     [InlineData("def f():\n    __all__ = ['a']\n", null)]
     [InlineData("x = 1\n", null)]
+    // A # inside a string is not a comment, and a string in a comment is not a name.
+    [InlineData("__all__ = ['a#b']  # 'c'\n", "a#b")]
     public void PythonAll_ReadsOnlyLiteralLists(string source, string? expected)
     {
         var names = PythonAllNames.Parse(source);

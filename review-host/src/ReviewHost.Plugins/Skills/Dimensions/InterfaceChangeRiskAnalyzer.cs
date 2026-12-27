@@ -9,8 +9,9 @@ namespace ReviewHost.Skills.Dimensions;
 /// Detects modifications to public API surfaces, exported interfaces, and type contracts.
 /// Interface changes carry backward-compatibility risk for downstream consumers.
 /// Test files (<see cref="ReviewEffortEstimator.IsTest"/>, the test-expectation stacks and the common test folders and names) are no interface and
-/// are not counted. In a Python file only a public module-level <c>def</c>, <c>async def</c> or <c>class</c> counts: one at the start of its line,
-/// whose name has no leading <c>_</c>, and, when the file at head lists its names in <c>__all__</c>, one of those names.
+/// are not counted. In a Python file a public module-level <c>def</c>, <c>async def</c> or <c>class</c> counts (one at the start of its line, whose
+/// name has no leading <c>_</c>, and, when the file at head lists its names in <c>__all__</c>, one of those names), and so does a public method (an
+/// indented <c>def</c> or <c>async def</c> whose name has no leading <c>_</c>, so no dunder).
 /// </summary>
 public sealed class InterfaceChangeRiskAnalyzer : IDimensionAnalyzer
 {
@@ -28,6 +29,11 @@ public sealed class InterfaceChangeRiskAnalyzer : IDimensionAnalyzer
     // A Python definition at module level: at the very start of the line, so a method or a nested function (indented) is not one.
     private static readonly Regex PythonDefinition = new(
         @"^(?:async[ \t]+def|def|class)[ \t]+([A-Za-z_][A-Za-z0-9_]*)",
+        RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    // A Python def or async def inside a class or function: indented.
+    private static readonly Regex PythonMethod = new(
+        @"^[ \t]+(?:async[ \t]+def|def)[ \t]+([A-Za-z_][A-Za-z0-9_]*)",
         RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     /// <summary>Most files that get a finding in one run. A summary says how many more files have interface changes, and the run records a cap limit.</summary>
@@ -241,13 +247,36 @@ public sealed class InterfaceChangeRiskAnalyzer : IDimensionAnalyzer
     // documentation file (ChangedFileClassifier: Markdown and other doc types, and any file under a docs folder) have none.
     private static string? Match(string file, string text)
     {
-        if (file.Length > 0 && (ReviewEffortEstimator.IsTest(file) || ChangedFileClassifier.Classify(file) == ChangedFileKind.Documentation))
+        if (file.Length > 0 && (IsTestFile(file) || ChangedFileClassifier.Classify(file) == ChangedFileKind.Documentation))
             return null;
         if (!IsPython(file))
             return Regex.IsMatch(text, InterfacePattern, RegexOptions.IgnoreCase) ? "" : null;
         var definition = PythonDefinition.Match(text);
-        return definition.Success && !definition.Groups[1].Value.StartsWith('_') ? definition.Groups[1].Value : null;
+        if (definition.Success)
+            return definition.Groups[1].Value.StartsWith('_') ? null : definition.Groups[1].Value;
+        // A public method (an indented def or async def): counted, but not filtered by __all__, which lists module-level names only.
+        var method = PythonMethod.Match(text);
+        return method.Success && !method.Groups[1].Value.StartsWith('_') ? "" : null;
     }
+
+    /// <summary>
+    /// A test file for the interface count: <see cref="ReviewEffortEstimator.IsTest"/>, except that a file named only by a <c>Spec</c> or <c>Specs</c>
+    /// suffix (<c>OrderSpec.cs</c>) is a test only inside a test folder or test project, because outside one such a name is often a production type
+    /// (a specification object).
+    /// </summary>
+    internal static bool IsTestFile(string path)
+    {
+        if (!ReviewEffortEstimator.IsTest(path))
+            return false;
+        return !SpecSuffix.IsMatch(path) || TestFolder.IsMatch(path);
+    }
+
+    private static readonly Regex SpecSuffix = new(
+        @"(^|/)[^/]*Specs?\.(cs|fs|vb|java|kt|kts|scala)$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    private static readonly Regex TestFolder = new(
+        @"(^|/)([Tt]ests?|__tests__|[Ss]pecs?|[^/]*\.(Tests?|Specs?|UnitTests|IntegrationTests))/|(^|/)src/test/",
+        RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     private static bool IsPython(string file) =>
         file.EndsWith(".py", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".pyi", StringComparison.OrdinalIgnoreCase);
