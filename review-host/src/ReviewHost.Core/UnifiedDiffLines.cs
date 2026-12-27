@@ -8,30 +8,44 @@ public readonly record struct ScanLine(int Number, string Text);
 /// <summary>A range of new-file line numbers, both ends included.</summary>
 public readonly record struct LineRange(int Start, int End);
 
-/// <summary>Added lines per file (new-file line numbers) and the files in diff order.</summary>
+/// <summary>
+/// Added lines per file (new-file line numbers) and the files in diff order. Paths are compared ignoring letter case unless the reader asks for another
+/// comparer (<see cref="UnifiedDiffLines.ParseAddedLines(string?, StringComparer)"/>).
+/// </summary>
 public sealed class AddedLines
 {
-    public Dictionary<string, List<ScanLine>> ByFile { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Empty added lines whose paths are compared with <paramref name="pathComparer"/>, or ignoring letter case when it is null.</summary>
+    public AddedLines(StringComparer? pathComparer = null)
+    {
+        var comparer = pathComparer ?? StringComparer.OrdinalIgnoreCase;
+        ByFile = new(comparer);
+        Files = new(comparer);
+        Hunks = new(comparer);
+        UnparsedFiles = new(comparer);
+        NoFinalNewline = new(comparer);
+    }
+
+    public Dictionary<string, List<ScanLine>> ByFile { get; }
     public List<string> Order { get; } = [];
 
     /// <summary>Every file the diff names with a <c>+++</c> header or a <c>rename to</c> header, deleted files excluded, whether or not it has a hunk.</summary>
-    public HashSet<string> Files { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> Files { get; }
 
     /// <summary>The new-file line range of each hunk (context lines included) per file. A hunk that adds no new-file line has no range.</summary>
-    public Dictionary<string, List<LineRange>> Hunks { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, List<LineRange>> Hunks { get; }
 
     /// <summary>
     /// Files whose diff the parser could not follow: an added line outside a hunk, a hunk whose counts do not match its lines,
     /// a truncated diff, or a combined diff. Added lines of these files may be missing from <see cref="ByFile"/>, so a caller that
     /// must not miss one reads the whole file.
     /// </summary>
-    public HashSet<string> UnparsedFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> UnparsedFiles { get; }
 
     /// <summary>
     /// Per file, the number of the last line of the new file when the diff marks that line with <c>\ No newline at end of file</c>,
     /// so the file at the pull request head ends without a final line break. Files whose new side ends with a line break have no entry.
     /// </summary>
-    public Dictionary<string, int> NoFinalNewline { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, int> NoFinalNewline { get; }
 
     /// <summary>
     /// For a path from a source that reads a backslash as <c>/</c>, such as a SARIF location: the added lines of <paramref name="path"/> together with
@@ -67,11 +81,17 @@ public static class UnifiedDiffLines
         RegexOptions.CultureInvariant | RegexOptions.Compiled,
         TimeSpan.FromSeconds(1));
 
-    public static AddedLines ParseAddedLines(string? diff)
+    public static AddedLines ParseAddedLines(string? diff) => ParseAddedLines(diff, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// <see cref="ParseAddedLines(string?)"/> with the paths compared by <paramref name="pathComparer"/>: <see cref="StringComparer.Ordinal"/> keeps
+    /// <c>src/A.py</c> and <c>src/a.py</c>, two files on a case-sensitive file system, apart.
+    /// </summary>
+    public static AddedLines ParseAddedLines(string? diff, StringComparer pathComparer)
     {
         if (string.IsNullOrEmpty(diff))
-            return new AddedLines();
-        var reader = new AddedLinesReader();
+            return new AddedLines(pathComparer);
+        var reader = new AddedLinesReader(pathComparer);
         foreach (var raw in diff.Split('\n'))
             reader.Read(raw);
         return reader.End();
@@ -123,15 +143,17 @@ public static class UnifiedDiffLines
             Open && (IsSectionStart(raw) || HunkHeader.IsMatch(raw));
     }
 
-    /// <summary>Reads a diff one line at a time for <see cref="ParseAddedLines"/>.</summary>
+    /// <summary>Reads a diff one line at a time for <see cref="ParseAddedLines(string?)"/>.</summary>
     private sealed class AddedLinesReader
     {
         private readonly HunkCounter _hunk = new();
-        private readonly AddedLines _result = new();
+        private readonly AddedLines _result;
         private string? _file;
         private int _newLine;
         // Whether the last hunk line read belongs to the new side (an added or a context line), which a "\ No newline" marker then describes.
         private bool _lastOnNewSide;
+
+        public AddedLinesReader(StringComparer pathComparer) => _result = new AddedLines(pathComparer);
 
         public void Read(string raw)
         {
@@ -241,7 +263,7 @@ public static class UnifiedDiffLines
     /// Returns <paramref name="diff"/> without the file sections for which <paramref name="isExcluded"/> returns true for the file's path
     /// (the new path, or the old path of a deleted file). A section starts at a <c>diff --git</c> line, or at a <c>---</c> or <c>+++</c> header
     /// outside a hunk when the section before it already has its <c>+++</c> header, and ends before the next one; hunks are followed by their line counts,
-    /// as in <see cref="ParseAddedLines"/>, so a content line that looks like a header does not start a section. Lines before the first section are kept.
+    /// as in <see cref="ParseAddedLines(string?)"/>, so a content line that looks like a header does not start a section. Lines before the first section are kept.
     /// The same string is returned when no section is removed, and null when nothing but blank lines is left. A section whose path cannot be read is kept.
     /// A C-quoted path in a header is matched by its decoded path (<see cref="GitQuotedPath"/>).
     /// </summary>

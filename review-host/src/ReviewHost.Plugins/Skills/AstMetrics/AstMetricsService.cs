@@ -84,7 +84,18 @@ public sealed class AstMetricsService : IDisposable
     /// Parses a single file and returns per-function metrics for all functions in it, or null when the file could not be parsed (the parser for the
     /// language could not be loaded, or it gave no tree), so a caller can tell "no functions" from "not read".
     /// </summary>
-    internal IReadOnlyList<FunctionMetrics>? TryParseFile(string filePath, string content, string languageId)
+    internal IReadOnlyList<FunctionMetrics>? TryParseFile(string filePath, string content, string languageId) =>
+        TryParse(content, languageId, root => new ComplexityVisitor(filePath).Visit(root));
+
+    /// <summary>
+    /// Parses a single file and returns the named declarations that the docstring check counts (<see cref="DocCommentReader.FindDeclarations"/>), or null
+    /// when the file could not be parsed, as <see cref="TryParseFile"/> does. The complexity traversal is not used, so its numbers do not change.
+    /// </summary>
+    internal IReadOnlyList<DocumentableFunction>? TryFindDocumentable(string content, string languageId) =>
+        TryParse(content, languageId, root => DocCommentReader.FindDeclarations(root, languageId));
+
+    // Parses content and reads the tree with read before the tree is freed, or gives null when the grammar cannot be loaded or gives no tree.
+    private T? TryParse<T>(string content, string languageId, Func<Node, T> read) where T : class
     {
         try
         {
@@ -92,11 +103,7 @@ public sealed class AstMetricsService : IDisposable
             var language = GetOrCreateLanguage(languageId);
             using var parser = new Parser(language);
             using var tree = parser.Parse(content);
-            if (tree?.RootNode == null)
-                return null;
-
-            var visitor = new ComplexityVisitor(filePath, languageId);
-            return visitor.Visit(tree.RootNode);
+            return tree?.RootNode == null ? null : read(tree.RootNode);
         }
         catch
         {

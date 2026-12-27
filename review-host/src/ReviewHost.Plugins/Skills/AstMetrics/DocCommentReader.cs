@@ -2,8 +2,11 @@ using TreeSitter;
 
 namespace ReviewHost.Skills.AstMetrics;
 
+/// <summary>A named declaration that the docstring check counts: its name as the source writes it, its first and last lines, and whether it has a doc comment.</summary>
+internal sealed record DocumentableFunction(string Name, int StartLine, int EndLine, bool HasDocComment);
+
 /// <summary>
-/// Tells, from the parsed source, whether a function is a named declaration that the docstring check counts and whether it has a doc comment.
+/// Finds, in the parsed source, the named declarations that the docstring check counts and tells whether each has a doc comment.
 /// A doc comment is the comment right above the declaration that the language's documentation tools read: <c>///</c> or <c>/** */</c> in C#,
 /// <c>/** */</c> in TypeScript, JavaScript and Java, and a docstring (a string as the first statement of the body) in Python. Decorators and
 /// annotations may stand between the comment and the declaration; a blank line or a plain comment (<c>//</c>, <c>/* */</c>) may not.
@@ -33,6 +36,40 @@ internal static class DocCommentReader
 
     /// <summary>True when <paramref name="funcNode"/> is a named declaration (<see cref="NamedDeclarationTypes"/>).</summary>
     public static bool IsNamedDeclaration(Node funcNode) => NamedDeclarationTypes.Contains(funcNode.Type);
+
+    /// <summary>
+    /// The named declarations under <paramref name="root"/>, in source order. This traversal is the docstring check's own, apart from the complexity one
+    /// (<see cref="ComplexityVisitor"/>): it goes through anonymous functions (an arrow function, a function expression, a C# local function) to the named
+    /// declarations inside them, so <c>(() => { function run() {} })();</c> finds <c>run</c>. Like the complexity traversal it does not look inside a named
+    /// declaration, so a function nested in a named one is not counted.
+    /// </summary>
+    public static IReadOnlyList<DocumentableFunction> FindDeclarations(Node root, string? languageId)
+    {
+        var found = new List<DocumentableFunction>();
+        var pending = new Stack<Node>();
+        pending.Push(root);
+        while (pending.Count > 0)
+        {
+            var node = pending.Pop();
+            if (IsNamedDeclaration(node))
+            {
+                found.Add(Describe(node, languageId));
+                continue;
+            }
+            // Pushed last to first, so the first child is read first and the declarations stay in source order.
+            var children = node.NamedChildren;
+            for (var i = children.Count - 1; i >= 0; i--)
+                pending.Push(children[i]);
+        }
+        return found;
+    }
+
+    private static DocumentableFunction Describe(Node declaration, string? languageId)
+    {
+        var name = TryGetField(declaration, "name");
+        return new DocumentableFunction(name?.Text ?? declaration.Type, (int)declaration.StartPosition.Row + 1, (int)declaration.EndPosition.Row + 1,
+            HasDocComment(declaration, languageId));
+    }
 
     /// <summary>True when the declaration has a doc comment: a docstring for Python (<paramref name="languageId"/> <c>python</c>), the comment above it otherwise.</summary>
     public static bool HasDocComment(Node funcNode, string? languageId) =>

@@ -172,6 +172,53 @@ public class DocstringCoverageTests : IDisposable
     }
 
     [Fact]
+    public void PathsThatDifferOnlyInCase_KeepTheirOwnAddedLines()
+    {
+        // src/A.py keeps its documented total(); its only added line is the comment at the end. src/a.py is a new file with an undocumented tax().
+        var upper = Path.Combine(_root, "src", "A.py");
+        Directory.CreateDirectory(Path.GetDirectoryName(upper)!);
+        File.WriteAllText(upper, "def total(order):\n    \"\"\"Totals the order.\"\"\"\n    return sum(order)\n\n# end\n");
+        var lower = NewFile("src/a.py", "def tax(order):\n    return 0\n");
+        if (File.ReadAllText(upper).Contains("tax", StringComparison.Ordinal))
+            return; // A file system that ignores letter case cannot hold both files.
+        var diff = "diff --git a/src/A.py b/src/A.py\n--- a/src/A.py\n+++ b/src/A.py\n@@ -4,1 +4,2 @@\n \n+# end\n" + lower;
+
+        var coverage = Measure(diff, "src/A.py", "src/a.py");
+
+        Assert.Equal((1, 0), (coverage.Total, coverage.Documented));
+        Assert.Equal(("src/a.py", "tax"), (coverage.Undocumented[0].File, coverage.Undocumented[0].Name));
+    }
+
+    [Fact]
+    public void ANamedFunctionInsideAnAnonymousWrapper_IsCounted_AndTheComplexityTraversalIsUnchanged()
+    {
+        const string source = "(() => { function run() {} })();\n";
+        var coverage = Measure(NewFile("src/boot.js", source), "src/boot.js");
+
+        Assert.Equal(DocstringCoverageState.Measured, coverage.State);
+        Assert.Equal((1, 0), (coverage.Total, coverage.Documented));
+        Assert.Equal("run", Assert.Single(coverage.Undocumented).Name);
+
+        // The complexity metrics still stop at the arrow function and count run inside it.
+        using var service = new AstMetricsService();
+        Assert.Equal("(anonymous)", Assert.Single(service.ParseFile("src/boot.js", source, "javascript")).FunctionName);
+    }
+
+    [Fact]
+    public void TheArtefactSchemasPage_SaysThatNoCheckRunIsMadeForDocstrings_AndTheCheckRunsScriptHasNone()
+    {
+        var root = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(root, "docs", "artefact-schemas.md")))
+            root = Path.GetDirectoryName(root) ?? throw new InvalidOperationException("The repository root was not found above the test folder.");
+        var page = File.ReadAllLines(Path.Combine(root, "docs", "artefact-schemas.md"));
+        var script = File.ReadAllText(Path.Combine(root, ".github", "scripts", "eip-check-runs.py"));
+
+        var row = Assert.Single(page, l => l.StartsWith("| `CheckRunsEnabled` |", StringComparison.Ordinal));
+        Assert.Contains("It makes **no check run for `docstrings`**", row);
+        Assert.DoesNotContain("\"docstrings\":", script);
+    }
+
+    [Fact]
     public void TestFiles_AreLeftOutByDefault_AndAnEmptyExcludeListCountsThem()
     {
         var diff = NewFile("tests/OrderServiceTests.cs", "public class OrderServiceTests\n{\n    public void Totals() { }\n}\n");
@@ -242,8 +289,29 @@ public class DocstringCoverageTests : IDisposable
 
         Assert.Equal(PrHygieneLimits.MaxDocstringFiles, coverage.Total);
         Assert.Equal(PrHygieneLimits.MaxDocstringFiles, coverage.Documented);
+        Assert.True(coverage.Capped);
         var limit = Assert.Single(limits.Snapshot());
         Assert.Equal((DocstringCoverageCheck.LimitArea, "cap", 3), (limit.Area, limit.Kind, limit.Count));
+    }
+
+    [Fact]
+    public void ACappedCoverage_ThatWouldPass_IsNotRun_AndMergeRiskGetsItsModerateFloor()
+    {
+        var capped = new DocstringCoverage(DocstringCoverageState.Measured, 200, 200, [], Capped: true);
+        Assert.Equal((PreMergeCheckResult.NotRun, DocstringCoverageCheck.CappedWhy), Pair(Row(capped)));
+        Assert.Equal((PreMergeCheckResult.NotRun, DocstringCoverageCheck.CappedWhy), Pair(Row(new DocstringCoverage(DocstringCoverageState.NoFunctions, 0, 0, [], Capped: true))));
+        Assert.Equal("More than 200 changed C#, TypeScript, JavaScript, Python or Java files have an added line and only the first 200 were read, so the check did not decide.",
+            DocstringCoverageCheck.CappedWhy);
+
+        // A failure from the files that were read stands: unread files cannot hide it.
+        var low = new DocstringCoverage(DocstringCoverageState.Measured, 4, 1, [new UndocumentedFunction("src/a.cs", "A", 1)], Capped: true);
+        Assert.Equal(PreMergeCheckResult.Fail, Row(low, DocstringCoverageCheck.Evaluate(new PrDocstringsRule { Enabled = true }, low)).Result);
+
+        var summary = PreMergeChecksBuilder.BuildSummary(On(), [], "feat: totals", "success", MinorGate, false, docstrings: capped);
+        Assert.Equal(PreMergeCheckCodes.ResultNotRun, summary.Checks[^1].Result);
+        var risk = MergeRiskBuilder.Build([], MinorGate, null, null, false, summary, null);
+        Assert.Equal("Moderate", risk.Level);
+        Assert.Contains(risk.Reasons, r => r.Code == MergeRiskCodes.CheckNotRun);
     }
 
     [Fact]
@@ -308,6 +376,21 @@ public class DocstringCoverageTests : IDisposable
 
         Assert.False(PolicyLoader.LoadPrHygiene(Policy("prHygiene:\n  title:\n    enabled: true\n")).Docstrings.Enabled);
         Assert.Equal(["prHygiene.docstrings"], PolicyLoader.LoadPrHygiene(Policy("prHygiene:\n  docstrings:\n    mode: error\n")).ErrorModeRuleKeys);
+    }
+
+    [Fact]
+    public void AScalarExcludePaths_KeepsTheDefaultExclusions_AndAnEmptyListRemovesThem()
+    {
+        var scalar = PolicyLoader.LoadPrHygiene(Policy("prHygiene:\n  docstrings:\n    mode: error\n    excludePaths: '**/generated/**'\n"));
+        Assert.Equal(PrHygieneLimits.DefaultDocstringExcludePaths, scalar.Docstrings.ExcludePaths);
+        Assert.Contains("prHygiene.docstrings.excludePaths: expected a list of globs; using the default", scalar.Warnings);
+
+        var blank = PolicyLoader.LoadPrHygiene(Policy("prHygiene:\n  docstrings:\n    mode: error\n    excludePaths:\n"));
+        Assert.Equal(PrHygieneLimits.DefaultDocstringExcludePaths, blank.Docstrings.ExcludePaths);
+
+        var empty = PolicyLoader.LoadPrHygiene(Policy("prHygiene:\n  docstrings:\n    mode: error\n    excludePaths: []\n"));
+        Assert.Empty(empty.Docstrings.ExcludePaths);
+        Assert.Empty(empty.Warnings);
     }
 
     private static PrHygieneConfig On(int min = 80) => new() { Docstrings = new PrDocstringsRule { Enabled = true, MinCoverage = min } };
