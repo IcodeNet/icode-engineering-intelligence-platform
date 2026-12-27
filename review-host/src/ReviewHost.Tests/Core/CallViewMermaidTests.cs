@@ -7,6 +7,11 @@ public class CallViewMermaidTests
     private static CallViewDiagram Diagram(string fromLabel, string toLabel, string callee) =>
         new(new[] { new CallViewParticipant("a", fromLabel), new CallViewParticipant("b", toLabel) }, new[] { new CallViewMessage(0, 1, callee) });
 
+    /// <summary>A diagram of <see cref="CallViewMermaid.MinSteps"/> steps, the fewest that is shown: a call, a call within the callee and a call back.</summary>
+    private static CallViewDiagram ThreeSteps(string fromLabel, string toLabel, string callee) =>
+        new(new[] { new CallViewParticipant("a", fromLabel), new CallViewParticipant("b", toLabel) },
+            new[] { new CallViewMessage(0, 1, callee), new CallViewMessage(1, 1, callee), new CallViewMessage(1, 0, callee) });
+
     [Fact]
     public void Render_WritesAFencedSequenceDiagramWithAliases()
     {
@@ -54,7 +59,7 @@ public class CallViewMermaidTests
         foreach (var name in hostile)
         {
             var section = new List<string>();
-            CallViewMermaid.AppendSection(section, Diagram(name, name + "2", name));
+            CallViewMermaid.AppendSection(section, ThreeSteps(name, name + "2", name));
             var text = string.Join("\n", section);
 
             // Exactly one fence opens and one closes, and only the section's own HTML is present.
@@ -62,7 +67,7 @@ public class CallViewMermaidTests
             Assert.Equal(1, CountOf(text, "<details>"));
             Assert.Equal(1, CountOf(text, "</details>"));
             var body = section.SkipWhile(l => l != "sequenceDiagram").Skip(1).TakeWhile(l => l != "```").ToList();
-            Assert.Equal(3, body.Count);
+            Assert.Equal(5, body.Count);
             foreach (var line in body)
             {
                 Assert.DoesNotContain("`", line);
@@ -111,12 +116,38 @@ public class CallViewMermaidTests
     }
 
     [Fact]
+    public void AppendSection_LeavesOutAViewOfFewerThanThreeSteps()
+    {
+        var lines = new List<string>();
+        CallViewMermaid.AppendSection(lines, Diagram("Orders", "Ledger", "Post"));
+        var two = new CallViewDiagram(ThreeSteps("Orders", "Ledger", "Post").Participants, ThreeSteps("Orders", "Ledger", "Post").Messages.Take(2).ToList());
+        CallViewMermaid.AppendSection(lines, two);
+        Assert.Empty(lines);
+
+        CallViewMermaid.AppendSection(lines, ThreeSteps("Orders", "Ledger", "Post"));
+        Assert.Equal(3, lines.Count(l => l.Contains("->>", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void StepCount_CountsOnlyTheArrowsThatAreDrawn()
+    {
+        var diagram = new CallViewDiagram(ThreeSteps("Orders", "Ledger", "Post").Participants,
+            new[] { new CallViewMessage(0, 1, "Post"), new CallViewMessage(1, 0, "Ack"), new CallViewMessage(0, 5, "Lost"), new CallViewMessage(-1, 0, "Lost") });
+
+        Assert.Equal(2, CallViewMermaid.StepCount(diagram));
+        Assert.Equal(2, CallViewMermaid.Render(diagram).Count(l => l.Contains("->>", StringComparison.Ordinal)));
+        var lines = new List<string>();
+        CallViewMermaid.AppendSection(lines, diagram);
+        Assert.Empty(lines);
+    }
+
+    [Fact]
     public void ReportMd_CarriesTheCollapsedSectionWithItsLabel()
     {
         var dir = Path.Combine(Path.GetTempPath(), $"eip-callview-report-{Guid.NewGuid():N}");
         try
         {
-            ArtifactWriter.Write(dir, Array.Empty<ReviewHost.Contracts.Finding>(), callView: Diagram("Orders", "Ledger", "Post"));
+            ArtifactWriter.Write(dir, Array.Empty<ReviewHost.Contracts.Finding>(), callView: ThreeSteps("Orders", "Ledger", "Post"));
             var report = File.ReadAllText(Path.Combine(dir, "report.md"));
             Assert.Contains("<summary><strong>Call view of changed code (drawn from the parsed source, not AI)</strong></summary>", report);
             Assert.Contains("```mermaid", report);

@@ -481,8 +481,8 @@ var mergeRisk = PolicyLoader.LoadReportMergeRisk(effectivePolicyPath).Enabled
 var walkthrough = PolicyLoader.LoadReportWalkthrough(effectivePolicyPath).Enabled
     ? ReviewHost.Skills.Dimensions.ChangeWalkthroughBuilder.Build(context.ChangedFiles, context.UnifiedDiff, skippedFiles)
     : null;
-// report.sequenceDiagram.enabled (default on): the call view of the changed code for report.md, drawn from the parsed source. Display-only: it adds no
-// finding and never affects the gate; a view too large to draw, or with no call that resolves, records one Report.CallView limit instead.
+// report.sequenceDiagram.enabled (default on): the call view of the changed code for report.md, drawn from the parsed source, shown only with at least
+// three steps (CallViewMermaid.MinSteps). Display-only: it adds no finding and never affects the gate; a view too large to draw, or with no call that resolves, records one Report.CallView limit instead.
 CallViewDiagram? callView = null;
 if (PolicyLoader.LoadReportSequenceDiagram(effectivePolicyPath).Enabled)
 {

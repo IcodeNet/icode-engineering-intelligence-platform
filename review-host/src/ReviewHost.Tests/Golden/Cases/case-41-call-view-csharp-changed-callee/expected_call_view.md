@@ -9,6 +9,7 @@ sequenceDiagram
     participant p2_PaymentGateway as PaymentGateway
     p1_OrderService->>p2_PaymentGateway: Capture()
     p2_PaymentGateway->>p2_PaymentGateway: Authorise()
+    p2_PaymentGateway->>p2_PaymentGateway: Settle()
 ```
 
 </details>
