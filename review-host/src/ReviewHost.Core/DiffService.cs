@@ -123,10 +123,17 @@ public static class DiffService
         return string.IsNullOrWhiteSpace(output) ? null : output;
     }
 
+    // A checkout has .git as a folder, or as a file that points to the repository: a linked worktree (git worktree add) or a submodule has the file.
+    private static bool IsGitCheckout(string repoRoot)
+    {
+        var git = Path.Combine(repoRoot, ".git");
+        return Directory.Exists(git) || File.Exists(git);
+    }
+
     // The bytes git writes to standard output, or none when git fails. They are not decoded here: a file name in them may not be valid UTF-8.
     private static byte[] RunGit(string repoRoot, params string[] args)
     {
-        if (!Directory.Exists(Path.Combine(repoRoot, ".git")))
+        if (!IsGitCheckout(repoRoot))
             return [];
 
         try

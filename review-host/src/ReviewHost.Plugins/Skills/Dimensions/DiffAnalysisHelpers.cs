@@ -9,7 +9,9 @@ namespace ReviewHost.Skills.Dimensions;
 /// </summary>
 internal static class DiffAnalysisHelpers
 {
-    internal static string NormalizePath(string path) => path.Replace('\\', '/').Trim();
+    // Backslashes as slashes, for the PR risk dimensions that group by folder. Spaces are kept: a space at either end is part of a name git writes,
+    // as in the diff readers and the changed-file list.
+    internal static string NormalizePath(string path) => path.Replace('\\', '/');
 
     internal static bool MatchesAnyIndicator(string path, IReadOnlyList<string> indicators)
     {

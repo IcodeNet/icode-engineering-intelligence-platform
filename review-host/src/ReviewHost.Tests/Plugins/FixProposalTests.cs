@@ -438,4 +438,17 @@ public class FixProposalTests
         Assert.Equal(FixReasons.NotEligibleSecurity, outcome.Reason);
         Assert.Null(outcome.PatchedContent);
     }
+
+    // A path that git writes in quotes is decoded as the diff reader decodes it, so a fix for a file whose name holds é or a tab is read; a name that
+    // is not valid UTF-8 (the byte 0xFF) stays quoted, and the patch is refused as before.
+    [Fact]
+    public void Parse_DecodesAQuotedPath_AndStillRefusesANameThatIsNotValidUtf8()
+    {
+        var parsed = FixPatch.Parse("--- \"a/src/app/caf\\303\\251\\tx.ts\"\n+++ \"b/src/app/caf\\303\\251\\tx.ts\"\n" + GoodHunk);
+
+        Assert.Null(parsed.Reason);
+        Assert.Equal("src/app/caf\u00e9\tx.ts", Assert.Single(parsed.Files).Path);
+        var lossy = FixPatch.Parse("--- \"a/src/app/bad\\377.ts\"\n+++ \"b/src/app/bad\\377.ts\"\n" + GoodHunk);
+        Assert.Equal((FixReasons.NoPatch, "quoted path"), (lossy.Reason, lossy.Detail));
+    }
 }
