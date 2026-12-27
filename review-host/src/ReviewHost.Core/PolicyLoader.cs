@@ -1385,7 +1385,7 @@ public static class PolicyLoader
 
     /// <summary>
     /// Reads the keys of <c>prHygiene.docstrings</c> after its mode: <c>minCoverage</c> (a whole number from 0 to 100; the default otherwise, with a note),
-    /// <c>excludePaths</c> (path globs; the built-in test globs when the key is absent, none for an empty list) and <c>severity</c>.
+    /// <c>excludePaths</c> (<see cref="ReadDocstringExcludePaths"/>) and <c>severity</c>.
     /// </summary>
     private static PrDocstringsRule ReadDocstringsRule(Dictionary<object, object> map, PrCheckMode mode, List<string> warnings)
     {
@@ -1399,21 +1399,30 @@ public static class PolicyLoader
                 warnings.Add($"prHygiene.docstrings.minCoverage: '{SanitiseForMessage(value.ToString())}' is not a whole number from 0 to 100; using {PrHygieneLimits.DefaultDocstringMinCoverage}");
         }
 
-        var excludePaths = PrHygieneLimits.DefaultDocstringExcludePaths;
-        if (map.ContainsKey("excludePaths"))
-        {
-            var raw = (GetList(map, "excludePaths") ?? new List<object>()).Select(v => TextNormaliser.StripUnsafeCharacters(v?.ToString()));
-            excludePaths = PathExclusion.CleanGlobs(raw, "prHygiene.docstrings.excludePaths", warnings);
-        }
-
         return new PrDocstringsRule
         {
             Enabled = true,
             Mode = mode,
             MinCoverage = minCoverage,
-            ExcludePaths = excludePaths,
+            ExcludePaths = ReadDocstringExcludePaths(map, warnings),
             Severity = ReadHygieneSeverity(map, "prHygiene.docstrings", warnings)
         };
+    }
+
+    /// <summary>
+    /// <c>prHygiene.docstrings.excludePaths</c>: only a list replaces the built-in test globs, so an empty list excludes nothing, and an absent or empty key
+    /// or a value that is not a list (a single string, for example) keeps them, the last with a warning.
+    /// </summary>
+    private static IReadOnlyList<string> ReadDocstringExcludePaths(Dictionary<object, object> map, List<string> warnings)
+    {
+        if (!map.TryGetValue("excludePaths", out var raw) || raw == null)
+            return PrHygieneLimits.DefaultDocstringExcludePaths;
+        if (GetList(map, "excludePaths") is not { } list)
+        {
+            warnings.Add("prHygiene.docstrings.excludePaths: expected a list of globs; using the default");
+            return PrHygieneLimits.DefaultDocstringExcludePaths;
+        }
+        return PathExclusion.CleanGlobs(list.Select(v => TextNormaliser.StripUnsafeCharacters(v?.ToString())), "prHygiene.docstrings.excludePaths", warnings);
     }
 
     /// <summary>

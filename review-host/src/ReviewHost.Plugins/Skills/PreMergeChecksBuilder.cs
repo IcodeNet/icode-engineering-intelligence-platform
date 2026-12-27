@@ -78,6 +78,9 @@ public static class PreMergeChecksBuilder
     /// <summary>
     /// The row of the docstring check. A coverage that was not measured is <see cref="PreMergeCheckResult.NotRun"/>, and no changed function is a pass, each with a
     /// fixed sentence; otherwise the row follows the finding like every other row, and its sentence gives the counts and the policy minimum. It is never overridden.
+    /// When the file cap left changed files unread (<see cref="DocstringCoverage.Capped"/>), a row that would pass is not run with
+    /// <see cref="DocstringCoverageCheck.CappedWhy"/>, as the linked issue row is when an issue was not read: the check did not see the whole change, so it must
+    /// not say pass, and merge risk counts it as a check that did not run. A warning or a failure from the files it read stands.
     /// </summary>
     private static PreMergeCheck DocstringsRow(PrDocstringsRule rule, string? notRun, IReadOnlyList<Finding> findings, GateConfig gate, IReadOnlySet<string>? advisory, DocstringCoverage? coverage)
     {
@@ -85,10 +88,13 @@ public static class PreMergeChecksBuilder
             return new PreMergeCheck(DocstringsCheck, PreMergeCheckResult.NotRun, notRun);
         if (coverage is not { State: not DocstringCoverageState.NotMeasured })
             return new PreMergeCheck(DocstringsCheck, PreMergeCheckResult.NotRun, DocstringCoverageCheck.NotMeasuredWhy);
-        if (coverage.State == DocstringCoverageState.NoFunctions)
-            return new PreMergeCheck(DocstringsCheck, PreMergeCheckResult.Pass, DocstringCoverageCheck.NoFunctionsWhy);
-        return Check(DocstringsCheck, PrHygieneSkill.DocstringsRule, DocstringCoverageCheck.PassWhy(coverage, rule.MinCoverage), null, findings, gate, advisory,
-            _ => DocstringCoverageCheck.BelowWhy(coverage, rule.MinCoverage));
+        var row = coverage.State == DocstringCoverageState.NoFunctions
+            ? new PreMergeCheck(DocstringsCheck, PreMergeCheckResult.Pass, DocstringCoverageCheck.NoFunctionsWhy)
+            : Check(DocstringsCheck, PrHygieneSkill.DocstringsRule, DocstringCoverageCheck.PassWhy(coverage, rule.MinCoverage), null, findings, gate, advisory,
+                _ => DocstringCoverageCheck.BelowWhy(coverage, rule.MinCoverage));
+        return coverage.Capped && row.Result == PreMergeCheckResult.Pass
+            ? new PreMergeCheck(DocstringsCheck, PreMergeCheckResult.NotRun, DocstringCoverageCheck.CappedWhy)
+            : row;
     }
 
     /// <summary>

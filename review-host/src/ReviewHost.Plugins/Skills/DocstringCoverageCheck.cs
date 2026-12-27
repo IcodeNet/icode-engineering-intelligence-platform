@@ -22,8 +22,12 @@ public enum DocstringCoverageState
 /// <summary>A changed function without a doc comment: its file, its name as the source writes it and the line it starts on.</summary>
 public sealed record UndocumentedFunction(string File, string Name, int Line);
 
-/// <summary>The docstring coverage of a run: how many changed functions were found, how many have a doc comment, and the ones that do not.</summary>
-public sealed record DocstringCoverage(DocstringCoverageState State, int Total, int Documented, IReadOnlyList<UndocumentedFunction> Undocumented)
+/// <summary>
+/// The docstring coverage of a run: how many changed functions were found, how many have a doc comment, and the ones that do not.
+/// <paramref name="Capped"/> is true when the file cap (<see cref="PrHygieneLimits.MaxDocstringFiles"/>) left changed files of a language the check reads unread,
+/// so the counts cover only part of the change.
+/// </summary>
+public sealed record DocstringCoverage(DocstringCoverageState State, int Total, int Documented, IReadOnlyList<UndocumentedFunction> Undocumented, bool Capped = false)
 {
     /// <summary>The coverage that the check could not measure.</summary>
     public static DocstringCoverage NotMeasured { get; } = new(DocstringCoverageState.NotMeasured, 0, 0, []);
@@ -47,6 +51,9 @@ public static class DocstringCoverageCheck
 
     /// <summary>The "Why" of the Pre-merge checks row when no changed function was found.</summary>
     public const string NoFunctionsWhy = "No named function or method with an added line was found in a " + Languages + " file, so there is nothing to document.";
+    /// <summary>The "Why" of a row that would pass but whose counts leave out changed files, because of the file cap.</summary>
+    public static readonly string CappedWhy = string.Create(CultureInfo.InvariantCulture,
+        $"More than {PrHygieneLimits.MaxDocstringFiles} changed {Languages} files have an added line and only the first {PrHygieneLimits.MaxDocstringFiles} were read, so the check did not decide.");
     /// <summary>The "Why" of the row when the check could not decide.</summary>
     public const string NotMeasuredWhy = "The changed source could not be parsed, or the run had no diff, so the docstring coverage was not measured.";
 
@@ -56,7 +63,8 @@ public static class DocstringCoverageCheck
     /// <summary>
     /// Measures the coverage. <paramref name="changedFiles"/> are the analysed files (after <c>paths.exclude</c>); a file that matches
     /// <see cref="PrDocstringsRule.ExcludePaths"/>, is not of a language the check reads or has no added line is not parsed. At most
-    /// <see cref="PrHygieneLimits.MaxDocstringFiles"/> files are parsed, and a file that cannot be read or parsed is counted under Analysis limits.
+    /// <see cref="PrHygieneLimits.MaxDocstringFiles"/> files are parsed: the rest are counted under Analysis limits and the result is marked
+    /// <see cref="DocstringCoverage.Capped"/>, so its row cannot pass. A file that cannot be read or parsed is counted under Analysis limits.
     /// It never throws: the host calls it outside the plugin isolation, so any failure, a parser that cannot load included, gives
     /// <see cref="DocstringCoverage.NotMeasured"/> and one <see cref="LimitArea"/> skip entry.
     /// </summary>
@@ -83,20 +91,22 @@ public static class DocstringCoverageCheck
     {
         if (string.IsNullOrEmpty(unifiedDiff))
             return DocstringCoverage.NotMeasured;
-        var added = UnifiedDiffLines.ParseAddedLines(unifiedDiff);
+        // Paths compared exactly: src/A.py and src/a.py are two files, so neither lends its added lines to the other.
+        var added = UnifiedDiffLines.ParseAddedLines(unifiedDiff, StringComparer.Ordinal);
         var files = changedFiles
             .Where(f => LanguageMap.IsSupported(f) && !PathExclusion.IsExcluded(rule.ExcludePaths, f) && added.ByFile.TryGetValue(f, out var lines) && lines.Count > 0)
             .ToList();
         if (files.Count == 0)
             return new DocstringCoverage(DocstringCoverageState.NoFunctions, 0, 0, []);
-        if (files.Count > PrHygieneLimits.MaxDocstringFiles)
+        var capped = files.Count > PrHygieneLimits.MaxDocstringFiles;
+        if (capped)
         {
             limits?.Record(LimitArea, AnalysisLimitKinds.Cap, Invariant($"{files.Count - PrHygieneLimits.MaxDocstringFiles} changed file(s) beyond the first {PrHygieneLimits.MaxDocstringFiles} were not parsed, so their functions are not counted in the docstring coverage."), files.Count - PrHygieneLimits.MaxDocstringFiles);
             files = files.Take(PrHygieneLimits.MaxDocstringFiles).ToList();
         }
 
         using var service = serviceFactory();
-        return Count(service, repoRoot, files, added, skips, limits);
+        return Count(service, repoRoot, files, added, skips, limits) with { Capped = capped };
     }
 
     private static DocstringCoverage Count(AstMetricsService service, string repoRoot, List<string> files, AddedLines added, SafeReadSkips? skips, AnalysisLimits? limits)
@@ -112,13 +122,13 @@ public static class DocstringCoverageCheck
                 continue;
             }
             var addedLines = added.ByFile[file].Select(l => l.Number).ToHashSet();
-            foreach (var function in functions.Where(f => f.IsNamedDeclaration && HasAddedLine(f, addedLines)))
+            foreach (var function in functions.Where(f => HasAddedLine(f, addedLines)))
             {
                 total++;
                 if (function.HasDocComment)
                     documented++;
                 else
-                    undocumented.Add(new UndocumentedFunction(file, function.FunctionName, function.StartLine));
+                    undocumented.Add(new UndocumentedFunction(file, function.Name, function.StartLine));
             }
         }
         if (unread > 0)
@@ -128,16 +138,16 @@ public static class DocstringCoverageCheck
         return new DocstringCoverage(DocstringCoverageState.Measured, total, documented, undocumented);
     }
 
-    private static IReadOnlyList<FunctionMetrics>? Parse(AstMetricsService service, string repoRoot, string file, SafeReadSkips? skips)
+    private static IReadOnlyList<DocumentableFunction>? Parse(AstMetricsService service, string repoRoot, string file, SafeReadSkips? skips)
     {
         var read = SafeFileReader.ReadText(repoRoot, file);
         skips?.Record(read.Status, file);
         if (read.Status != SafeReadStatus.Ok || read.Text.Length > AstMetricsService.MaxFileCharacters)
             return null;
-        return LanguageMap.GetLanguageId(file) is { } language ? service.TryParseFile(file, read.Text, language) : null;
+        return LanguageMap.GetLanguageId(file) is { } language ? service.TryFindDocumentable(read.Text, language) : null;
     }
 
-    private static bool HasAddedLine(FunctionMetrics function, HashSet<int> addedLines)
+    private static bool HasAddedLine(DocumentableFunction function, HashSet<int> addedLines)
     {
         for (var line = function.StartLine; line <= function.EndLine; line++)
         {
