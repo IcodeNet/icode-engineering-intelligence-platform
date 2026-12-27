@@ -129,7 +129,7 @@ public sealed class NestingDepthAnalyzer : IDimensionAnalyzer
     private sealed class NestingReader
     {
         private readonly DiffLineWalker _walker = new();
-        private readonly Dictionary<string, (int MaxDepth, int Line)> _fileData = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, (int MaxDepth, int Line)> _fileData = new(StringComparer.Ordinal);
         private int _currentDepth;
 
         public int MaxDepth { get; private set; }
@@ -141,7 +141,7 @@ public sealed class NestingDepthAnalyzer : IDimensionAnalyzer
                 _currentDepth = 0;
             else if (kind == DiffLineKind.NewSide)
             {
-                if (DiffLineWalker.AddedCode(line) is { } code)
+                if (_walker.AddedCode(line) is { } code)
                     ReadBraces(code);
                 _walker.Advance();
             }

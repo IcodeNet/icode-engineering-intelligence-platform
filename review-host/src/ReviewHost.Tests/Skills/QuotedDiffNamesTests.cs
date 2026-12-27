@@ -97,4 +97,58 @@ public class QuotedDiffNamesTests
         Assert.Equal(name, Assert.Single(ReviewHost.Skills.Dimensions.NestingDepthAnalyzer.ComputeMaxNestingDepthWithLocations(diff).PerFile).File);
         Assert.Equal(new[] { name }, ReviewHost.Skills.CallGraph.ChangeCallViewBuilder.ChangedLines(diff).Keys);
     }
+
+    // One new file of two added lines that branch and open a brace, its name as git writes it in a header (quoted or not).
+    private static string Section(string gitName) => string.Join('\n',
+        $"diff --git a/{gitName} b/{gitName}", "new file mode 100644", "--- /dev/null", $"+++ b/{gitName}", "@@ -0,0 +1,2 @@", "+if (a && b) {", "+}");
+
+    private static string Quoted(string name) => $"\"{name}\"";
+
+    // Files whose names differ only in letter case are different files on Linux: é and É as octal bytes, and A and a.
+    [Fact]
+    public void NamesThatDifferOnlyInCase_KeepTheirOwnEntries()
+    {
+        var diff = string.Join('\n',
+            Section("src/A.cs"), Section("src/a.cs"),
+            $"diff --git {Quoted("a/src/\\303\\251.cs")} {Quoted("b/src/\\303\\251.cs")}", "new file mode 100644", "--- /dev/null",
+            $"+++ {Quoted("b/src/\\303\\251.cs")}", "@@ -0,0 +1,2 @@", "+if (a && b) {", "+}",
+            $"diff --git {Quoted("a/src/\\303\\211.cs")} {Quoted("b/src/\\303\\211.cs")}", "new file mode 100644", "--- /dev/null",
+            $"+++ {Quoted("b/src/\\303\\211.cs")}", "@@ -0,0 +1,2 @@", "+if (a && b) {", "+}") + "\n";
+        var names = new[] { "src/A.cs", "src/a.cs", "src/\u00e9.cs", "src/\u00c9.cs" }.Order(StringComparer.Ordinal).ToArray();
+
+        Assert.Equal(names, ReviewHost.Skills.AstMetrics.DiffHunkParser.Parse(diff).Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(names, ReviewHost.Skills.Dimensions.CognitiveComplexityAnalyzer.ComputeCognitiveComplexityWithLocations(diff).PerFile.Select(f => f.File).Order(StringComparer.Ordinal));
+        Assert.Equal(names, ReviewHost.Skills.Dimensions.NestingDepthAnalyzer.ComputeMaxNestingDepthWithLocations(diff).PerFile.Select(f => f.File).Order(StringComparer.Ordinal));
+    }
+
+    // A folder named dev/null is an ordinary folder; only the header +++ /dev/null names no file.
+    [Fact]
+    public void ADevNullFolder_KeepsItsRanges()
+    {
+        var diff = Section("src/dev/null.cs") + "\n";
+
+        Assert.Equal(new[] { new ReviewHost.Skills.AstMetrics.DiffHunkParser.ChangedRange(1, 2) }, ReviewHost.Skills.AstMetrics.DiffHunkParser.Parse(diff)["src/dev/null.cs"]);
+    }
+
+    // An added line whose text starts with "++ " is written "+++ " in the diff. Inside a hunk it is code, so it neither changes the file nor
+    // resets the nesting; the next section's header still names the next file.
+    [Fact]
+    public void AnAddedLineThatLooksLikeAHeader_IsContent()
+    {
+        var diff = string.Join('\n',
+            "diff --git a/src/x.cs b/src/x.cs", "new file mode 100644", "--- /dev/null", "+++ b/src/x.cs", "@@ -0,0 +1,4 @@",
+            "+if (a) {", "+++ b/src/other.cs if (b) {", "+}", "+}",
+            "@@ -10,1 +12,1 @@", "-old", "+if (c && d) { }",
+            Section("src/y.cs")) + "\n";
+
+        Assert.Equal(new[] { "src/x.cs", "src/y.cs" }, ReviewHost.Skills.AstMetrics.DiffHunkParser.Parse(diff).Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(new[] { new ReviewHost.Skills.AstMetrics.DiffHunkParser.ChangedRange(1, 4), new ReviewHost.Skills.AstMetrics.DiffHunkParser.ChangedRange(12, 12) },
+            ReviewHost.Skills.AstMetrics.DiffHunkParser.Parse(diff)["src/x.cs"]);
+        var cognitive = ReviewHost.Skills.Dimensions.CognitiveComplexityAnalyzer.ComputeCognitiveComplexityWithLocations(diff).PerFile.ToDictionary(f => f.File);
+        // src/x.cs: if (1), the header-like line's if at nesting 1 (2), and if with && at nesting 0 (2); src/y.cs: if with && (2).
+        Assert.Equal(5, cognitive["src/x.cs"].Score);
+        Assert.Equal(new[] { "src/x.cs", "src/y.cs" }, cognitive.Keys.Order(StringComparer.Ordinal));
+        var nesting = ReviewHost.Skills.Dimensions.NestingDepthAnalyzer.ComputeMaxNestingDepthWithLocations(diff).PerFile.ToDictionary(f => f.File);
+        Assert.Equal((2, 2), (nesting["src/x.cs"].MaxDepth, nesting["src/x.cs"].Line));
+    }
 }
