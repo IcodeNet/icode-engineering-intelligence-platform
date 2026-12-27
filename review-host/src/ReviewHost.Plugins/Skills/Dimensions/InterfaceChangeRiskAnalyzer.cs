@@ -162,31 +162,65 @@ public sealed class InterfaceChangeRiskAnalyzer : IDimensionAnalyzer
             _newRemaining--;
         }
 
+        // Each kind of line outside a hunk has its own step; the first that takes the line ends the read.
         private void ReadHeaderLine(string line)
         {
-            if (line.StartsWith("diff --git ", StringComparison.Ordinal))
-            {
-                _file = "";
-                _oldHeader = null;
-                _newLine = null;
-            }
-            else if (line.StartsWith("--- ", StringComparison.Ordinal))
-                _oldHeader = line[4..];
-            else if (line.StartsWith("+++ ", StringComparison.Ordinal) && _oldHeader != null)
-            {
-                _file = NewPathOf(line[4..], _oldHeader);
-                _oldHeader = null;
-            }
-            else if (line.StartsWith("rename to ", StringComparison.Ordinal))
-                _file = NormalizePath(GitQuotedPath.Unquote(line["rename to ".Length..].Trim()));
-            else if (HunkHeader.Match(line) is { Success: true } m)
-                StartHunk(m);
-            else if (line.StartsWith('+') && !line.StartsWith("+++", StringComparison.Ordinal))
-            {
-                // An added line outside any hunk (a diff without hunk headers) still counts, with the line it has when known.
-                Added(line[1..]);
-                _newLine++;
-            }
+            if (FileStart(line) || OldHeader(line) || NewHeader(line) || RenameTo(line) || HunkStart(line))
+                return;
+            LooseAddedLine(line);
+        }
+
+        private bool FileStart(string line)
+        {
+            if (!line.StartsWith("diff --git ", StringComparison.Ordinal))
+                return false;
+            _file = "";
+            _oldHeader = null;
+            _newLine = null;
+            return true;
+        }
+
+        private bool OldHeader(string line)
+        {
+            if (!line.StartsWith("--- ", StringComparison.Ordinal))
+                return false;
+            _oldHeader = line[4..];
+            return true;
+        }
+
+        private bool NewHeader(string line)
+        {
+            if (!line.StartsWith("+++ ", StringComparison.Ordinal) || _oldHeader == null)
+                return false;
+            _file = NewPathOf(line[4..], _oldHeader);
+            _oldHeader = null;
+            return true;
+        }
+
+        private bool RenameTo(string line)
+        {
+            if (!line.StartsWith("rename to ", StringComparison.Ordinal))
+                return false;
+            _file = NormalizePath(GitQuotedPath.Unquote(line["rename to ".Length..].Trim()));
+            return true;
+        }
+
+        private bool HunkStart(string line)
+        {
+            var m = HunkHeader.Match(line);
+            if (!m.Success)
+                return false;
+            StartHunk(m);
+            return true;
+        }
+
+        // An added line outside any hunk (a diff without hunk headers) still counts, with the line it has when known.
+        private void LooseAddedLine(string line)
+        {
+            if (!line.StartsWith('+') || line.StartsWith("+++", StringComparison.Ordinal))
+                return;
+            Added(line[1..]);
+            _newLine++;
         }
 
         private void StartHunk(Match m)
