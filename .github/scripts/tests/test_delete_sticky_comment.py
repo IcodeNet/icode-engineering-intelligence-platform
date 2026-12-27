@@ -31,30 +31,30 @@ remove({ github, context, key: input.key }).then((n) => console.log(JSON.stringi
 """
 
 
-def bot(cid, body):
+def _bot(cid, body):
     return {"id": cid, "user": {"login": "github-actions[bot]", "type": "Bot"}, "body": body}
 
 
-def steps():
+def _steps():
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     for job in workflow["jobs"].values():
         for step in job.get("steps", []):
             yield step
 
 
-def step(name):
-    return next(s for s in steps() if s.get("name") == name)
+def _step(name):
+    return next(s for s in _steps() if s.get("name") == name)
 
 
 class DeleteScriptTests(unittest.TestCase):
     @unittest.skipUnless(NODE, "node is not installed")
     def test_deletes_only_this_reviews_comments(self):
         comments = [
-            bot(1, "<!-- REVIEW_HOST_REPORT:self-test -->\nold self-test report"),
-            bot(2, "<!-- REVIEW_HOST_REPORT -->\nthe released review's report"),
+            _bot(1, "<!-- REVIEW_HOST_REPORT:self-test -->\nold self-test report"),
+            _bot(2, "<!-- REVIEW_HOST_REPORT -->\nthe released review's report"),
             {"id": 3, "user": {"login": "byron", "type": "User"}, "body": "<!-- REVIEW_HOST_REPORT:self-test --> quoted by a person"},
-            bot(4, "<!-- REVIEW_HOST_REPORT:other -->\nanother review"),
-            bot(5, "<!-- REVIEW_HOST_REPORT:self-test -->\na duplicate"),
+            _bot(4, "<!-- REVIEW_HOST_REPORT:other -->\nanother review"),
+            _bot(5, "<!-- REVIEW_HOST_REPORT:self-test -->\na duplicate"),
         ]
         out = subprocess.run([NODE, "-e", DRIVER, str(SCRIPT), json.dumps({"key": "self-test", "comments": comments})],
                              capture_output=True, text=True, check=True)
@@ -69,11 +69,11 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIs(True, inputs["post-comment"]["default"])
 
     def test_the_comment_steps_follow_post_comment(self):
-        self.assertIn("inputs.post-comment &&", step("Upsert sticky PR comment")["if"])
-        self.assertIn("inputs.post-comment &&", step("List pull request comments for Setup status")["if"])
-        self.assertIn("!inputs.post-comment", step("Upload comment body artifact")["if"])
-        self.assertEqual("${{ inputs.artifact-prefix }}-comment", step("Upload comment body artifact")["with"]["name"])
-        self.assertIn("!inputs.post-comment", step("Delete this review's earlier PR comment")["if"])
+        self.assertIn("inputs.post-comment &&", _step("Upsert sticky PR comment")["if"])
+        self.assertIn("inputs.post-comment &&", _step("List pull request comments for Setup status")["if"])
+        self.assertIn("!inputs.post-comment", _step("Upload comment body artifact")["if"])
+        self.assertEqual("${{ inputs.artifact-prefix }}-comment", _step("Upload comment body artifact")["with"]["name"])
+        self.assertIn("!inputs.post-comment", _step("Delete this review's earlier PR comment")["if"])
 
     def test_the_self_test_reviews_post_no_comment(self):
         jobs = yaml.safe_load(SELF_TEST.read_text(encoding="utf-8"))["jobs"]
