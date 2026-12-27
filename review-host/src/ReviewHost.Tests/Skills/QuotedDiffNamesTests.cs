@@ -63,7 +63,7 @@ public class QuotedDiffNamesTests
     [MemberData(nameof(QuotedNames))]
     public void CognitiveComplexity_KeysAQuotedName_AsTheDiffReaderDoes(string quoted, string key)
     {
-        var (_, perFile) = ReviewHost.Skills.Dimensions.CognitiveComplexityAnalyzer.ComputeCognitiveComplexityWithLocations(Scored(quoted));
+        var (_, perFile, _) = ReviewHost.Skills.Dimensions.CognitiveComplexityAnalyzer.ComputeCognitiveComplexityWithLocations(Scored(quoted));
         Assert.Equal(key, Assert.Single(perFile).File);
     }
 
