@@ -108,92 +108,106 @@ public sealed class InterfaceChangeRiskAnalyzer : IDimensionAnalyzer
     /// </summary>
     internal static List<InterfaceChange> FindInterfaceChanges(string? unifiedDiff)
     {
-        var result = new List<InterfaceChange>();
-        if (string.IsNullOrEmpty(unifiedDiff))
-            return result;
-
-        var file = "";
-        string? oldHeader = null;
-        var oldRemaining = 0;
-        var newRemaining = 0;
-        int? newLine = null;
-        foreach (var raw in unifiedDiff.Split('\n'))
+        var walker = new DiffWalker();
+        if (!string.IsNullOrEmpty(unifiedDiff))
         {
-            var line = raw.TrimEnd('\r');
-            var inHunk = oldRemaining > 0 || newRemaining > 0;
+            foreach (var raw in unifiedDiff.Split('\n'))
+                walker.Read(raw.TrimEnd('\r'));
+        }
+        return walker.Changes;
+    }
 
+    // Walks a unified diff line by line, following the hunk counts, and collects the added lines that are interface changes.
+    private sealed class DiffWalker
+    {
+        public List<InterfaceChange> Changes { get; } = [];
+        private string _file = "";
+        private string? _oldHeader;
+        private int _oldRemaining;
+        private int _newRemaining;
+        private int? _newLine;
+
+        public void Read(string line)
+        {
             // A header where the counts promised more lines is not a content line: the hunk was cut short.
-            if (inHunk && (line.StartsWith("diff --git ", StringComparison.Ordinal) || HunkHeader.IsMatch(line)))
+            if (InHunk && (line.StartsWith("diff --git ", StringComparison.Ordinal) || HunkHeader.IsMatch(line)))
             {
-                oldRemaining = 0;
-                newRemaining = 0;
-                inHunk = false;
+                _oldRemaining = 0;
+                _newRemaining = 0;
             }
+            if (InHunk)
+                ReadHunkLine(line);
+            else
+                ReadHeaderLine(line);
+        }
 
-            if (inHunk)
+        private bool InHunk => _oldRemaining > 0 || _newRemaining > 0;
+
+        private void ReadHunkLine(string line)
+        {
+            if (line.StartsWith('\\'))
+                return;
+            if (line.StartsWith('+'))
             {
-                if (line.StartsWith('\\'))
-                    continue;
-                if (line.StartsWith('+'))
-                {
-                    if (!line.StartsWith("+++", StringComparison.Ordinal) && Match(file, line[1..]) is { } name)
-                        result.Add(new InterfaceChange(file, newLine, name.Length == 0 ? null : name));
-                    newLine++;
-                    newRemaining--;
-                }
-                else if (line.StartsWith('-'))
-                {
-                    oldRemaining--;
-                }
-                else
-                {
-                    newLine++;
-                    newRemaining--;
-                    oldRemaining--;
-                }
-                continue;
+                if (!line.StartsWith("+++", StringComparison.Ordinal))
+                    Added(line[1..]);
+                _newLine++;
+                _newRemaining--;
+                return;
             }
+            _oldRemaining--;
+            if (line.StartsWith('-'))
+                return;
+            _newLine++;
+            _newRemaining--;
+        }
 
+        private void ReadHeaderLine(string line)
+        {
             if (line.StartsWith("diff --git ", StringComparison.Ordinal))
             {
-                file = "";
-                oldHeader = null;
-                newLine = null;
+                _file = "";
+                _oldHeader = null;
+                _newLine = null;
             }
             else if (line.StartsWith("--- ", StringComparison.Ordinal))
+                _oldHeader = line[4..];
+            else if (line.StartsWith("+++ ", StringComparison.Ordinal) && _oldHeader != null)
             {
-                oldHeader = line[4..];
-            }
-            else if (line.StartsWith("+++ ", StringComparison.Ordinal) && oldHeader != null)
-            {
-                file = NewPathOf(line[4..], oldHeader);
-                oldHeader = null;
+                _file = NewPathOf(line[4..], _oldHeader);
+                _oldHeader = null;
             }
             else if (line.StartsWith("rename to ", StringComparison.Ordinal))
-            {
-                file = NormalizePath(GitQuotedPath.Unquote(line["rename to ".Length..].Trim()));
-            }
+                _file = NormalizePath(GitQuotedPath.Unquote(line["rename to ".Length..].Trim()));
             else if (HunkHeader.Match(line) is { Success: true } m)
-            {
-                oldRemaining = m.Groups[1].Success ? int.Parse(m.Groups[1].Value) : 1;
-                newLine = int.Parse(m.Groups[2].Value);
-                newRemaining = m.Groups[3].Success ? int.Parse(m.Groups[3].Value) : 1;
-            }
+                StartHunk(m);
             else if (line.StartsWith('+') && !line.StartsWith("+++", StringComparison.Ordinal))
             {
                 // An added line outside any hunk (a diff without hunk headers) still counts, with the line it has when known.
-                if (Match(file, line[1..]) is { } name)
-                    result.Add(new InterfaceChange(file, newLine, name.Length == 0 ? null : name));
-                newLine++;
+                Added(line[1..]);
+                _newLine++;
             }
         }
-        return result;
+
+        private void StartHunk(Match m)
+        {
+            _oldRemaining = m.Groups[1].Success ? int.Parse(m.Groups[1].Value) : 1;
+            _newLine = int.Parse(m.Groups[2].Value);
+            _newRemaining = m.Groups[3].Success ? int.Parse(m.Groups[3].Value) : 1;
+        }
+
+        private void Added(string text)
+        {
+            if (Match(_file, text) is { } name)
+                Changes.Add(new InterfaceChange(_file, _newLine, name.Length == 0 ? null : name));
+        }
     }
 
-    // Null when the added line is no interface change; otherwise the Python name it defines, or "" in any other file. A test file has none.
+    // Null when the added line is no interface change; otherwise the Python name it defines, or "" in any other file. A test file and a
+    // documentation file (ChangedFileClassifier: Markdown and other doc types, and any file under a docs folder) have none.
     private static string? Match(string file, string text)
     {
-        if (file.Length > 0 && ReviewEffortEstimator.IsTest(file))
+        if (file.Length > 0 && (ReviewEffortEstimator.IsTest(file) || ChangedFileClassifier.Classify(file) == ChangedFileKind.Documentation))
             return null;
         if (!IsPython(file))
             return Regex.IsMatch(text, InterfacePattern, RegexOptions.IgnoreCase) ? "" : null;

@@ -265,6 +265,21 @@ public class InterfaceChangeRiskAnalyzerTests
         Assert.Equal("0 public interface/API change(s) detected.", result.Summary);
     }
 
+    // A documentation file is no interface either, however much code its examples hold.
+    [Theory]
+    [InlineData("CHANGELOG.md")]
+    [InlineData("docs/wiki/Policy-cookbook.md")]
+    [InlineData("review-host/VERIFICATION.md")]
+    [InlineData("guide/setup.rst")]
+    [InlineData("docs/examples/orders.ts")]
+    public void ADocumentationFile_IsNotCounted(string path)
+    {
+        var (result, _) = Run(FileDiff(path, 1, Exports(7)));
+
+        Assert.Empty(result.Findings);
+        Assert.Equal("0 public interface/API change(s) detected.", result.Summary);
+    }
+
     // Python: private helpers (a leading _), methods and nested functions (indented) are not counted; public module-level def, async def and class are.
     [Fact]
     public void Python_CountsOnlyPublicModuleLevelNames()
