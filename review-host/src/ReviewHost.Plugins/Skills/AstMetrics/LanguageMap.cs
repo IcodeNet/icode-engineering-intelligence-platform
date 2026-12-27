@@ -77,6 +77,33 @@ internal static class LanguageMap
     };
 
     /// <summary>
+    /// Node types that are decision points only when they are a <c>case</c> label, not a <c>default</c> label.
+    /// Java's grammar gives every label, <c>case</c> or <c>default</c>, the same node type (<c>switch_label</c>), in both the colon form
+    /// (<c>case 1:</c>, inside a <c>switch_block_statement_group</c>) and the arrow form (<c>case 1 -></c>, inside a <c>switch_rule</c>).
+    /// Counting the label rather than its group counts each <c>case</c> once, so stacked labels (<c>case 1: case 2:</c>) count once each,
+    /// as C# counts each stacked label's <c>switch_section</c>, and <c>case 1, 2 -></c> counts once.
+    /// </summary>
+    internal static readonly HashSet<string> CaseLabelDecisionTypes = new(StringComparer.Ordinal)
+    {
+        "switch_label", // Java
+    };
+
+    /// <summary>
+    /// Whether the node adds +1 to cyclomatic complexity and to the conditional count: a node type in <see cref="CyclomaticDecisionTypes"/>,
+    /// or a label in <see cref="CaseLabelDecisionTypes"/> whose first token is <c>case</c> (a <c>default</c> label is not a decision).
+    /// </summary>
+    internal static bool IsCyclomaticDecision(Node node)
+    {
+        var nodeType = node.Type;
+        if (CyclomaticDecisionTypes.Contains(nodeType))
+            return true;
+        if (!CaseLabelDecisionTypes.Contains(nodeType))
+            return false;
+        var children = node.Children;
+        return children.Count > 0 && children[0].Type == "case";
+    }
+
+    /// <summary>
     /// Node types that create nesting for cognitive complexity.
     /// These contribute (1 + nesting_level) when nested.
     /// </summary>
