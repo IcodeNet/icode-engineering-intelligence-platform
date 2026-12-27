@@ -127,6 +127,13 @@ jobs:
     uses: ./.github/workflows/eip-pr-review.yml
     with:
       fetch-depth: 1
+      # The same scanner artefact and organisation policy as the first review. Both runs update the one sticky comment,
+      # so without them the shallow run, which finishes last, would replace the first review's comment with a report that
+      # read no scanner results ("EIP_INGEST_DIR is not set").
+      ingest-artifacts: selftest-scan
+      org-policy-repo: ${{ github.repository }}
+      org-policy-ref: ${{ github.event.pull_request.head.sha }}
+      org-policy-path: .github/eip-self-test/org-policy.yml
       eip-ref: ${{ github.event.pull_request.head.sha || github.sha }}
       policy-path: .github/eip-self-test/policy.yml
       policy-source: base
