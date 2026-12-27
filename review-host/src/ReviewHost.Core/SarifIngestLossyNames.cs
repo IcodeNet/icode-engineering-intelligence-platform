@@ -26,4 +26,54 @@ public static partial class SarifIngest
         changedFiles.Any(GitQuotedPath.IsLossy)
             ? changedFiles.SelectMany(f => GitQuotedPath.IsLossy(f) ? new[] { f, GitQuotedPath.DisplayForm(f) } : new[] { f }).ToList()
             : changedFiles;
+
+    /// <summary>
+    /// The key a location gives when it percent-encodes raw bytes of a file name that are not valid UTF-8, such as <c>src/bad%FF.js</c>: decoding leaves
+    /// such a <c>%XX</c> as it is, so the bytes are rebuilt (each <c>%XX</c> one byte, every other character its UTF-8 bytes) and written in git's quoted
+    /// form (<see cref="GitQuotedPath.QuoteBytes"/>), the key the diff and the changed-file list give. Null when the text holds no <c>%XX</c> or its bytes
+    /// are valid UTF-8, so a name that decodes cleanly, or one that holds a literal <c>%</c>, keeps its own reading.
+    /// </summary>
+    public static string? PercentEncodedLossyKey(string file)
+    {
+        if (file.IndexOf('%') < 0)
+            return null;
+        var bytes = new List<byte>(file.Length);
+        var escaped = false;
+        for (var i = 0; i < file.Length; i++)
+        {
+            if (IsEscape(file, i))
+            {
+                bytes.Add(Convert.ToByte(file.Substring(i + 1, 2), 16));
+                escaped = true;
+                i += 2;
+            }
+            else
+                i += AppendUtf8(file, i, bytes) - 1;
+        }
+        return escaped && !System.Text.Unicode.Utf8.IsValid(bytes.ToArray()) ? GitQuotedPath.QuoteBytes(bytes.ToArray()) : null;
+    }
+
+    private static bool IsEscape(string text, int at) =>
+        text[at] == '%' && at + 2 < text.Length && Uri.IsHexDigit(text[at + 1]) && Uri.IsHexDigit(text[at + 2]);
+
+    // Appends the UTF-8 bytes of the character at the index, a surrogate pair as one character, and returns how many chars it used.
+    private static int AppendUtf8(string text, int at, List<byte> bytes)
+    {
+        var length = char.IsSurrogatePair(text, at) ? 2 : 1;
+        bytes.AddRange(System.Text.Encoding.UTF8.GetBytes(text.Substring(at, length)));
+        return length;
+    }
+
+    /// <summary>
+    /// For a location that is not a changed file as written but percent-encodes raw bytes of one whose name is not valid UTF-8
+    /// (<see cref="PercentEncodedLossyKey"/>), the form that name reads as text (<see cref="GitQuotedPath.DisplayForm"/>), which the changed set holds and
+    /// which is read as a location written with U+FFFD is; any other location as it is. Only a changed lossy name is matched, so no other file comes in.
+    /// </summary>
+    private static string TextFormOfPercentEncodedBytes(string file, HashSet<string> changed)
+    {
+        if (changed.Contains(file) || PercentEncodedLossyKey(file) is not { } key)
+            return file;
+        var shown = GitQuotedPath.DisplayForm(key);
+        return changed.Contains(shown) ? shown : file;
+    }
 }

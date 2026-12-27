@@ -890,4 +890,72 @@ public class SarifIngestSkillTests : IDisposable
         Assert.Equal(LossyKey, finding.File);
         Assert.Equal(2, finding.Line);
     }
+
+    // A new file of two added lines, its name as git writes it in a diff header (quoted or not), and the policy of one secrets source.
+    private static string NewFileDiff(string headerName) => string.Join('\n', $"diff --git a/{headerName} b/{headerName}", "new file mode 100644", "--- /dev/null",
+        $"+++ b/{headerName}", "@@ -0,0 +1,2 @@", "+const a = 1;", "+const key = process.env.KEY;") + "\n";
+
+    private static string QuotedNewFileDiff(string escaped) => string.Join('\n', $"diff --git \"a/{escaped}\" \"b/{escaped}\"", "new file mode 100644", "--- /dev/null",
+        $"+++ \"b/{escaped}\"", "@@ -0,0 +1,2 @@", "+const a = 1;", "+const key = process.env.KEY;") + "\n";
+
+    private static string SecretsPolicy(string scope) => $"ingest:\n  - name: secrets\n    path: secrets.sarif\n    secrets: true\n    scope: {scope}\n";
+
+    // A location that percent-encodes the raw byte of a changed name that is not valid UTF-8 (the byte 0xFF as %FF), alone or after a valid
+    // encoded letter (é as %C3%A9), is kept and reported under the name as the diff keys it.
+    [Theory]
+    [InlineData("changed", "src/bad%FF.js", "src/bad\\377.js")]
+    [InlineData("lines", "src/bad%FF.js", "src/bad\\377.js")]
+    [InlineData("lines", "src/bad%ff.js", "src/bad\\377.js")]
+    [InlineData("lines", "src/caf%C3%A9%FF.js", "src/caf\\303\\251\\377.js")]
+    public void AResultThatPercentEncodesARawByte_IsKept_UnderTheChangedName(string scope, string uri, string escaped)
+    {
+        _ws.WriteIngest("secrets.sarif", Sarif(Result("aws-access-key", "error", uri, 2)));
+        var key = $"\"{escaped}\"";
+
+        var findings = Run(SecretsPolicy(scope), [key], QuotedNewFileDiff(escaped));
+
+        var finding = Assert.Single(Ingested(findings));
+        Assert.Equal((key, (int?)2), (finding.File, finding.Line));
+    }
+
+    // Names that decode cleanly read as before: é as %C3%A9 is src/café.js, and %25 is a literal percent sign, so src/100%25FF.txt is the file
+    // src/100%FF.txt. Once decoded, that text also looks like a raw byte, so a changed file of that exact name always wins over the raw-byte reading.
+    [Theory]
+    [InlineData("src/caf%C3%A9.js", "src/caf\u00e9.js")]
+    [InlineData("src/100%25FF.txt", "src/100%FF.txt")]
+    public void AValidPercentEncodedName_IsReadAsBefore(string uri, string name)
+    {
+        _ws.WriteIngest("secrets.sarif", Sarif(Result("aws-access-key", "error", uri, 2)));
+
+        var findings = Run(SecretsPolicy("lines"), [name], NewFileDiff(name));
+
+        var finding = Assert.Single(Ingested(findings));
+        Assert.Equal((name, (int?)2), (finding.File, finding.Line));
+    }
+
+    // A raw byte that stands for no changed file brings nothing in: the result is out of scope, as any location that names no changed file.
+    [Fact]
+    public void APercentEncodedRawByte_OfAFileThatDidNotChange_IsOutOfScope()
+    {
+        _ws.WriteIngest("secrets.sarif", Sarif(Result("aws-access-key", "error", "src/bad%FF.js", 2)));
+
+        var findings = Run(SecretsPolicy("changed"), ["src/acme.js"], NewFileDiff("src/acme.js"));
+
+        Assert.Empty(Ingested(findings));
+    }
+
+    [Theory]
+    [InlineData("src/bad%FF.js", "\"src/bad\\377.js\"")]
+    [InlineData("src/caf\u00e9%FF.js", "\"src/caf\\303\\251\\377.js\"")]
+    [InlineData("src/%FF%FE/x.js", "\"src/\\377\\376/x.js\"")]
+    [InlineData("src/bad\uFFFD.js", null)]
+    [InlineData("src/100%FF%41.txt", "\"src/100\\377A.txt\"")]
+    [InlineData("src/caf\u00e9.js", null)]
+    [InlineData("src/100%41.txt", null)]
+    [InlineData("src/100%.txt", null)]
+    [InlineData("src/100%F.txt", null)]
+    public void PercentEncodedLossyKey_RebuildsOnlyBytesThatAreNotValidUtf8(string file, string? key)
+    {
+        Assert.Equal(key, SarifIngest.PercentEncodedLossyKey(file));
+    }
 }
