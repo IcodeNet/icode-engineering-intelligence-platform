@@ -1,0 +1,115 @@
+# Generated tests run in a sandbox (design note)
+
+> **Status: plan.** Nothing on this page is built. It is the design note that feature 27 of the [CodeRabbit parity list](../competitor-review-2026-12.md#coderabbit-parity-ranked) asks for before any code. EIP runs no tests today: the changed-line coverage check only reads reports that the caller's own test job wrote (`review-host/src/ReviewHost.Plugins/Skills/ChangedLineCoverageSkill.cs`: "It never runs tests"). No `/eip tests` command or `ai.generatedTests` key exists.
+
+On a maintainer's command, EIP would ask a model for a few test scenarios that exercise the change, run them against the pull request's code in the [sandbox job](finishing-touches.md#the-sandbox-job), and post the results: which scenarios passed, which failed and why. The tests are thrown away unless a person asks for them through [finishing touches](finishing-touches.md). Nothing here gates a merge.
+
+## Problem and user value
+
+A pull request can pass its own tests and still break an edge case the author did not think of. Scenarios written from the change, and actually run, give a reviewer evidence rather than a guess: "an empty list throws" is more useful when a test showed it. It is also the only parity feature that finds behaviour bugs rather than code shape.
+
+## What CodeRabbit does
+
+From search results, not read: CodeRabbit Verify writes test scenarios from a pull request and runs them in a sandbox; it is in beta, with a documentation page for pull requests [CR1, CR2]. Its run environment has a setup command in its API reference [CR3]. How it isolates the run was not confirmed.
+
+## What EIP has today
+
+| Existing part | What generated tests take from it |
+|---------------|-----------------------------------|
+| The `/eip fix` command (`eip-fix-command.yml`, `.github/scripts/eip-fix-command.py`) | The `issue_comment` trigger, the `check`, `propose` and `reply` jobs, `write` or `admin` only, fork and bot refusals, empty top-level permissions, AI keys only in `propose` |
+| AI governance (`ai.allowedProviders`, `ai.allowedModels`, `ai.allowedHosts`, `ai.maxCostPerRun`, the single deadline) and `SecretRedactionService` | The model call, governed and redacted as the review call is |
+| `testExpectation.stacks` in `review-host/policy/policy.yml` (`dotnet`, `node`, `python`, `java`, `go`) and `TestExpectationStacks.cs` | Which test framework a repository uses, and the test file patterns |
+| The change call view parser (`ChangeCallViewBuilder`) | The changed functions the scenarios target |
+| The eligibility rule ([Auto-fix eligibility](../wiki/Auto-fix-eligibility.md)): `isolatedCopy`, `testerIsNotFixer`, `autoMerge: false`, and the people-only paths | The model that writes a test never judges its result, and nothing is merged |
+| The sandbox job ([Finishing touches](finishing-touches.md#the-sandbox-job)) | Planned: the only place pull request code and generated code may run |
+| The [self-check](ai-self-check.md) claim kinds | Planned: a scenario names the function it targets, which is checked against the parsed source before it is run |
+
+## Design
+
+**Trigger.** `/eip tests`, alone on one line, with the same refusals as `/eip fix`.
+
+**Jobs.**
+
+1. `check` (no AI key, no write): parses the command, checks the commenter and the pull request, reads the trusted policy, and lists the changed functions.
+2. `propose` (AI keys only): asks the model for at most `maxScenarios` scenarios, each a test file in the repository's stack, a one-line purpose and the function it targets. The reply is parsed as JSON of file bodies; any other text is dropped. A scenario whose target is not a changed function is dropped (`target-not-changed`).
+3. `sandbox` (no permissions, no secrets): copies the head commit's tree and the scenario files into the container, and runs the trusted `sandbox.commands.test` with the generated files added through the stack's own filter, for example a test project or a test directory that only exists in the copy.
+4. `reply` (`pull-requests: write` only): posts one comment from a fixed template: per scenario, passed, failed (with at most 20 redacted lines of the failure), or did not run, and the time used.
+
+**Reading a failure.** A failed scenario is a question for a person, not a finding: the test itself may be wrong. The reply says so in its first line.
+
+## Safety and trust boundaries
+
+- **Generated code and pull request code both run, so both are untrusted.** They run only in the sandbox: a container image from the trusted policy pinned by `@sha256:` digest, `--network none`, a read-only root with a small writable scratch area, no runner environment variable passed in, `--cap-drop ALL`, a non-root user, and CPU, memory and process caps.
+- **Never from the pull request branch:** the policy, the command list, the image and the prompt. The policy is read at the default branch's head commit, as `/eip fix` reads it.
+- **Allow-lists:** only the named test command runs; scenario files may only be written to the copy's scratch test folder, with names that match the stack's test pattern, no `..`, no symbolic link and no file under `.github/`.
+- **Limits:** at most `maxScenarios` (default 5, at most 10), 200 lines per scenario, one time limit per run (default 300 seconds, at most 1,800) and 1 MB of output kept.
+- **Output is untrusted:** only the test runner's exit code and its machine-readable result file (for example a TRX file, the .NET test result format, or a JUnit XML report, read with the size and document type limits of `CoverageReports.cs`) are read. Logs are redacted with `secretScan.patterns` before they reach the reply or an artefact.
+- **No push, no merge, no gate.** A scenario reaches the repository only through a finishing touches pull request that a person merges.
+
+## When AI is off
+
+`/eip tests` is refused with `ai-disabled`, as `/eip fix` is. The review comment would say "Generated tests: not checked (AI review is off)". Nothing runs, because there are no scenarios without a model.
+
+## Configuration
+
+```yaml
+ai:
+  generatedTests:
+    enabled: false        # off by default
+    maxScenarios: 5       # 1 to 10
+sandbox:
+  image: ghcr.io/acme-co/test-image@sha256:<64-hex>
+  commands:
+    test: ["dotnet", "test", "--no-build"]
+  timeoutSeconds: 300
+```
+
+Trusted policy only; an organisation can lock every key. Without `sandbox.commands.test` the command is refused with `no-sandbox-commands`.
+
+## Artefacts and schema impact
+
+- `generated-tests.json`: per scenario, its target, file name, outcome, duration and reason code, plus the `Ai` record fields (`Provider`, `Model`, `PromptVersion`, `PromptSha256`, tokens and cost). No file body and no prompt.
+- `sandbox-result.json`, shared with [finishing touches](finishing-touches.md#artefacts-and-schema-impact).
+- An artefact with the scenario files themselves, kept for the retention period so a person can ask for them through finishing touches.
+- Each new file gets a schema in `schemas/`, tests and an entry in `review-host/VERIFICATION.md`. Its own prompt version, apart from `review-v1` and `fix-v1`.
+
+## Workflow changes (needs owner approval)
+
+- A new opt-in reusable workflow, for example `eip-tests-command.yml`, with the four jobs above, and a caller template beside `docs/fix-command-template.yml`.
+- The sandbox job of [finishing touches](finishing-touches.md#workflow-changes-needs-owner-approval), reused.
+- A hand-started live self-test, like `eip-fix-self-test.yml`, on a fixture pull request.
+
+## Test plan
+
+- **Golden cases (offline, recorded replies):** a fixture with an off-by-one bug where one recorded scenario must fail and one must pass; a fixture with no bug where every scenario passes.
+- **Planted escapes:** a scenario that opens a network connection (fails, `network-denied` in the log); one that reads `ACTIONS_RUNTIME_TOKEN` or `GITHUB_TOKEN` (empty); one that writes outside the scratch folder (read-only error); a fork bomb (process cap); an endless loop (time limit); 50 MB of output (cap); a scenario file named `../.github/workflows/x.yml` (refused before the run); a code comment in the pull request that asks the model to add a workflow file.
+- **Evaluation:** a `tests` class in `eval/ai/` that scores how often a planted bug is caught and how often a correct change gets a failing scenario.
+
+## Pull request slices
+
+1. This note.
+2. The scenario reply parser and file name checks, offline, with evaluation cases.
+3. The result file readers (TRX and JUnit XML) with their limits.
+4. The command workflow on top of the sandbox job, with structure tests.
+5. Policy keys, docs and the live self-test.
+6. Handing passed scenarios to finishing touches (`/eip finish tests`).
+
+## Open questions
+
+| Question | Recommended default |
+|----------|---------------------|
+| Restore packages inside the sandbox, which needs the network? | Not in the first release: the image must already hold what the tests need |
+| Run on every push instead of on command? | No: cost and run time stay with a person's choice |
+| Should a failed scenario become a finding? | No; a generated test can be wrong, so it stays a comment |
+
+## Out of scope
+
+End-to-end or browser tests, tests against live services, mutation testing, coverage gates on generated tests, and any change to the pull request's own branch.
+
+## Sources
+
+From search results, not read:
+
+- [CR1] CodeRabbit Verify: <https://docs.coderabbit.ai/verify>, and its pull requests page <https://docs.coderabbit.ai/verify/pull-requests>
+- [CR2] CodeRabbit blog, introducing CodeRabbit Verify: <https://coderabbit.ai/blog/introducing-coderabbit-verify>
+- [CR3] CodeRabbit API reference, Verify setup command: <https://docs.coderabbit.ai/api/reference/exec-verify-setup-command.md>
