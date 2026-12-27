@@ -625,4 +625,18 @@ public class SarifWriterTests : IDisposable
             .ToArray();
         Assert.Equal(new[] { "%22%5C377%22", "%22src/caf%5C351.js%22" }, uris);
     }
+
+    // The fix of a finding on a marked key names the same real name as its location, percent-encoded, not /"\377" nor a path with the backslash as /.
+    [Fact]
+    public void Write_NamesAMarkedKey_ByItsRealName_InTheFixToo()
+    {
+        var fix = new FindingFix { StartLine = 1, EndLine = 1, ReplacementText = "x" };
+        var findings = new[] { new Finding { Id = "F1", Severity = Severity.Minor, Rule = "R", Message = "m", File = "/\"\\377\"", Category = "Quality", Line = 1, Fix = fix } };
+
+        SarifWriter.Write(OutputPath, findings, "1.0.0");
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(OutputPath));
+        var result = doc.RootElement.GetProperty("runs")[0].GetProperty("results")[0];
+        Assert.Equal("%22%5C377%22", result.GetProperty("fixes")[0].GetProperty("artifactChanges")[0].GetProperty("artifactLocation").GetProperty("uri").GetString());
+    }
 }

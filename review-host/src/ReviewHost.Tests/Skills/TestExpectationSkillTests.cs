@@ -248,4 +248,25 @@ public class TestExpectationSkillTests : IDisposable
             File.Delete(policy);
         }
     }
+
+    // A file whose valid name reads like git's quoted form of a lossy name is keyed with a / in front (/"src/\377.py", real name "src/\377.py" in
+    // a folder named "src). The plugin matches watch paths against the real name, so a watch prefix "src watches it, and the / alone does not decide.
+    [Fact]
+    public void AMarkedKey_IsMatchedByItsRealName()
+    {
+        var policy = Path.Combine(Path.GetTempPath(), $"eip-testexp-mark-{Guid.NewGuid():N}.yml");
+        File.WriteAllText(policy, "testExpectation:\n  enabled: true\n  watchPathPrefixes: ['\"src']\n  testPathPrefixes: [tests]\n");
+        try
+        {
+            var context = new ReviewContext { RepoRoot = "/tmp", PolicyPath = policy, ChangedFiles = ["/\"src/\\377.py\""] };
+
+            var findings = new ReviewHost.Plugins.TestExpectationPlugin().Run(context);
+
+            Assert.Contains(findings, f => f.Id == "TestExpectation-MissingTest");
+        }
+        finally
+        {
+            File.Delete(policy);
+        }
+    }
 }

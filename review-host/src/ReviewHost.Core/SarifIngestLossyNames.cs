@@ -15,8 +15,20 @@ public static partial class SarifIngest
     {
         if (added.Files.Any(f => GitQuotedPath.IsLossy(f) && string.Equals(GitQuotedPath.DisplayForm(f), file, StringComparison.OrdinalIgnoreCase)))
             return [AnyLine];
-        return added.UnderNameOrSlashForm(file) is { } lines ? new HashSet<int>(lines.Select(l => l.Number)) : [];
+        var set = added.UnderNameOrSlashForm(file) is { } lines ? new HashSet<int>(lines.Select(l => l.Number)) : [];
+        set.UnionWith(MarkedKeyLines(file, added));
+        return set;
     }
+
+    /// <summary>
+    /// The added line numbers of every file keyed with a <c>/</c> in front (<see cref="GitQuotedPath.IsLookalike"/>) whose real name, read with a backslash
+    /// as <c>/</c> as a location reads it, is <paramref name="file"/>: a location written for <c>/"\377"</c> as <c>%22%5C377%22</c> decodes to <c>"/377"</c>, which
+    /// is also the slash form of the file with the byte 0xFF, so the lines of both count and a result on a line added only in the marked file is kept.
+    /// </summary>
+    private static IEnumerable<int> MarkedKeyLines(string file, AddedLines added) =>
+        added.ByFile
+            .Where(entry => GitQuotedPath.IsLookalike(entry.Key) && string.Equals(entry.Key[1..].Replace('\\', '/'), file, StringComparison.OrdinalIgnoreCase))
+            .SelectMany(entry => entry.Value.Select(l => l.Number));
 
     /// <summary>
     /// <paramref name="changedFiles"/> with, after each name that is not valid UTF-8, the form it reads as text (<see cref="GitQuotedPath.DisplayForm"/>),
