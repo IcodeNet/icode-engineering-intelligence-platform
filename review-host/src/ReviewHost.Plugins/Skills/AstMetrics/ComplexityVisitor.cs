@@ -70,7 +70,7 @@ internal sealed class ComplexityVisitor
         ref int conditionals, ref int branching)
     {
         var nodeType = node.Type;
-        var isDecision = LanguageMap.CyclomaticDecisionTypes.Contains(nodeType);
+        var isDecision = LanguageMap.IsCyclomaticDecision(node);
         var isNesting = LanguageMap.NestingStructureTypes.Contains(nodeType);
         var isFlatCognitive = LanguageMap.FlatCognitiveOnlyTypes.Contains(nodeType);
         var isBranch = LanguageMap.BranchKeywordTypes.Contains(nodeType);

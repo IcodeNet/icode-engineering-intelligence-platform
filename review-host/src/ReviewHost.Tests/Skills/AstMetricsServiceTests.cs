@@ -243,4 +243,102 @@ public class AstMetricsServiceTests : IDisposable
         Assert.True(m.CyclomaticComplexity >= 4, "Base 1 + 3 cases (or 4) => CC >= 4");
         Assert.True(m.CognitiveComplexity < m.CyclomaticComplexity, "Cognitive: switch once; cyclomatic: per case. Cognitive should be lower.");
     }
+
+    // --- Java switch: each case label is one decision; a default label is not ---
+
+    private FunctionMetrics ParseSingleJava(string code)
+    {
+        var results = _service.ParseFile("src/C.java", code, "java");
+        return Assert.Single(results);
+    }
+
+    [Fact]
+    public void Java_ColonCase_CountsOncePerCase()
+    {
+        var m = ParseSingleJava("""
+            class C {
+                int m(int x) {
+                    switch (x) {
+                        case 1: return 1;
+                        case 2: return 2;
+                        default: return 0;
+                    }
+                }
+            }
+            """);
+        // Base 1 + 2 cases; the default label adds nothing.
+        Assert.Equal(3, m.CyclomaticComplexity);
+        Assert.Equal(2, m.ConditionalCount);
+    }
+
+    [Fact]
+    public void Java_ArrowCase_CountsOncePerRule()
+    {
+        var m = ParseSingleJava("""
+            class C {
+                int m(int x) {
+                    switch (x) {
+                        case 1 -> a();
+                        case 2, 3 -> b();
+                        default -> c();
+                    }
+                    return 0;
+                }
+            }
+            """);
+        // Base 1 + 2 arrow rules; "case 2, 3" is one label, so it counts once.
+        Assert.Equal(3, m.CyclomaticComplexity);
+        Assert.Equal(2, m.ConditionalCount);
+    }
+
+    [Fact]
+    public void Java_DefaultOnly_AddsNothing()
+    {
+        var m = ParseSingleJava("""
+            class C {
+                int m(int x) {
+                    switch (x) {
+                        default: return 0;
+                    }
+                }
+            }
+            """);
+        Assert.Equal(1, m.CyclomaticComplexity);
+        Assert.Equal(0, m.ConditionalCount);
+    }
+
+    [Fact]
+    public void Java_StackedLabels_CountOnceEach_AsInCSharp()
+    {
+        const string body = """
+                    switch (x) {
+                        case 1:
+                        case 2: return 1;
+                        case 3: return 2;
+                    }
+                    return 0;
+            """;
+        var java = ParseSingleJava("class C {\n    int m(int x) {\n" + body + "\n    }\n}\n");
+        var csharp = Assert.Single(_service.ParseFile("src/C.cs", "class C {\n    int M(int x) {\n" + body + "\n    }\n}\n", "c_sharp"));
+        // Base 1 + 3 case labels: each stacked label counts once, as each one is its own switch_section in C#.
+        Assert.Equal(4, java.CyclomaticComplexity);
+        Assert.Equal(3, java.ConditionalCount);
+        Assert.Equal(csharp.CyclomaticComplexity, java.CyclomaticComplexity);
+        Assert.Equal(csharp.ConditionalCount, java.ConditionalCount);
+    }
+
+    [Fact]
+    public void Java_SwitchExpression_CountsCaseButNotDefault()
+    {
+        var m = ParseSingleJava("""
+            class C {
+                int m(int y) {
+                    int x = switch (y) { case 1 -> 2; default -> 3; };
+                    return x;
+                }
+            }
+            """);
+        Assert.Equal(2, m.CyclomaticComplexity);
+        Assert.Equal(1, m.ConditionalCount);
+    }
 }
