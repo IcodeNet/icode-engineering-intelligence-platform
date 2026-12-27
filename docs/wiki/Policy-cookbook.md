@@ -36,6 +36,7 @@ Defaults that matter when you write a section:
 | `report` | `preMergeChecks.enabled` | On: `report.md` and the comment carry the [pre-merge checks](#pre-merge-checks) table when a `prHygiene` rule is on |
 | `report` | `checkRuns.enabled` | Off: `run-summary.json` records `PreMergeChecks.CheckRunsEnabled: false`, and the opt-in `eip-check-runs.yml` makes no check run; see [pre-merge checks](#pre-merge-checks) |
 | `report` | `mergeRisk.enabled` | On: `report.md` and the comment carry the [merge risk](#merge-risk) line, and the workflow outputs `merge-risk` and `merge-risk-sha` are set |
+| `report` | `securitySurface.enabled` | On: `report.md` and the comment carry the folded [security surface](#security-surface) rating, and `run-summary.json` has `SecuritySurface` |
 | `report` | `reviewDetails.enabled` | On: `report.md` and the comment end with the [review details](#review-details) block |
 | `report` | `agentPrompt.enabled` | On: `report.md` and the comment carry the [prompt for AI agents](#prompt-for-ai-agents) block |
 | `report` | `sinceLastReview.enabled` | On: `report.md` and the comment carry the [since last review](#since-last-review) block on pull request runs |
@@ -1375,6 +1376,30 @@ The level is the highest that any rule gives. Each rule that applies adds its re
 ```yaml
 report:
   mergeRisk:
+    enabled: false   # default true
+```
+
+## Security surface
+
+The security surface answers "does this change touch what guards the system?" with a rating of `Low`, `Medium` or `High` and one line per signal. `report.md` carries it as a folded block right after the merge risk line; the comment shows it with the rest of the report. For example, the summary line reads "Security surface: Medium (check the parts that the signals name), 2 signals". It comes from fixed path and line rules and from the findings of the run, not AI, and it never adds a finding or changes the gate.
+
+| Signal | Level | What fires it |
+|--------|-------|---------------|
+| Sensitive paths | Medium | A changed source or config file whose path has a whole word about auth, crypto, secrets or permissions, such as `auth`, `oauth`, `login`, `session`, `jwt`, `token`, `crypto`, `encrypt`, `secret`, `credential`, `password`, `permission`, `rbac` or `vault`. `author` and documentation files do not count. |
+| Workflow access | High or Medium | An added or removed `permissions:`, permission scope (such as `contents: read`), `secrets:` or `pull_request_target` line in a workflow file (`.github/workflows/*.yml` or `*.yaml`). A line that reads a secret (`${{ secrets.ACME_TOKEN }}`) counts too, and so do the removed lines of a deleted workflow file. High when an added line grants write access (`write`, `write-all`), passes every secret (`secrets: inherit`) or adds the `pull_request_target` trigger (`on: pull_request_target` or a `pull_request_target:` key), which runs with the base repository's token and secrets. A removed line is never High. |
+| Network call or process start | Medium | An added line of a source file, not a test, that makes a network call (such as `fetch(`, `axios(`, `new HttpClient`, `requests.get(`, `curl`) or starts a process (such as `Process.Start(`, `subprocess.run(`, `child_process`, `exec.Command(`). Comment lines do not count. |
+| New dependency | Medium | A dependency manifest or lockfile (such as `package.json`, `*.csproj`, `requirements*.txt`, `go.mod`, `go.sum`, `yarn.lock`, `pnpm-lock.yaml`, `Cargo.lock`, `Gemfile.lock` or `composer.lock`) with added lines, together with each lockfile that the [dependency review](#dependency-review), when it ran, lists added packages for. A file named by both counts once; a suppressed review finding does not count. |
+| CODEOWNERS or policy | High | A changed CODEOWNERS file (`.github/CODEOWNERS`, `CODEOWNERS` or `docs/CODEOWNERS`), the repository policy file, or any file under `.github/eip/`. |
+| Unpinned actions | Medium | Active unpinned action findings of the [action pinning check](#action-pinning). |
+
+- **Rating.** `High` when a signal is High or three or more signals fire; `Medium` when one or two fire; `Low` when none does. High signals are listed first.
+- **What is read.** Every changed file and the whole diff, so a file that `paths.exclude` leaves out still counts. Each line is a fixed sentence with a count: no file name, pull request text or finding message.
+- **Records.** `run-summary.json` has `SecuritySurface` ([Security surface](../artefact-schemas.md#security-surface)).
+- **Switch.** On by default. `false` leaves the block out and writes `SecuritySurface: null`. A value that is not a boolean is an Info `EIP-Config` finding and the block stays on.
+
+```yaml
+report:
+  securitySurface:
     enabled: false   # default true
 ```
 
