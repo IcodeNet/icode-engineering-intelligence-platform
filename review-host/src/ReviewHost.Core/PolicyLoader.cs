@@ -24,22 +24,32 @@ public static class PolicyLoader
         var hasRepo = !string.IsNullOrWhiteSpace(repoPath) && File.Exists(repoPath);
 
         if (!overlayEnabled || !hasBase || !hasRepo)
-        {
-            if (!overlayEnabled)
-                write("Policy overlay: disabled (EIP_POLICY_OVERLAY=false).");
-            else if (hasRepo && !hasBase)
-                write($"Policy overlay: repo policy only (no base found). Using {repoPath}");
-            else if (hasBase && !hasRepo)
-                write($"Policy overlay: base policy only (no repo override found). Using {basePath}");
-
-            if (hasRepo) return repoPath!;
-            if (hasBase) return basePath!;
-            return repoPath ?? basePath ?? "";
-        }
+            return SinglePolicyPath(basePath, repoPath, overlayEnabled, hasBase, hasRepo, write);
 
         write($"Policy overlay: merging base ({basePath}) + repo ({repoPath}).");
         var baseRoot = DeserializeRoot(basePath!);
         var repoRoot = DeserializeRoot(repoPath!);
+        return WriteEffectivePolicy(MergePolicyRoots(baseRoot, repoRoot, write));
+    }
+
+    /// <summary>The path of <see cref="GetEffectivePolicyPath"/> when there is nothing to merge: the repo policy if it exists, else the base policy, else the path as given.</summary>
+    private static string SinglePolicyPath(string? basePath, string? repoPath, bool overlayEnabled, bool hasBase, bool hasRepo, Action<string> write)
+    {
+        if (!overlayEnabled)
+            write("Policy overlay: disabled (EIP_POLICY_OVERLAY=false).");
+        else if (hasRepo && !hasBase)
+            write($"Policy overlay: repo policy only (no base found). Using {repoPath}");
+        else if (hasBase && !hasRepo)
+            write($"Policy overlay: base policy only (no repo override found). Using {basePath}");
+
+        if (hasRepo) return repoPath!;
+        if (hasBase) return basePath!;
+        return repoPath ?? basePath ?? "";
+    }
+
+    /// <summary>The base policy with each section of the repo policy that has a value in its place, the repo's <c>schemaVersion</c> and its keys outside the table; logs the source of each section.</summary>
+    private static Dictionary<string, object> MergePolicyRoots(Dictionary<string, object> baseRoot, Dictionary<string, object> repoRoot, Action<string> write)
+    {
         var merged = new Dictionary<string, object>();
 
         foreach (var kv in baseRoot)
@@ -47,6 +57,19 @@ public static class PolicyLoader
 
         var fromRepo = new List<string>();
         var fromBase = new List<string>();
+        OverrideSectionsFromRepo(merged, repoRoot, fromRepo, fromBase);
+        CopyRepoExtras(merged, repoRoot);
+
+        if (fromRepo.Count > 0)
+            write($"  repo overrides: {string.Join(", ", fromRepo)}");
+        if (fromBase.Count > 0)
+            write($"  base defaults:  {string.Join(", ", fromBase)}");
+        return merged;
+    }
+
+    /// <summary>Puts each section of the repo policy that has a value into <paramref name="merged"/>, and lists each section by the policy it comes from.</summary>
+    private static void OverrideSectionsFromRepo(Dictionary<string, object> merged, Dictionary<string, object> repoRoot, List<string> fromRepo, List<string> fromBase)
+    {
         foreach (var section in PolicySections)
         {
             if (repoRoot.TryGetValue(section, out var repoVal) && repoVal != null)
@@ -59,7 +82,11 @@ public static class PolicyLoader
                 fromBase.Add(section);
             }
         }
+    }
 
+    /// <summary>Copies the repo's <c>schemaVersion</c>, then its keys outside the table, into <paramref name="merged"/>.</summary>
+    private static void CopyRepoExtras(Dictionary<string, object> merged, Dictionary<string, object> repoRoot)
+    {
         if (repoRoot.TryGetValue("schemaVersion", out var sv) && sv != null)
             merged["schemaVersion"] = sv;
 
@@ -69,12 +96,11 @@ public static class PolicyLoader
             if (kv.Value != null && kv.Key != "schemaVersion" && !PolicySections.Contains(kv.Key))
                 merged[kv.Key] = kv.Value;
         }
+    }
 
-        if (fromRepo.Count > 0)
-            write($"  repo overrides: {string.Join(", ", fromRepo)}");
-        if (fromBase.Count > 0)
-            write($"  base defaults:  {string.Join(", ", fromBase)}");
-
+    /// <summary>Writes the merged policy to a new temp file and returns its path.</summary>
+    private static string WriteEffectivePolicy(Dictionary<string, object> merged)
+    {
         var serializer = new SerializerBuilder().Build();
         var yaml = serializer.Serialize(merged);
         var tempPath = Path.Combine(Path.GetTempPath(), $"eip-effective-policy-{Guid.NewGuid():N}.yml");
@@ -695,26 +721,58 @@ public static class PolicyLoader
         var section = GetSection(root, "prRisk");
         if (section == null)
             return new PrRiskConfig();
-        var enabled = GetBool(section, "enabled", true);
-        var filesOver = GetInt(section, "warnIfChangedFilesOver") ?? 50;
-        var linesOver = GetInt(section, "warnIfDiffLinesOver") ?? 1500;
-        var deletePaths = GetStringList(section, "warnIfDeletesUnderPaths");
-        var componentComplexityOver = GetInt(section, "warnIfComponentComplexityOver") ?? 20;
-        var conditionalLogicOver = GetInt(section, "warnIfConditionalLogicOver") ?? 20;
-        var branchingLogicOver = GetInt(section, "warnIfBranchingLogicOver") ?? 10;
-        var cyclomaticComplexityOver = GetInt(section, "warnIfCyclomaticComplexityOver") ?? 30;
-        var functionCyclomaticOver = GetInt(section, "warnIfFunctionCyclomaticOver") ?? 15;
-        var functionCognitiveOver = GetInt(section, "warnIfFunctionCognitiveOver") ?? 15;
-        var functionConditionalOver = GetInt(section, "warnIfFunctionConditionalOver") ?? 15;
-        var functionBranchingOver = GetInt(section, "warnIfFunctionBranchingOver") ?? 15;
-        var dataApiDependencyFilesOver = GetInt(section, "warnIfDataApiDependencyFilesOver") ?? 3;
-        var riskScoreOver = GetInt(section, "warnIfRiskScoreOver") ?? 70;
-        var timeBudgetSeconds = GetInt(section, "timeBudgetSeconds") ?? 25;
+
+        var config = WithPrRiskPaths(WithPrRiskFunctionLimits(ReadPrRiskTotals(section), section), section);
+        return config with
+        {
+            DimensionAnalyzersEnabled = ReadPrRiskAnalyzers(section),
+            Weights = ReadPrRiskWeights(section)
+        };
+    }
+
+    /// <summary>The <c>prRisk</c> switch, the pull request size and total limits, and the time budget (<see cref="LoadPrRisk"/>).</summary>
+    private static PrRiskConfig ReadPrRiskTotals(Dictionary<object, object> section) => new()
+    {
+        Enabled = GetBool(section, "enabled", true),
+        WarnIfChangedFilesOver = GetInt(section, "warnIfChangedFilesOver") ?? 50,
+        WarnIfDiffLinesOver = GetInt(section, "warnIfDiffLinesOver") ?? 1500,
+        WarnIfDeletesUnderPaths = GetStringList(section, "warnIfDeletesUnderPaths"),
+        WarnIfComponentComplexityOver = GetInt(section, "warnIfComponentComplexityOver") ?? 20,
+        WarnIfConditionalLogicOver = GetInt(section, "warnIfConditionalLogicOver") ?? 20,
+        WarnIfBranchingLogicOver = GetInt(section, "warnIfBranchingLogicOver") ?? 10,
+        WarnIfCyclomaticComplexityOver = GetInt(section, "warnIfCyclomaticComplexityOver") ?? 30,
+        WarnIfDataApiDependencyFilesOver = GetInt(section, "warnIfDataApiDependencyFilesOver") ?? 3,
+        WarnIfRiskScoreOver = GetInt(section, "warnIfRiskScoreOver") ?? 70,
+        TimeBudgetSeconds = GetInt(section, "timeBudgetSeconds") ?? 25
+    };
+
+    /// <summary>The per-function limits of <c>prRisk</c> (<see cref="LoadPrRisk"/>).</summary>
+    private static PrRiskConfig WithPrRiskFunctionLimits(PrRiskConfig config, Dictionary<object, object> section) => config with
+    {
+        WarnIfFunctionCyclomaticOver = GetInt(section, "warnIfFunctionCyclomaticOver") ?? 15,
+        WarnIfFunctionCognitiveOver = GetInt(section, "warnIfFunctionCognitiveOver") ?? 15,
+        WarnIfFunctionConditionalOver = GetInt(section, "warnIfFunctionConditionalOver") ?? 15,
+        WarnIfFunctionBranchingOver = GetInt(section, "warnIfFunctionBranchingOver") ?? 15
+    };
+
+    /// <summary>The path indicators of <c>prRisk</c>, each list with its built-in default when it is empty, and the critical path prefixes (<see cref="LoadPrRisk"/>).</summary>
+    private static PrRiskConfig WithPrRiskPaths(PrRiskConfig config, Dictionary<object, object> section)
+    {
         var componentPathIndicators = GetStringList(section, "componentPathIndicators");
         var testPathIndicators = GetStringList(section, "testPathIndicators");
         var apiPathIndicators = GetStringList(section, "apiPathIndicators");
-        var criticalPathPrefixes = GetStringList(section, "criticalPathPrefixes");
+        return config with
+        {
+            ComponentPathIndicators = componentPathIndicators.Count > 0 ? componentPathIndicators : new[] { "component", "components", ".tsx", ".jsx" },
+            TestPathIndicators = testPathIndicators.Count > 0 ? testPathIndicators : new[] { "test", "tests", "spec", "__tests__" },
+            ApiPathIndicators = apiPathIndicators.Count > 0 ? apiPathIndicators : new[] { "api", "client", "controller", "endpoint", "contract", "swagger", "openapi" },
+            CriticalPathPrefixes = GetStringList(section, "criticalPathPrefixes")
+        };
+    }
 
+    /// <summary><c>prRisk.dimensions.analyzers</c>: analyser name to enabled; an entry that is not a map is enabled (<see cref="LoadPrRisk"/>).</summary>
+    private static Dictionary<string, bool> ReadPrRiskAnalyzers(Dictionary<object, object> section)
+    {
         var dimensionAnalyzersEnabled = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         if (section.TryGetValue("dimensions", out var dimensionsObj) && dimensionsObj is Dictionary<object, object> dimensionsSection
             && dimensionsSection.TryGetValue("analyzers", out var analyzersObj) && analyzersObj is Dictionary<object, object> analyzersMap)
@@ -728,7 +786,12 @@ public static class PolicyLoader
                 dimensionAnalyzersEnabled[name] = on;
             }
         }
+        return dimensionAnalyzersEnabled;
+    }
 
+    /// <summary><c>prRisk.weights</c>, each missing or unreadable weight its default (<see cref="LoadPrRisk"/>).</summary>
+    private static PrRiskDimensionWeights ReadPrRiskWeights(Dictionary<object, object> section)
+    {
         var weights = new PrRiskDimensionWeights();
         if (section.TryGetValue("weights", out var weightsObj) && weightsObj is Dictionary<object, object> weightsSection)
         {
@@ -744,31 +807,7 @@ public static class PolicyLoader
                 RiskUnknowns = GetDouble(weightsSection, "riskUnknowns") ?? weights.RiskUnknowns
             };
         }
-
-        return new PrRiskConfig
-        {
-            Enabled = enabled,
-            WarnIfChangedFilesOver = filesOver,
-            WarnIfDiffLinesOver = linesOver,
-            WarnIfDeletesUnderPaths = deletePaths,
-            WarnIfComponentComplexityOver = componentComplexityOver,
-            WarnIfConditionalLogicOver = conditionalLogicOver,
-            WarnIfBranchingLogicOver = branchingLogicOver,
-            WarnIfCyclomaticComplexityOver = cyclomaticComplexityOver,
-            WarnIfFunctionCyclomaticOver = functionCyclomaticOver,
-            WarnIfFunctionCognitiveOver = functionCognitiveOver,
-            WarnIfFunctionConditionalOver = functionConditionalOver,
-            WarnIfFunctionBranchingOver = functionBranchingOver,
-            WarnIfDataApiDependencyFilesOver = dataApiDependencyFilesOver,
-            WarnIfRiskScoreOver = riskScoreOver,
-            TimeBudgetSeconds = timeBudgetSeconds,
-            ComponentPathIndicators = componentPathIndicators.Count > 0 ? componentPathIndicators : new[] { "component", "components", ".tsx", ".jsx" },
-            TestPathIndicators = testPathIndicators.Count > 0 ? testPathIndicators : new[] { "test", "tests", "spec", "__tests__" },
-            ApiPathIndicators = apiPathIndicators.Count > 0 ? apiPathIndicators : new[] { "api", "client", "controller", "endpoint", "contract", "swagger", "openapi" },
-            CriticalPathPrefixes = criticalPathPrefixes,
-            DimensionAnalyzersEnabled = dimensionAnalyzersEnabled,
-            Weights = weights
-        };
+        return weights;
     }
 
     /// <summary>Load plugins section (plugin name -> enabled). Missing section or entry = enabled by default.</summary>
@@ -1143,6 +1182,23 @@ public static class PolicyLoader
         if (section == null)
             return warnings;
 
+        AddAiValueWarnings(section, warnings);
+        AddNegativeRateWarnings(section, warnings);
+        AddAiEntryWarnings(section, warnings);
+
+        var input = GetRate(section, "costPerMillionInputTokens");
+        var output = GetRate(section, "costPerMillionOutputTokens");
+        if (input.HasValue != output.HasValue)
+            warnings.Add("ai: set both costPerMillionInputTokens and costPerMillionOutputTokens to record an estimated cost; no cost is recorded");
+
+        if (AsMap(section, "autofix") is { } autofix)
+            AddAutofixWarnings(autofix, warnings);
+        return warnings;
+    }
+
+    /// <summary>The notes on <c>ai.minConfidence</c>, <c>ai.timeoutSeconds</c> and <c>ai.responseFormat</c> (<see cref="GetAIConfigWarnings"/>).</summary>
+    private static void AddAiValueWarnings(Dictionary<object, object> section, List<string> warnings)
+    {
         if (GetDouble(section, "minConfidence") is { } min && !double.IsNaN(min) && (min < 0 || min > 1))
             warnings.Add($"ai.minConfidence: '{SanitiseForMessage(GetString(section, "minConfidence"))}' is outside 0 to 1; using {ClampConfidence(min).ToString(System.Globalization.CultureInfo.InvariantCulture)}");
 
@@ -1151,7 +1207,11 @@ public static class PolicyLoader
 
         if (GetString(section, "responseFormat") is { } format && !AiResponseFormats.IsKnown(format.Trim().ToLowerInvariant()))
             warnings.Add($"ai.responseFormat: '{SanitiseForMessage(format)}' is not json-schema, json-object or none; using json-object");
+    }
 
+    /// <summary>The notes on a negative cost rate (<see cref="GetAIConfigWarnings"/>).</summary>
+    private static void AddNegativeRateWarnings(Dictionary<object, object> section, List<string> warnings)
+    {
         foreach (var key in new[] { "costPerMillionInputTokens", "costPerMillionOutputTokens" })
         {
             if (GetString(section, key) is { } text
@@ -1159,7 +1219,11 @@ public static class PolicyLoader
                 && rate < 0)
                 warnings.Add($"ai.{key}: '{SanitiseForMessage(text)}' is negative; ignored");
         }
+    }
 
+    /// <summary>The notes on the entries of <c>ai.fallback</c> and <c>ai.pathNotes</c> that are left out (<see cref="GetAIConfigWarnings"/>).</summary>
+    private static void AddAiEntryWarnings(Dictionary<object, object> section, List<string> warnings)
+    {
         ReadFallback(section, out var invalidFallback, out var ignoredFallback);
         if (invalidFallback > 0)
             warnings.Add($"ai.fallback: {invalidFallback.ToString(System.Globalization.CultureInfo.InvariantCulture)} entr{(invalidFallback == 1 ? "y needs" : "ies need")} a provider and a model; {(invalidFallback == 1 ? "it is" : "they are")} ignored");
@@ -1169,28 +1233,25 @@ public static class PolicyLoader
         ReadPathNotes(section, out var invalidNotes);
         if (invalidNotes > 0)
             warnings.Add($"ai.pathNotes: {invalidNotes.ToString(System.Globalization.CultureInfo.InvariantCulture)} entr{(invalidNotes == 1 ? "y needs" : "ies need")} a path and a note; {(invalidNotes == 1 ? "it is" : "they are")} ignored");
+    }
 
-        var input = GetRate(section, "costPerMillionInputTokens");
-        var output = GetRate(section, "costPerMillionOutputTokens");
-        if (input.HasValue != output.HasValue)
-            warnings.Add("ai: set both costPerMillionInputTokens and costPerMillionOutputTokens to record an estimated cost; no cost is recorded");
+    /// <summary>The notes on the caps of <c>ai.autofix</c> and on a <c>ciFiles</c> list that turns the protection off (<see cref="GetAIConfigWarnings"/>).</summary>
+    private static void AddAutofixWarnings(Dictionary<object, object> autofix, List<string> warnings)
+    {
+        AddAutofixLimitWarning(autofix, warnings, "maxFiles", 1, AutofixConfig.HardMaxFiles);
+        AddAutofixLimitWarning(autofix, warnings, "maxChangedLines", 1, AutofixConfig.HardMaxChangedLines);
+        AddAutofixLimitWarning(autofix, warnings, "lineWindow", 0, AutofixConfig.HardMaxLineWindow);
+        if (GetBool(autofix, "enabled", false) && GetList(autofix, "ciFiles") is { } ciFiles && GetStringList(autofix, "ciFiles").Count == 0)
+            warnings.Add(ciFiles.Count == 0
+                ? "ai.autofix.ciFiles: an empty list turns off the protection of files that a build, test or CI step runs, so an AI fix may change them; remove the key to keep the built-in list"
+                : "ai.autofix.ciFiles: the list holds only blank entries, which turns off the protection of files that a build, test or CI step runs; remove the key to keep the built-in list");
+    }
 
-        if (AsMap(section, "autofix") is { } autofix)
-        {
-            void Limit(string key, int low, int high)
-            {
-                if (GetInt(autofix, key) is { } value && (value < low || value > high))
-                    warnings.Add($"ai.autofix.{key}: {value.ToString(System.Globalization.CultureInfo.InvariantCulture)} is outside {low} to {high}; using {Math.Clamp(value, low, high).ToString(System.Globalization.CultureInfo.InvariantCulture)}");
-            }
-            Limit("maxFiles", 1, AutofixConfig.HardMaxFiles);
-            Limit("maxChangedLines", 1, AutofixConfig.HardMaxChangedLines);
-            Limit("lineWindow", 0, AutofixConfig.HardMaxLineWindow);
-            if (GetBool(autofix, "enabled", false) && GetList(autofix, "ciFiles") is { } ciFiles && GetStringList(autofix, "ciFiles").Count == 0)
-                warnings.Add(ciFiles.Count == 0
-                    ? "ai.autofix.ciFiles: an empty list turns off the protection of files that a build, test or CI step runs, so an AI fix may change them; remove the key to keep the built-in list"
-                    : "ai.autofix.ciFiles: the list holds only blank entries, which turns off the protection of files that a build, test or CI step runs; remove the key to keep the built-in list");
-        }
-        return warnings;
+    /// <summary>The note on one cap of <c>ai.autofix</c> that is outside <paramref name="low"/> to <paramref name="high"/> (<see cref="GetAIConfigWarnings"/>).</summary>
+    private static void AddAutofixLimitWarning(Dictionary<object, object> autofix, List<string> warnings, string key, int low, int high)
+    {
+        if (GetInt(autofix, key) is { } value && (value < low || value > high))
+            warnings.Add($"ai.autofix.{key}: {value.ToString(System.Globalization.CultureInfo.InvariantCulture)} is outside {low} to {high}; using {Math.Clamp(value, low, high).ToString(System.Globalization.CultureInfo.InvariantCulture)}");
     }
 
     /// <summary>
@@ -1821,93 +1882,134 @@ public static class PolicyLoader
                 warnings.Add($"{loc}: expected a map; rule skipped");
                 continue;
             }
-
-            var id = GetString(d, "id")?.Trim();
-            if (string.IsNullOrEmpty(id))
-            {
-                warnings.Add($"{loc}: id is missing; rule skipped");
-                continue;
-            }
-            if (!CustomRuleIdPattern.IsMatch(id))
-            {
-                warnings.Add($"{loc}: id '{SanitiseForMessage(id)}' is not valid (start with a letter, then letters, digits, '.', '_' or '-', at most 64 characters); rule skipped");
-                continue;
-            }
-            if (!ids.Add(id))
-            {
-                warnings.Add($"{loc}: id '{id}' is used by an earlier rule; rule skipped");
-                continue;
-            }
-            loc = $"{loc} (id '{id}')";
-
-            var pattern = GetString(d, "pattern");
-            if (string.IsNullOrEmpty(pattern))
-            {
-                warnings.Add($"{loc}: pattern is missing; rule skipped");
-                continue;
-            }
-            if (pattern.Length > CustomRuleLimits.MaxPatternLength)
-            {
-                warnings.Add($"{loc}: pattern is longer than {CustomRuleLimits.MaxPatternLength} characters; rule skipped");
-                continue;
-            }
-            System.Text.RegularExpressions.Regex regex;
-            try
-            {
-                regex = CompileCustomPattern(pattern);
-            }
-            catch (ArgumentException ex)
-            {
-                var reason = ex is System.Text.RegularExpressions.RegexParseException parse ? $" ({parse.Error})" : "";
-                warnings.Add($"{loc}: pattern is not a valid regular expression{reason}; rule skipped");
-                continue;
-            }
-
-            if (!TryCompileGlobs(d, "include", loc, warnings, out var include)
-                || !TryCompileGlobs(d, "exclude", loc, warnings, out var exclude))
-                continue;
-
-            var severity = Severity.Minor;
-            if (GetString(d, "severity") is { } sevText)
-            {
-                var name = Enum.GetNames<Severity>().FirstOrDefault(n => string.Equals(n, sevText.Trim(), StringComparison.OrdinalIgnoreCase));
-                if (name != null)
-                    severity = Enum.Parse<Severity>(name);
-                else
-                    warnings.Add($"{loc}: severity '{SanitiseForMessage(sevText)}' is not Info, Minor, Major or Blocker; using Minor");
-            }
-
-            var addedLinesOnly = true;
-            if (GetString(d, "addedLinesOnly") is { } aloText)
-            {
-                addedLinesOnly = ParseBool(aloText, true, out var recognised);
-                if (!recognised)
-                    warnings.Add($"{loc}: addedLinesOnly '{SanitiseForMessage(aloText)}' is not a boolean; using true");
-            }
-
-            string? replacement = null;
-            if (GetString(d, "replacement") is { } replacementText)
-            {
-                if (TryReadReplacement(replacementText, regex, out var cleanedReplacement, out var replacementProblem))
-                    replacement = cleanedReplacement;
-                else
-                    warnings.Add($"{loc}: replacement is not usable ({replacementProblem}); the rule runs without a fix");
-            }
-
-            rules.Add(new CustomRule
-            {
-                Id = id,
-                Pattern = regex,
-                Include = include,
-                Exclude = exclude,
-                Severity = severity,
-                Message = CleanText(GetString(d, "message")),
-                Suggestion = CleanText(GetString(d, "suggestion")),
-                Replacement = replacement,
-                AddedLinesOnly = addedLinesOnly
-            });
+            if (ReadCustomRule(d, loc, ids, warnings) is { } rule)
+                rules.Add(rule);
         }
         return new CustomRulesConfig { Enabled = true, Rules = rules, Warnings = warnings };
+    }
+
+    /// <summary>One rule of <c>customRules.rules</c>, or null when it is skipped; each problem is added to <paramref name="warnings"/> (<see cref="LoadCustomRules"/>).</summary>
+    private static CustomRule? ReadCustomRule(Dictionary<object, object> d, string loc, HashSet<string> ids, List<string> warnings)
+    {
+        var id = ReadCustomRuleId(d, loc, ids, warnings);
+        if (id == null)
+            return null;
+        loc = $"{loc} (id '{id}')";
+
+        var regex = ReadCustomRulePattern(d, loc, warnings);
+        if (regex == null)
+            return null;
+
+        if (!TryCompileGlobs(d, "include", loc, warnings, out var include)
+            || !TryCompileGlobs(d, "exclude", loc, warnings, out var exclude))
+            return null;
+
+        var severity = ReadCustomRuleSeverity(d, loc, warnings);
+        var addedLinesOnly = ReadCustomRuleAddedLinesOnly(d, loc, warnings);
+        var replacement = ReadCustomRuleReplacement(d, regex, loc, warnings);
+
+        return new CustomRule
+        {
+            Id = id,
+            Pattern = regex,
+            Include = include,
+            Exclude = exclude,
+            Severity = severity,
+            Message = CleanText(GetString(d, "message")),
+            Suggestion = CleanText(GetString(d, "suggestion")),
+            Replacement = replacement,
+            AddedLinesOnly = addedLinesOnly
+        };
+    }
+
+    /// <summary>The trimmed id of a custom rule, or null when it is missing, malformed or used by an earlier rule; a new id is added to <paramref name="ids"/>.</summary>
+    private static string? ReadCustomRuleId(Dictionary<object, object> d, string loc, HashSet<string> ids, List<string> warnings)
+    {
+        var id = GetString(d, "id")?.Trim();
+        if (string.IsNullOrEmpty(id))
+        {
+            warnings.Add($"{loc}: id is missing; rule skipped");
+            return null;
+        }
+        if (!CustomRuleIdPattern.IsMatch(id))
+        {
+            warnings.Add($"{loc}: id '{SanitiseForMessage(id)}' is not valid (start with a letter, then letters, digits, '.', '_' or '-', at most 64 characters); rule skipped");
+            return null;
+        }
+        if (!ids.Add(id))
+        {
+            warnings.Add($"{loc}: id '{id}' is used by an earlier rule; rule skipped");
+            return null;
+        }
+        return id;
+    }
+
+    /// <summary>The compiled pattern of a custom rule, or null when it is missing, too long or not a valid regular expression.</summary>
+    private static System.Text.RegularExpressions.Regex? ReadCustomRulePattern(Dictionary<object, object> d, string loc, List<string> warnings)
+    {
+        var pattern = GetString(d, "pattern");
+        if (string.IsNullOrEmpty(pattern))
+        {
+            warnings.Add($"{loc}: pattern is missing; rule skipped");
+            return null;
+        }
+        if (pattern.Length > CustomRuleLimits.MaxPatternLength)
+        {
+            warnings.Add($"{loc}: pattern is longer than {CustomRuleLimits.MaxPatternLength} characters; rule skipped");
+            return null;
+        }
+        try
+        {
+            return CompileCustomPattern(pattern);
+        }
+        catch (ArgumentException ex)
+        {
+            var reason = ex is System.Text.RegularExpressions.RegexParseException parse ? $" ({parse.Error})" : "";
+            warnings.Add($"{loc}: pattern is not a valid regular expression{reason}; rule skipped");
+            return null;
+        }
+    }
+
+    /// <summary>The severity of a custom rule; an unknown name is Minor, with a warning.</summary>
+    private static Severity ReadCustomRuleSeverity(Dictionary<object, object> d, string loc, List<string> warnings)
+    {
+        var severity = Severity.Minor;
+        if (GetString(d, "severity") is { } sevText)
+        {
+            var name = Enum.GetNames<Severity>().FirstOrDefault(n => string.Equals(n, sevText.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (name != null)
+                severity = Enum.Parse<Severity>(name);
+            else
+                warnings.Add($"{loc}: severity '{SanitiseForMessage(sevText)}' is not Info, Minor, Major or Blocker; using Minor");
+        }
+        return severity;
+    }
+
+    /// <summary>The <c>addedLinesOnly</c> of a custom rule; a value that is not a boolean is true, with a warning.</summary>
+    private static bool ReadCustomRuleAddedLinesOnly(Dictionary<object, object> d, string loc, List<string> warnings)
+    {
+        var addedLinesOnly = true;
+        if (GetString(d, "addedLinesOnly") is { } aloText)
+        {
+            addedLinesOnly = ParseBool(aloText, true, out var recognised);
+            if (!recognised)
+                warnings.Add($"{loc}: addedLinesOnly '{SanitiseForMessage(aloText)}' is not a boolean; using true");
+        }
+        return addedLinesOnly;
+    }
+
+    /// <summary>The <c>replacement</c> of a custom rule, or null when there is none or it fails <see cref="TryReadReplacement"/>, with a warning.</summary>
+    private static string? ReadCustomRuleReplacement(Dictionary<object, object> d, System.Text.RegularExpressions.Regex regex, string loc, List<string> warnings)
+    {
+        string? replacement = null;
+        if (GetString(d, "replacement") is { } replacementText)
+        {
+            if (TryReadReplacement(replacementText, regex, out var cleanedReplacement, out var replacementProblem))
+                replacement = cleanedReplacement;
+            else
+                warnings.Add($"{loc}: replacement is not usable ({replacementProblem}); the rule runs without a fix");
+        }
+        return replacement;
     }
 
     /// <summary>
@@ -1921,10 +2023,20 @@ public static class PolicyLoader
     internal static bool TryReadReplacement(string value, System.Text.RegularExpressions.Regex pattern, out string replacement, out string problem)
     {
         replacement = "";
-        problem = "";
         var text = value.Replace("\r\n", "\n");
         if (text.EndsWith('\n'))
             text = text[..^1];
+        if (!TryCheckReplacementText(text, out problem) || !TryCheckSubstitutions(text, pattern, out problem))
+            return false;
+
+        replacement = text;
+        return true;
+    }
+
+    /// <summary>The length, line and character checks of <see cref="TryReadReplacement"/>.</summary>
+    private static bool TryCheckReplacementText(string text, out string problem)
+    {
+        problem = "";
         if (text.Length > CustomRuleLimits.MaxReplacementLength)
         {
             problem = $"longer than {CustomRuleLimits.MaxReplacementLength} characters";
@@ -1945,52 +2057,83 @@ public static class PolicyLoader
                 return false;
             }
         }
+        return true;
+    }
 
+    /// <summary>The substitution checks of <see cref="TryReadReplacement"/>: each <c>$</c> that is not the last character starts one.</summary>
+    private static bool TryCheckSubstitutions(string text, System.Text.RegularExpressions.Regex pattern, out string problem)
+    {
+        problem = "";
         var groups = pattern.GetGroupNumbers();
         for (var i = 0; i < text.Length; i++)
         {
             if (text[i] != '$' || i + 1 >= text.Length)
                 continue;
-            var next = text[i + 1];
-            if (next is '$' or '&')
-            {
-                i++;
-            }
-            else if (next is '`' or '\'' or '+' or '_')
-            {
-                problem = $"the substitution '${next}' is not supported";
+            if (!TryReadSubstitution(text, i, pattern, groups, out var last, out problem))
                 return false;
-            }
-            else if (next is >= '0' and <= '9')
-            {
-                var end = i + 1;
-                while (end < text.Length && text[end] is >= '0' and <= '9')
-                    end++;
-                if (end - (i + 1) > 3 || !groups.Contains(int.Parse(text[(i + 1)..end], System.Globalization.CultureInfo.InvariantCulture)))
-                {
-                    problem = $"'{text[i..end]}' names a group that the pattern does not have";
-                    return false;
-                }
-                i = end - 1;
-            }
-            else if (next == '{')
-            {
-                var close = text.IndexOf('}', i + 2);
-                var name = close < 0 ? "" : text[(i + 2)..close];
-                var known = name.Length > 0 && name.Length <= 64
-                    && (name.All(char.IsAsciiDigit)
-                        ? name.Length <= 3 && groups.Contains(int.Parse(name, System.Globalization.CultureInfo.InvariantCulture))
-                        : pattern.GroupNumberFromName(name) >= 0);
-                if (!known)
-                {
-                    problem = "a '${...}' substitution does not name a group of the pattern";
-                    return false;
-                }
-                i = close;
-            }
+            i = last;
         }
+        return true;
+    }
 
-        replacement = text;
+    /// <summary>
+    /// Checks the substitution whose <c>$</c> is at <paramref name="dollar"/>. <paramref name="last"/> is the index of its last character, or
+    /// <paramref name="dollar"/> itself when the next character is plain text.
+    /// </summary>
+    private static bool TryReadSubstitution(string text, int dollar, System.Text.RegularExpressions.Regex pattern, int[] groups, out int last, out string problem)
+    {
+        problem = "";
+        last = dollar;
+        var next = text[dollar + 1];
+        if (next is '$' or '&')
+        {
+            last = dollar + 1;
+            return true;
+        }
+        if (next is '`' or '\'' or '+' or '_')
+        {
+            problem = $"the substitution '${next}' is not supported";
+            return false;
+        }
+        if (next is >= '0' and <= '9')
+            return TryReadNumberedGroup(text, dollar, groups, out last, out problem);
+        if (next == '{')
+            return TryReadNamedGroup(text, dollar, pattern, groups, out last, out problem);
+        return true;
+    }
+
+    /// <summary>A <c>$n</c> substitution: at most three digits that name a group of the pattern.</summary>
+    private static bool TryReadNumberedGroup(string text, int dollar, int[] groups, out int last, out string problem)
+    {
+        problem = "";
+        var end = dollar + 1;
+        while (end < text.Length && text[end] is >= '0' and <= '9')
+            end++;
+        last = end - 1;
+        if (end - (dollar + 1) > 3 || !groups.Contains(int.Parse(text[(dollar + 1)..end], System.Globalization.CultureInfo.InvariantCulture)))
+        {
+            problem = $"'{text[dollar..end]}' names a group that the pattern does not have";
+            return false;
+        }
+        return true;
+    }
+
+    /// <summary>A <c>${name}</c> substitution: a group number of at most three digits, or a group name of at most 64 characters, that the pattern has.</summary>
+    private static bool TryReadNamedGroup(string text, int dollar, System.Text.RegularExpressions.Regex pattern, int[] groups, out int last, out string problem)
+    {
+        problem = "";
+        var close = text.IndexOf('}', dollar + 2);
+        last = close;
+        var name = close < 0 ? "" : text[(dollar + 2)..close];
+        var known = name.Length > 0 && name.Length <= 64
+            && (name.All(char.IsAsciiDigit)
+                ? name.Length <= 3 && groups.Contains(int.Parse(name, System.Globalization.CultureInfo.InvariantCulture))
+                : pattern.GroupNumberFromName(name) >= 0);
+        if (!known)
+        {
+            problem = "a '${...}' substitution does not name a group of the pattern";
+            return false;
+        }
         return true;
     }
 
