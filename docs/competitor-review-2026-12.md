@@ -54,7 +54,7 @@ Legend: **Yes** = described in the linked source; **Part** = partly; **n/f** = n
 
 ### Sources
 
-All read in December 2026:
+Read in December 2026, except where a source says it comes from search results only:
 
 - [S1] SonarQube Server 2026.1 LTA (Long-Term Active, SonarSource's long-term support release), what's new: <https://www.sonarsource.com/products/sonarqube/whats-new/2026-1/>; and 2026.6 release notes (MCP sign-in, new secret shapes such as GitHub App tokens): <https://docs.sonarsource.com/sonarqube-server/2026.6/server-update-and-maintenance/release-notes>
 - [S2] SonarQube Cloud, introduction to quality gates (the default gate: coverage on new code at least 80%, duplication on new code at most 3%, ignored below 20 new lines): <https://docs.sonarsource.com/sonarqube-cloud/standards/managing-quality-gates/introduction-to-quality-gates>. The page carries no date; it is the current version.
@@ -72,9 +72,11 @@ All read in December 2026:
 - [Q1] Qodo 3.1, October 2026 (automatic deactivation of rules that teams ignore, analytics of findings and acceptance): <https://qodo.ai/blog/latest-updates-to-qodo-october-2026>
 - [R1] CodeRabbit changelog, August to December 2026 (pre-merge checks as Markdown files, learnings, autofix, hosted MCP server, triage): <https://docs.coderabbit.ai/changelog>
 - [R2] CodeRabbit pre-merge checks, March 2026 (title, description, linked issue and scope checks; custom checks in plain English; warning or error mode): <https://coderabbit.ai/blog/pre-merge-checks-built-in-and-custom-pr-enforced>
-- [R3] CodeRabbit Explain, formerly Change Stack (a pull request as numbered layers, with chat and review actions): <https://docs.coderabbit.ai/explain>
-- [R4] CodeRabbit Verify (test scenarios written from a pull request and run in a sandbox; beta): <https://docs.coderabbit.ai/verify>
-- [R5] CodeRabbit Finishing Touches (fix review findings, resolve conflicts, generate unit tests and docstrings, custom recipes): <https://docs.coderabbit.ai/finishing-touches>
+- [R3] CodeRabbit Explain, formerly Change Stack (a pull request as layers in a reading order, with chat and review actions; from search results, not read): <https://docs.coderabbit.ai/explain>
+- [R4] CodeRabbit Verify (test scenarios written from a pull request and run in a sandbox; beta; from search results, not read): <https://docs.coderabbit.ai/verify>
+- [R5] CodeRabbit Finishing Touches (fix review findings, resolve conflicts, generate unit tests and docstrings, custom recipes; from search results, not read): <https://docs.coderabbit.ai/finishing-touches>
+- [R6] CodeRabbit merge risk (a risk level with its reason on each pull request; from search results, not read): <https://docs.coderabbit.ai/pr-reviews/merge-risk>
+- [R7] CodeRabbit Security architecture review (design-level security risk; from search results, not read): <https://docs.coderabbit.ai/security/architecture-review>
 - [B1] Cursor Bugbot learning, April 2026 (rules learned from reactions, replies and reviewer comments, disabled when the signal turns negative): <https://cursor.com/blog/bugbot-learning>
 - [A1] Amp news, Agentic Review, 18 December 2025 (a review agent in its own panel, a summary of the changes per file and overall, a recommended order in which to review the files): <https://ampcode.com/news/agentic-code-review>
 
@@ -186,20 +188,20 @@ Ranked by value to a buyer for the effort, favouring features that run offline i
 
 ## CodeRabbit parity, ranked
 
-The owner asked on 27 December 2026 that EIP be at least as useful as CodeRabbit on every area of its pull request comment, and that every gap below be built. This section lists each area, says where EIP stands, and ranks the gaps the same way as the list above (value for the effort, offline first). AI-assisted features stay behind EIP's AI switch and show "not checked" when AI is off, so EIP keeps working with no model.
+The owner asked on 27 December 2026 that EIP be at least as useful as CodeRabbit on each area of its pull request comment that the owner listed, and that every gap below be built. This section lists each area, says where EIP stands, and ranks the gaps the same way as the list above (value for the effort, offline first). AI-assisted features stay behind EIP's AI switch and show "not checked" when AI is off, so EIP keeps working with no model.
 
-**Already equal or ahead:** a merge risk level with its reason, estimated review effort, a review of only the commits since the last review, a "Prompt for AI agents" block per finding, and an MCP server (feature 12, planned). EIP is also ahead on a deterministic merge gate, an organisation policy that a pull request cannot weaken, the secret scan, action pinning, dependency and licence review, the AI use inventory, changed-line coverage, SARIF in and out, and running in the buyer's own CI with no rate limit.
+**Already equal or ahead:** a merge risk level with its reason, estimated review effort, a review of only the commits since the last review, and a "Prompt for AI agents" block per finding. EIP is also ahead on a deterministic merge gate, an organisation policy that a pull request cannot weaken, the secret scan, action pinning, dependency and licence review, the AI use inventory, changed-line coverage, SARIF in and out, and running in the buyer's own CI with no rate limit. An MCP server is not yet built; it is feature 12 above.
 
 ### 13. One comment and a short top (S)
 
 - **What it is.** One EIP comment per pull request, opening with the risk badge and a two-line reason, then folded sections with a count in each summary line (findings, walkthrough, pre-merge checks, since last review). The full report appears once.
-- **Who has it.** CodeRabbit's comment opens with merge risk and folds the rest [R3].
+- **Who has it.** CodeRabbit's comment opens with merge risk and folds the rest [R6].
 - **How it fits.** A change to the report layout and golden tests; this repository's self-test stops posting its own comment.
 
 ### 14. Security surface rating (S)
 
 - **What it is.** A deterministic Low, Medium or High rating with one line per signal: paths about auth, crypto, secrets or permissions; workflow `permissions:` or `secrets:` changes; a new network call or process start; a new dependency; CODEOWNERS or policy changes; unpinned actions.
-- **Who has it.** CodeRabbit's "Security architecture risk" line, from CodeRabbit Security [R3].
+- **Who has it.** CodeRabbit's "Security architecture risk" line, from its security architecture review [R7].
 - **How it fits.** Built from signals EIP already computes, plus a few path and pattern rules; a folded line near the top.
 
 ### 15. Change type and severity of the issue fixed (S)
