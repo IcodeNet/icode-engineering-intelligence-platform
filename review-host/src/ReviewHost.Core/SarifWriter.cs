@@ -286,7 +286,7 @@ public static class SarifWriter
         };
         var change = new Dictionary<string, object>
         {
-            ["artifactLocation"] = new { uri = file.Replace('\\', '/') },
+            ["artifactLocation"] = new { uri = ArtifactUri(file) },
             ["replacements"] = new[] { replacement }
         };
         return new Dictionary<string, object>
@@ -296,11 +296,21 @@ public static class SarifWriter
         };
     }
 
+    /// <summary>
+    /// The SARIF artifact URI of a finding's file: the path with forward slashes. A key made by <see cref="GitQuotedPath.KeyOfValidName"/> (a valid name that reads
+    /// like git's quoted form of a name that is not valid UTF-8, such as <c>/"\377"</c>) is written as its real name (<see cref="GitQuotedPath.DisplayForm"/>), so it
+    /// does not read as a path from the root, with each folder level percent-encoded, so its backslashes and quotes are part of the name and not folder separators.
+    /// </summary>
+    internal static string ArtifactUri(string file) =>
+        GitQuotedPath.IsLookalike(file)
+            ? string.Join('/', GitQuotedPath.DisplayForm(file).Split('/').Select(Uri.EscapeDataString))
+            : file.Replace('\\', '/');
+
     private static object BuildPhysicalLocation(Finding f)
     {
         var loc = new Dictionary<string, object>
         {
-            ["artifactLocation"] = new { uri = f.File.Replace('\\', '/') }
+            ["artifactLocation"] = new { uri = ArtifactUri(f.File) }
         };
 
         if (f.Line.HasValue && f.Line.Value > 0)

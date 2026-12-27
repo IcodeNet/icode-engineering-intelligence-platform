@@ -972,4 +972,20 @@ public class SarifIngestSkillTests : IDisposable
         var finding = Assert.Single(Ingested(findings));
         Assert.Equal(("/\"\\377\"", (int?)2), (finding.File, finding.Line));
     }
+
+    // The location %22%5C377%22, as EIP writes the file named with the quoted text "\377", decodes to "/377", which is also the slash form of the
+    // file with the byte 0xFF. With line scope, a result on a line that only the marked file adds is kept, under the marked key.
+    [Fact]
+    public void AResultOnALineOnlyTheMarkedFileAdds_IsKept_WhenTheLossyTwinIsChanged()
+    {
+        _ws.WriteIngest("secrets.sarif", Sarif(Result("aws-access-key", "error", "%22%5C377%22", 3)));
+        const string literal = "\\\"\\\\377\\\"";
+        var markedDiff = string.Join('\n', $"diff --git \"a/{literal}\" \"b/{literal}\"", "new file mode 100644", "--- /dev/null",
+            $"+++ \"b/{literal}\"", "@@ -0,0 +1,3 @@", "+const a = 1;", "+const b = 2;", "+const key = process.env.KEY;") + "\n";
+
+        var findings = Run(SecretsPolicy("lines"), ["/\"\\377\"", "\"\\377\""], markedDiff + QuotedNewFileDiff("\\377"));
+
+        var finding = Assert.Single(Ingested(findings));
+        Assert.Equal(("/\"\\377\"", (int?)3), (finding.File, finding.Line));
+    }
 }
