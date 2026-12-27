@@ -1030,4 +1030,42 @@ public class SarifIngestSkillTests : IDisposable
         var finding = Assert.Single(Ingested(findings));
         Assert.Equal((key, (int?)2), (finding.File, finding.Line));
     }
+
+    // The lossy "src/a%41\377.js" (written src/a%2541%FF.js) and a file literally named src/a%41%FF.js (written src/a%2541%25FF.js) both read back
+    // as src/a%41%FF.js, so a result cannot tell them apart. It is reported under both names, in changed and in line scope, and never only under
+    // the literal file.
+    [Theory]
+    [InlineData("changed")]
+    [InlineData("lines")]
+    public void ALocationThatTwoChangedNamesReadBackAs_IsReportedUnderBoth(string scope)
+    {
+        const string lossy = "\"src/a%41\\377.js\"";
+        const string literal = "src/a%41%FF.js";
+        _ws.WriteIngest("secrets.sarif", Sarif(Result("aws-access-key", "error", SarifWriter.ArtifactUri(lossy), 2)));
+        var literalDiff = string.Join('\n', $"diff --git a/{literal} b/{literal}", "new file mode 100644", "--- /dev/null", $"+++ b/{literal}",
+            "@@ -0,0 +1,2 @@", "+const a = 1;", "+const key = process.env.KEY;") + "\n";
+
+        var findings = Run(SecretsPolicy(scope), [lossy, literal], QuotedNewFileDiff("src/a%41\\377.js") + literalDiff);
+
+        Assert.Equal(new[] { lossy, literal }, Ingested(findings).Select(f => f.File).OrderBy(f => f, StringComparer.Ordinal).ToArray());
+        Assert.All(Ingested(findings), f => Assert.Equal(2, f.Line));
+    }
+
+    // An eip-ignore marker in the literal file does not hide the result, which may be about the lossy file: neither copy takes file markers.
+    [Fact]
+    public void AMarkerInTheLiteralFile_DoesNotCoverTheLossyFilesResult()
+    {
+        const string lossy = "\"src/a%41\\377.js\"";
+        const string literal = "src/a%41%FF.js";
+        _ws.WriteRepo(literal, "line\n// eip-ignore:scan.R1\n");
+        _ws.WriteIngest("scan.sarif", Sarif(Result("R1", "error", SarifWriter.ArtifactUri(lossy), 2)));
+        const string policy = "ingest:\n  - name: scan\n    path: scan.sarif\n    allowInlineSuppression: true\n";
+
+        var findings = Run(policy, [lossy, literal]);
+        var applied = SuppressionEngine.Apply(findings, _ws.Repo, [lossy, literal], new List<PolicySuppression>());
+
+        var underLossy = Assert.Single(applied, f => f.File == lossy);
+        Assert.False(underLossy.IsSuppressed);
+        Assert.All(applied.Where(f => f.Rule == "scan.R1"), f => Assert.False(f.IsSuppressed));
+    }
 }
