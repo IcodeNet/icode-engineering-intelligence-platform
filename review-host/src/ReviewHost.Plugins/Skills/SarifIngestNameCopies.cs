@@ -18,21 +18,27 @@ internal static class SarifIngestNameCopies
 {
     internal static List<Finding> Reported(IReadOnlyList<Finding> collected, IReadOnlyList<string> changedFiles, IngestConfig config, AnalysisLimits? limits, List<string> notes)
     {
-        var copies = collected.SelectMany(f => SarifIngestSkill.UnderChangedNames(f, changedFiles)).ToList();
-        var kept = MostSevereOfEachKey(copies);
-        var reported = copies.Where(kept.Contains).ToList();
+        var reported = MostSevereOfEachKey(collected.SelectMany(f => SarifIngestSkill.UnderChangedNames(f, changedFiles)));
         foreach (var source in config.Sources)
             reported = HeldToCap(reported, source, config.Sources, limits, notes);
         return reported;
     }
 
-    // Of the copies that share a deduplication key, the first of the most severe. The rest of the order is kept, so each source stays most severe first.
-    private static HashSet<object> MostSevereOfEachKey(List<Finding> copies) =>
-        copies.GroupBy(DuplicateKey, StringComparer.Ordinal)
-            .Select(group => (object)group.MaxBy(f => f.Severity)!)
-            .ToHashSet(ReferenceEqualityComparer.Instance);
-
-    private static string DuplicateKey(Finding f) => $"{f.Rule}|{f.File}|{f.Line}|{f.Message}|{f.IsSecret}|{f.AlwaysGates}";
+    // One pass: per deduplication key, the most severe copy (the first of them on a tie), at the place of the key's first copy. The order of the
+    // keys is kept, so each source stays most severe first and no finding moves across sources.
+    private static List<Finding> MostSevereOfEachKey(IEnumerable<Finding> copies)
+    {
+        var best = new Dictionary<(string, string, int?, string, bool, bool), (int Position, Finding Copy)>();
+        foreach (var copy in copies)
+        {
+            var key = (copy.Rule, copy.File, copy.Line, copy.Message, copy.IsSecret, copy.AlwaysGates);
+            if (!best.TryGetValue(key, out var kept))
+                best[key] = (best.Count, copy);
+            else if (copy.Severity > kept.Copy.Severity)
+                best[key] = (kept.Position, copy);
+        }
+        return best.Values.OrderBy(v => v.Position).Select(v => v.Copy).ToList();
+    }
 
     private static List<Finding> HeldToCap(List<Finding> findings, IngestSource source, IReadOnlyList<IngestSource> sources, AnalysisLimits? limits, List<string> notes)
     {

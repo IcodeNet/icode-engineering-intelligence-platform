@@ -218,13 +218,13 @@ public static partial class SarifIngest
                 Problem($"more than {IngestLimits.MaxCandidatesPerSource} results are in scope; the most severe {IngestLimits.MaxCandidatesPerSource} were kept and the rest were not read");
 
             // Sorted before duplicates are removed, so of two copies of one result at different levels the most severe is kept.
-            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var seen = new HashSet<(string, string, int?, string, bool)>();
             var unique = candidates
                 .OrderByDescending(f => f.Severity)
                 .ThenBy(f => f.File, StringComparer.Ordinal)
                 .ThenBy(f => f.Line ?? 0)
                 .ThenBy(f => f.Rule, StringComparer.Ordinal)
-                .Where(f => seen.Add($"{f.Rule}|{f.File}|{f.Line}|{f.Message}|{f.IsSecret}"))
+                .Where(f => seen.Add((f.Rule, f.File, f.Line, f.Message, f.IsSecret)))
                 .ToList();
             if (unique.Count > source.MaxFindings)
             {
