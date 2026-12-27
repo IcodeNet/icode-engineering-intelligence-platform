@@ -491,6 +491,12 @@ if (PolicyLoader.LoadReportSecuritySurface(effectivePolicyPath).Enabled)
         pluginOutcomes.Any(o => o.Name == ReviewHost.Skills.DependencyReviewSkill.RuleName && o.Status == "success"),
         policyRelative != null && !policyRelative.StartsWith("../", StringComparison.Ordinal) ? policyRelative : null));
 }
+// report.changeType.enabled (default on): the kind of change and, for a bug fix, the severity of the issue fixed, from the title prefix, the labels of the
+// linked issues the host read and every changed file (paths.exclude not applied). Display only: it never changes a finding or the gate.
+var changeType = PolicyLoader.LoadReportChangeType(effectivePolicyPath).Enabled
+    ? ReviewHost.Skills.ChangeTypeBuilder.Build(prTitle, context.LinkedIssues, context.AllChangedFiles,
+        aiAudit.Enabled && plugins.Any(p => p.Name == AIPluginNames.AICodeReview))
+    : null;
 // report.walkthrough.enabled (default on): the changed files by area for report.md, from the analysed files and the diff. Display-only.
 var walkthrough = PolicyLoader.LoadReportWalkthrough(effectivePolicyPath).Enabled
     ? ReviewHost.Skills.Dimensions.ChangeWalkthroughBuilder.Build(context.ChangedFiles, context.UnifiedDiff, skippedFiles)
@@ -584,7 +590,7 @@ var commitUrlPrefix = RelatedPullRequestsMarkdown.IsValidRepository(metadata.Rep
     : null;
 // Every check has finished: the limits of the run go to report.md and run-summary.json.
 var analysisLimitList = context.Limits.Snapshot();
-ArtifactWriter.Write(outputDir, findings, metadata, routing, advisoryOnlyPlugins, analysisLimitList, reportAnnotations.MinSeverity, walkthrough, callView, relatedPullRequests, reviewDetails, agentPrompt, sinceLastReview, runUrlPrefix, mergeRisk, commitUrlPrefix, securitySurface);
+ArtifactWriter.Write(outputDir, findings, metadata, routing, advisoryOnlyPlugins, analysisLimitList, reportAnnotations.MinSeverity, walkthrough, callView, relatedPullRequests, reviewDetails, agentPrompt, sinceLastReview, runUrlPrefix, mergeRisk, commitUrlPrefix, securitySurface, changeType);
 BaselineStore.Write(outputDir, findings, metadata);
 
 // A refused repository policy fails a gating run. EIP-Config findings never gate and a policy suppression could hide a new rule,

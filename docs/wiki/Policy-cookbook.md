@@ -38,6 +38,7 @@ Defaults that matter when you write a section:
 | `report` | `mergeRisk.enabled` | On: `report.md` and the comment carry the [merge risk](#merge-risk) line, and the workflow outputs `merge-risk` and `merge-risk-sha` are set |
 | `report` | `securitySurface.enabled` | On: `report.md` and the comment carry the folded [security surface](#security-surface) rating, and `run-summary.json` has `SecuritySurface` |
 | `report` | `reviewDetails.enabled` | On: `report.md` and the comment end with the [review details](#review-details) block |
+| `report` | `changeType.enabled` | On: `report.md` and the comment carry the [change type](#change-type) line |
 | `report` | `agentPrompt.enabled` | On: `report.md` and the comment carry the [prompt for AI agents](#prompt-for-ai-agents) block |
 | `report` | `sinceLastReview.enabled` | On: `report.md` and the comment carry the [since last review](#since-last-review) block on pull request runs |
 | `dashboard` | `details` | On: `dashboard-record.json` lists every finding; see [Dashboard record](../dashboard-record.md) |
@@ -587,7 +588,7 @@ sequenceDiagram
   - A call on another receiver resolves when the file shows the receiver's class: `new Ledger().post()`, `Gateway().send()`, a static call on the name of a class the file can see (declared in the file, imported by name, or in C# in the file's namespace or a namespace it imports with `using`), or a field, property, parameter or local that the file declares with that one type (`private readonly Ledger _ledger;`, `stock: StockClient`). One parsed class of that name must declare the function. A receiver that is an imported module alias (`import * as pricing from './pricing'`, `import app.console as console`) resolves to that module.
 - **Type bindings are per file.** A name's type is read from the whole file, not from the scope of the call: a name declared with two types anywhere in the file is ambiguous and its calls are not drawn.
 - **What is not drawn.** Every other call: library and built-in calls (`_items.Add(x)` on a `List<int>`, `print()`, `fetch()`), a receiver whose type the file does not declare, a type that no parsed class has, a name that two classes of that name declare, and calls into files that are not part of the change. Constructors (`new Ledger()` itself) and property reads are not drawn as arrows either, so the view never guesses.
-- **At least three steps.** The section is shown only when the diagram has at least 3 steps (arrows). A view of one or two calls says no more than the [walkthrough](#walkthrough) table, so it is left out, with no analysis limit line, because nothing was missed.
+- **At least three steps.** The section is shown only when the diagram has at least 3 steps (arrows, a call to itself included). A view of one or two calls says no more than the [walkthrough](#walkthrough) table, so it is left out, with no analysis limit line, because nothing was missed. With the walkthrough off (`report.walkthrough.enabled: false`), such a small call view is still left out, and nothing replaces it.
 - **No diagram.** A view with more than 8 lifelines or 20 calls, a change with more than 40 source files, 5,000 functions or 2,000,000 characters of source, or changed functions with no call that resolves give no diagram and one `Report.CallView` line under [analysis limits](Troubleshooting.md#why-does-my-report-say-analysis-was-limited). A change with no changed function in a parsed file (documentation or config only) has neither.
 - **Names from the pull request.** Function, class and file names come from the pull request, so the view keeps only letters, digits, spaces and `_ . / ( ) -` in a label and gives each lifeline a generated id. A name cannot close the code block, start a Mermaid directive or link, or add text outside the diagram.
 - **Section.** `report` replaces the whole base section like any other section, and a `report` section without `sequenceDiagram` keeps the view on.
@@ -1342,6 +1343,39 @@ The override applies only when the run itself checks the comment again: its auth
 | `comments-capped` | The pull request has over 1,000 comments, so no override is applied. |
 | `bad-commit`, `stale-head` | The commit is not 12 to 40 hexadecimal characters, or is not the head any more. |
 | `edited`, `no-confirmation`, `fork`, `cleared` | The comment was edited, was not confirmed, comes from a fork, or was cleared. |
+
+## Change type
+
+The change type names the kind of change in a word or two, and for a bug fix how serious the issue was. `report.md` carries it as a folded line near the top, right after the merge risk line, and the pull request comment carries it with the rest of `report.md`. For example:
+
+> **Change type: Bug fix** · severity of the issue fixed: High
+
+Unfold it to see the signals that gave the type and the AI reading.
+
+- **Signals.** Three fixed rules. The title: a type prefix at its start (a conventional-commit prefix: a short word and a colon, such as `fix:`, `feat(api):` or `docs!:`), or git's own `Revert "…"` title. The linked issues: the labels of the issues that the pull request closes and that the run read, such as `bug`, `enhancement`, `type: documentation`, `type:bug` or `🐛 bug` (case, a `type:` or `kind/` prefix, and emoji or symbols around the word do not matter). The files: a change of only documentation, only tests or only CI definitions.
+- **Files confirm.** The files give the type only when the title and the labels give none. Otherwise they only confirm, so `fix(docs): typo` that changes only `README.md` is `Bug fix`, and `chore(ci): bump` that changes only workflow files is `Chore`.
+- **CI definitions.** Files under `.github/workflows/`, `.github/actions/`, `.circleci/`, `.buildkite/`, `.gitlab/ci/` or `.azure-pipelines/`, and pipeline files such as `.gitlab-ci.yml`, `azure-pipelines.yml`, `Jenkinsfile`, `bitbucket-pipelines.yml`, `.travis.yml`, `appveyor.yml` and `.drone.yml`. Deployment files (Helm `charts/`, `k8s/`, `deploy/`, `docker-compose`) and package manifests such as `package.json` are not CI.
+- **Types.** `Bug fix`, `Feature`, `Performance`, `Refactor`, `Documentation`, `Tests`, `Build or CI`, `Chore`, `Style` and `Revert`.
+- **Not sure.** When nothing gives a type, or the title and the labels give different types, the type is `not sure`, and the folded block says why. EIP never guesses.
+- **Severity of the issue fixed.** For a bug fix only, from the labels of the linked issues, with one mapping. Severity labels decide; priority labels count only when no severity label is present. One level gives the severity, labels that disagree give `not sure`, no such label gives `not stated`, and a run that did not look up the linked issues gives `not checked`.
+
+  | Label | Examples | Critical | High | Medium | Low |
+  |-------|----------|----------|------|--------|-----|
+  | Severity number | `sev1`, `s2`, `severity: 3`, `sev-4` | 0, 1 | 2 | 3 | 4 |
+  | Priority number | `p1`, `priority: 1`, `prio-2` | 0 | 1 | 2 | 3, 4 |
+  | Word, alone or after `severity`, `sev`, `priority` or `prio` | `critical`, `severity: high`, `priority/low` | `critical`, `blocker`, `urgent` | `high`, `major` | `medium`, `moderate`, `normal` | `low`, `minor`, `trivial` |
+
+  So `p1` and `priority: 1` are both `High`, and `sev1` is `Critical`, as incident severity scales count.
+- **Linked issues.** The labels are read only when the run looks up the linked issues, which it does when the [linked issue state](#linked-issue-state) rule or the [scope check](#changes-in-scope) with linked issues is on. Otherwise the title and the files decide, and the severity of a bug fix is `not checked`.
+- **AI reading.** The line says "AI reading: not checked". With AI review off it says that AI review is off; with it on, it says that the AI review does not read the change type. An AI reading is planned.
+- **Display only.** The line holds fixed words only, never the title, a label or a file name. It adds no finding and never changes the gate.
+- **Switch.** On by default. `false` leaves the line out. A value that is not a boolean is an Info `EIP-Config` finding and the line stays on.
+
+```yaml
+report:
+  changeType:
+    enabled: false   # default true
+```
 
 ## Merge risk
 

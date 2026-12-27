@@ -32,8 +32,8 @@ public static class CallViewMermaid
     public const int MaxMessages = 20;
 
     /// <summary>
-    /// The fewest steps (arrows between two lifelines) a diagram needs to be shown. A view of one or two calls says no more than the walkthrough table, so
-    /// <see cref="AppendSection"/> leaves it out.
+    /// The fewest steps (arrows, a call to itself included) a diagram needs to be shown. A view of one or two calls says no more than the walkthrough table, so
+    /// <see cref="AppendSection"/> leaves it out; with the walkthrough off, nothing replaces it.
     /// </summary>
     public const int MinSteps = 3;
 

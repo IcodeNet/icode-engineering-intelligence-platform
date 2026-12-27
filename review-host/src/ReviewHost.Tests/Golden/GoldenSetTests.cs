@@ -201,6 +201,27 @@ public class GoldenSetTests : IDisposable
     }
 
     [Fact]
+    public void EachGoldenCaseWithAnExpectedChangeType_MatchesIt()
+    {
+        // A case with expected_change_type.md must produce exactly that change type line of report.md (an empty file: no line).
+        var checkedCases = 0;
+        var failures = new List<string>();
+        foreach (var name in GoldenTestRunner.DiscoverCaseNames())
+        {
+            if (GoldenTestRunner.LoadExpectedChangeType(name) is not { } expected)
+                continue;
+            var loaded = GoldenTestRunner.LoadCase(name) ?? throw new InvalidOperationException($"{name} is missing");
+            var actual = GoldenTestRunner.NormaliseSnapshot(GoldenCaseEngine.Run(loaded.Input, _tempFiles).ChangeType);
+            checkedCases++;
+            if (actual != expected)
+                failures.Add($"{name}: change type differs.\n--- expected\n{expected}--- actual\n{actual}");
+        }
+
+        Assert.True(checkedCases >= 2, $"Only {checkedCases} golden case(s) carry an expected change type.");
+        Assert.False(failures.Count > 0, "Golden change type mismatches:\n" + string.Join("\n", failures));
+    }
+
+    [Fact]
     public void EachGoldenCaseWithExpectedPreMergeChecks_MatchesThem()
     {
         // A case with expected_pre_merge_checks.md must produce exactly that "Pre-merge checks" block of report.md (an empty file: no block).

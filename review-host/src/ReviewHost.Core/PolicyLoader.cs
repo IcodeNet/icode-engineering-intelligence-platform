@@ -214,7 +214,7 @@ public static class PolicyLoader
     private static readonly (string Name, bool Default)[] ReportBooleanSwitches =
     [
         ("reviewEffort", true), ("walkthrough", true), ("relatedPullRequests", true), ("preMergeChecks", true), ("checkRuns", false),
-        ("mergeRisk", true), ("securitySurface", true), ("reviewDetails", true), ("agentPrompt", true), ("sinceLastReview", true)
+        ("mergeRisk", true), ("securitySurface", true), ("changeType", true), ("reviewDetails", true), ("agentPrompt", true), ("sinceLastReview", true)
     ];
 
     /// <summary>
@@ -2041,6 +2041,20 @@ public static class PolicyLoader
         if (report == null || AsMap(report, "securitySurface") is not { } surface)
             return new ReportSecuritySurfaceConfig();
         return new ReportSecuritySurfaceConfig { Enabled = GetBool(surface, "enabled", true) };
+    }
+
+    /// <summary>
+    /// Reads <c>report.changeType.enabled</c>: whether <c>report.md</c> carries the change type line. On when the file, section or key is missing; off only
+    /// for a recognised false spelling, so an unrecognised value (which the boolean warnings report) keeps the default.
+    /// </summary>
+    public static ReportChangeTypeConfig LoadReportChangeType(string policyPath)
+    {
+        if (string.IsNullOrEmpty(policyPath) || !File.Exists(policyPath))
+            return new ReportChangeTypeConfig();
+        var report = GetSection(DeserializeRoot(policyPath), "report");
+        if (report == null || AsMap(report, "changeType") is not { } changeType)
+            return new ReportChangeTypeConfig();
+        return new ReportChangeTypeConfig { Enabled = GetBool(changeType, "enabled", true) };
     }
 
     /// <summary>

@@ -72,6 +72,8 @@
 | `case-57-out-of-scope-files-with-issue-areas` | PrHygiene, pre-merge checks | The scope check (`prHygiene.scope`, `mode: error`) with the areas `web`, `api` and `docs`: the description's Scope section declares `web`, and a recorded issue body (`linkedIssues`) declares `api` and `payments`. The files under `src/web` and `src/api` and `README.md` are in scope; `src/billing/invoice.ts` matches no declared area, so it is one `PrHygiene-OutOfScope` finding on that file, and `payments`, which is not an area of the policy, is one `PrHygiene-ScopeUnknownArea` finding. The Pre-merge checks row (`expected_pre_merge_checks.md`) fails and the Minor gate fails. |
 | `case-61-security-surface-signals` | ActionPinning, security surface | A change that edits CODEOWNERS, adds a release workflow granting `contents: write` with an action named by a tag, and adds a network call under `src/auth` gives the security surface High with five signals, High ones first; a commented-out call does not count (`expected_security_surface.md`). |
 | `case-62-security-surface-off-by-policy` | ActionPinning, security surface | The change of case 61 with `report.securitySurface.enabled: false` writes no security surface section (an empty `expected_security_surface.md`). |
+| `case-63-change-type-bug-fix-with-severity` | PrRisk, change type | The change type line of `report.md` (`expected_change_type.md`): the title prefix `fix(totals):` and the label `bug` of a recorded issue agree on `Bug fix`, and its label `severity: high` gives the severity of the issue fixed; AI review is off, so the AI reading is not checked. |
+| `case-64-change-type-off-by-policy` | PrRisk, change type | The change of case 63 with `report.changeType.enabled: false`: no line (an empty `expected_change_type.md`). |
 
 ## Case format
 
@@ -94,7 +96,7 @@ Each case is a folder under `Cases/` with two files, and an optional third.
 | `pullRequestNumber`, `repository` | no | The number of the pull request under review, which the related pull requests leave out, and the `owner/name` slug their links point to. |
 | `gitHistory` | no | Base-branch commits, oldest first: `daysAgo` (before the fixed reference time of the engine), `subject`, optional `body`, `files` and `merge` (the files change on a side branch merged with `--no-ff`). The engine builds them into a new git repository and lists the related pull requests with its tip as the base commit. |
 | `decisions` | no | Content of the baseline decisions file (`docs/baseline-decisions.md`). The engine computes the fingerprints, writes the file outside the repository root and applies it as the host does, with the engine's fixed reference date for `expires`; its notes are Info `EIP-Config` findings and dismissed findings count towards `expectSuppressed`. |
-| `linkedIssues` | no | Recorded issues that the pull request closes, each with the `reference` (`#12`) and the issue `body` as GitHub returned it. The engine keeps only the text under the body's `### Affected areas` heading, as the host does, so the scope check reads the same text as in a run. Each is open, is not a pull request and has no labels. |
+| `linkedIssues` | no | Recorded issues that the pull request closes, each with the `reference` (`#12`) and the issue `body` as GitHub returned it. The engine keeps only the text under the body's `### Affected areas` heading, as the host does, so the scope check reads the same text as in a run, and an optional `labels` list of label names, which the change type reads. Each is open and is not a pull request. |
 | `policySource` | no | The policy source the decisions file is read under: `base` (default) or `head`, which ignores the file with a note. |
 
 **`expected_call_view.md`** (optional): the call view section of `report.md` that the case must produce, followed by its `Report.CallView` analysis limit lines, as the report lists them. An empty file means no call view and no limit. A case without the file does not check the call view. The bootstrap tool rewrites the file only when it exists.
@@ -106,6 +108,8 @@ Each case is a folder under `Cases/` with two files, and an optional third.
 **`expected_review_details.md`** (optional): the "Review details" block of `report.md` that the case must produce; an empty file means no block. The engine fixes the commits (`1111111…` and `2222222…`), the EIP version (`0.0.0-dev`) and the run id (`1001`); the rest comes from the case and its policy. A case without the file does not check it.
 
 **`expected_pre_merge_checks.md`** (optional): the "Pre-merge checks" block of `report.md` that the case must produce; an empty file means no block. The PrHygiene plugin counts as run with `success` when the case names it in `skills`. A case without the file does not check it.
+
+**`expected_change_type.md`** (optional): the change type line of `report.md` that the case must produce from its title, recorded issues and changed files, with AI review off; an empty file means no line. A case without the file does not check it.
 
 **`expected_agent_prompt.md`** (optional): the "Prompt for AI agents" block of `report.md` that the case must produce from all its findings (suppressed ones included, which the block leaves out), with every text redacted with the policy's secret patterns; an empty file means no block. A case without the file does not check it.
 
