@@ -88,7 +88,7 @@ public sealed class HotspotChurnAnalyzer : IBudgetedDimensionAnalyzer
             Summary = (string.IsNullOrEmpty(hotspotFile)
                 ? $"Max file churn: {maxChurn} commits in {RecentDays} days."
                 : $"Max file churn: {hotspotFile} ({maxChurn} commits in {RecentDays} days).") + churn.Note +
-                (skippedFiles > 0 ? $" {skippedFiles} changed file(s) skipped as documentation, config or binary." : ""),
+                ChangedFileClassifier.SkippedFilesNote(skippedFiles),
             Findings = findings
         };
     }

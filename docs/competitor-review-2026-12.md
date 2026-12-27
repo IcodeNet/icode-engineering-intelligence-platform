@@ -255,23 +255,27 @@ The owner asked on 27 December 2026 that EIP be at least as useful as CodeRabbit
 - **What it is.** Tick boxes or commands that fix eligible findings, generate tests or add docstrings, as a separate pull request.
 - **Who has it.** CodeRabbit Finishing Touches [R5].
 - **How it fits.** Only within [Auto-fix eligibility](wiki/Auto-fix-eligibility.md), with tests run in an isolated copy and no automatic merge; needs a design note first.
+- **Design note.** [Finishing touches](design/finishing-touches.md).
 
 ### 25. Self-checking AI findings (L)
 
 - **What it is.** Before posting an AI finding, EIP runs a read-only check in the checkout (a search, a test or a type check) to confirm it, and drops what it cannot confirm.
 - **How it fits.** Behind the AI switch, with a time and command allow-list; needs a design note.
+- **Design note.** [Self-checking AI findings](design/ai-self-check.md).
 
 ### 26. An explain page for a pull request (L)
 
 - **What it is.** A page that walks a reviewer through the change in a suggested order, with the findings beside the code.
 - **Who has it.** CodeRabbit Explain [R3].
 - **How it fits.** A static HTML artefact built from the walkthrough, the review order (feature 11) and the findings, so it works with no hosted service.
+- **Design note.** [An explain page for a pull request](design/explain-page.md).
 
 ### 27. Generated tests run in a sandbox (L)
 
 - **What it is.** Test scenarios written from the change and run against the pull request's code, with the results posted.
 - **Who has it.** CodeRabbit Verify, in beta [R4].
 - **How it fits.** Needs the buyer's own test environment and AI. It comes after features 24 and 25, which it builds on.
+- **Design note.** [Generated tests run in a sandbox](design/generated-tests-sandbox.md).
 
 ---
 
