@@ -7,7 +7,8 @@ namespace ReviewHost.Core;
 /// </summary>
 /// <param name="Type">A name of <see cref="ChangeTypeNames"/>, or <see cref="ChangeTypeNames.NotSure"/> when no signal gives a type or the signals disagree.</param>
 /// <param name="Severity">For a bug fix, the severity of the issue fixed (<c>Critical</c>, <c>High</c>, <c>Medium</c> or <c>Low</c>), <see cref="ChangeTypeNames.NotStated"/>
-/// when no linked issue label gives one, or <see cref="ChangeTypeNames.NotSure"/> when the labels disagree; null for any other type.</param>
+/// when no linked issue label gives one, <see cref="ChangeTypeNames.NotSure"/> when the labels disagree, or <see cref="ChangeTypeNames.NotChecked"/> when the
+/// run did not look up the linked issues; null for any other type.</param>
 /// <param name="Signals">One fixed sentence per signal read, in the order title, linked issues, files.</param>
 /// <param name="AiReading">The line about the AI reading.</param>
 public sealed record ChangeTypeSummary(string Type, string? Severity, IReadOnlyList<string> Signals, string AiReading);
@@ -27,6 +28,9 @@ public static class ChangeTypeNames
     public const string Revert = "Revert";
     public const string NotSure = "not sure";
     public const string NotStated = "not stated";
+
+    /// <summary>The severity of a bug fix when the run did not look up the linked issues, so no label was read.</summary>
+    public const string NotChecked = "not checked";
 
     /// <summary>The AI reading when AI review is off.</summary>
     public const string AiOff = "AI reading: not checked (AI review is off).";
@@ -58,13 +62,13 @@ public static class ChangeTypeMarkdown
         lines.Add($"<summary>{Line(change)}</summary>");
         lines.Add("");
         if (change.Signals.Count == 0)
-            lines.Add("- No signal: the title has no conventional-commit prefix, no linked issue label names a type, and the files are not only documentation, tests or CI.");
+            lines.Add("- No signal: the title has no type prefix such as `fix:` or `feat:`, no linked issue label names a type, and the files are not only documentation, tests or CI.");
         foreach (var signal in change.Signals)
             lines.Add($"- {signal}");
         lines.Add("");
         lines.Add(change.AiReading);
         lines.Add("");
-        lines.Add("The type comes from fixed rules (the title prefix, linked issue labels and the files changed), not AI. It is for information only: it never adds a finding or affects the gate.");
+        lines.Add("The type comes from fixed rules, not AI: the title's type prefix (a conventional-commit prefix, such as `fix:` or `feat:`), the labels of the linked issues, and the files changed. It is for information only: it never adds a finding or affects the gate.");
         lines.Add("");
         lines.Add("</details>");
         lines.Add(EndMarker);

@@ -46,7 +46,7 @@ public class ChangeTypeTests : IDisposable
         var change = ChangeTypeBuilder.Build(title, null, SourceFiles, aiOn: false);
 
         Assert.Equal(expected, change.Type);
-        Assert.Equal($"The title prefix says {expected}.", Assert.Single(change.Signals));
+        Assert.Equal($"The title prefix says \"{expected}\".", Assert.Single(change.Signals));
     }
 
     [Theory]
@@ -69,7 +69,7 @@ public class ChangeTypeTests : IDisposable
         var change = ChangeTypeBuilder.Build("Export orders", Issues(["Type: Feature-Request"]), SourceFiles, aiOn: false);
 
         Assert.Equal(ChangeTypeNames.Feature, change.Type);
-        Assert.Equal("A linked issue label says Feature.", Assert.Single(change.Signals));
+        Assert.Equal("A linked issue label says \"Feature\".", Assert.Single(change.Signals));
     }
 
     [Fact]
@@ -112,7 +112,7 @@ public class ChangeTypeTests : IDisposable
         var change = ChangeTypeBuilder.Build("fix: round totals", Issues(["bug"]), SourceFiles, aiOn: false);
 
         Assert.Equal(ChangeTypeNames.BugFix, change.Type);
-        Assert.Equal(["The title prefix says Bug fix.", "A linked issue label says Bug fix."], change.Signals);
+        Assert.Equal(["The title prefix says \"Bug fix\".", "A linked issue label says \"Bug fix\"."], change.Signals);
     }
 
     [Fact]
@@ -122,15 +122,23 @@ public class ChangeTypeTests : IDisposable
 
         Assert.Equal(ChangeTypeNames.NotSure, change.Type);
         Assert.Null(change.Severity);
-        Assert.Equal("The signals disagree, so the type is not sure.", change.Signals[^1]);
+        Assert.Equal("The title and the labels disagree, so the type is not sure.", change.Signals[^1]);
     }
 
     [Theory]
     [InlineData("severity: high", "High")]
     [InlineData("Severity/Critical", "Critical")]
     [InlineData("sev1", "Critical")]
+    [InlineData("S1", "Critical")]
+    [InlineData("severity: 1", "Critical")]
+    [InlineData("sev-2", "High")]
+    [InlineData("critical", "Critical")]
+    [InlineData("high", "High")]
     [InlineData("P2", "Medium")]
     [InlineData("priority-low", "Low")]
+    [InlineData("p1", "High")]
+    [InlineData("priority: 1", "High")]
+    [InlineData("p0", "Critical")]
     public void BugFix_ReadsTheSeverityFromTheLabels(string label, string expected)
     {
         var change = ChangeTypeBuilder.Build("fix: round totals", Issues(["bug", label]), SourceFiles, aiOn: false);
@@ -141,8 +149,88 @@ public class ChangeTypeTests : IDisposable
     [Fact]
     public void BugFix_WithNoSeverityLabel_IsNotStated_AndLabelsThatDisagree_AreNotSure()
     {
-        Assert.Equal(ChangeTypeNames.NotStated, ChangeTypeBuilder.Build("fix: round totals", null, SourceFiles, aiOn: false).Severity);
+        Assert.Equal(ChangeTypeNames.NotStated, ChangeTypeBuilder.Build("fix: round totals", Issues(["bug"]), SourceFiles, aiOn: false).Severity);
         Assert.Equal(ChangeTypeNames.NotSure, ChangeTypeBuilder.Build("fix: round totals", Issues(["severity: high"], ["severity: low"]), SourceFiles, aiOn: false).Severity);
+    }
+
+    [Fact]
+    public void PriorityOne_AndP1_AreTheSameLevel_AndASeverityLabelWinsOverAPriorityLabel()
+    {
+        Assert.Equal(ChangeTypeBuilder.PriorityOf("p1"), ChangeTypeBuilder.PriorityOf(ChangeTypeBuilder.NormaliseLabel("priority: 1")));
+        Assert.Equal("High", ChangeTypeBuilder.Severity(["p1"]));
+        Assert.Equal("High", ChangeTypeBuilder.Severity(["priority: 1"]));
+        Assert.Equal("Critical", ChangeTypeBuilder.Severity(["sev1", "p3"]));
+        Assert.Equal(ChangeTypeNames.NotSure, ChangeTypeBuilder.Severity(["p1", "p3"]));
+        Assert.Null(ChangeTypeBuilder.SeverityOf("bug"));
+        Assert.Null(ChangeTypeBuilder.PriorityOf("perf"));
+    }
+
+    [Fact]
+    public void BugFix_WhenTheLinkedIssueLookupDidNotRun_IsNotChecked()
+    {
+        Assert.Equal(ChangeTypeNames.NotChecked, ChangeTypeBuilder.Build("fix: round totals", null, SourceFiles, aiOn: false).Severity);
+    }
+
+    [Theory]
+    [InlineData("fix(docs): typo in the guide", new[] { "README.md" }, ChangeTypeNames.BugFix)]
+    [InlineData("chore(ci): bump the runner", new[] { ".github/workflows/build.yml" }, ChangeTypeNames.Chore)]
+    [InlineData("docs: rewrite the guide", new[] { "docs/guide.md" }, ChangeTypeNames.Documentation)]
+    public void AFilesOnlySignal_ConfirmsTheTitle_AndNeverMakesItNotSure(string title, string[] files, string expected)
+    {
+        var change = ChangeTypeBuilder.Build(title, null, files, aiOn: false);
+
+        Assert.Equal(expected, change.Type);
+        Assert.Equal(2, change.Signals.Count);
+    }
+
+    [Theory]
+    [InlineData("charts/orders/values.yaml")]
+    [InlineData("k8s/deployment.yaml")]
+    [InlineData("deploy/orders.yml")]
+    [InlineData("docker-compose.yml")]
+    [InlineData("package.json")]
+    [InlineData("src/acme-orders-web/acme-orders-web.csproj")]
+    public void DeploymentAndPackageFiles_AreNotCi(string path)
+    {
+        Assert.False(ChangeTypeBuilder.IsCiFile(path));
+        Assert.NotEqual(ChangeTypeNames.BuildOrCi, ChangeTypeBuilder.Build(null, null, [path], aiOn: false).Type);
+    }
+
+    [Theory]
+    [InlineData(".github/workflows/build.yml")]
+    [InlineData(".github/actions/setup/action.yml")]
+    [InlineData(".gitlab-ci.yml")]
+    [InlineData("azure-pipelines.yml")]
+    [InlineData("Jenkinsfile")]
+    [InlineData(".circleci/config.yml")]
+    public void PipelineFiles_AreCi(string path) => Assert.True(ChangeTypeBuilder.IsCiFile(path));
+
+    [Fact]
+    public void APackageJsonOnlyChange_IsNotBuildOrCi_AndGivesNoFilesSentence()
+    {
+        var change = ChangeTypeBuilder.Build(null, null, ["package.json"], aiOn: false);
+        Assert.Equal(ChangeTypeNames.NotSure, change.Type);
+        Assert.DoesNotContain("Every changed file is a CI definition.", change.Signals);
+    }
+
+    [Theory]
+    [InlineData("Revert \"feat: export orders\"")]
+    [InlineData("revert: undo the export")]
+    public void ARevertTitle_IsRevert(string title) => Assert.Equal(ChangeTypeNames.Revert, ChangeTypeBuilder.TitleType(title));
+
+    [Theory]
+    [InlineData("type:bug", "bug")]
+    [InlineData("Type: Bug", "bug")]
+    [InlineData("kind/feature", "feature")]
+    [InlineData("🐛 bug", "bug")]
+    [InlineData("✨ Feature-Request", "feature request")]
+    [InlineData(":bug:", "bug")]
+    public void Labels_AreNormalised(string label, string expected) => Assert.Equal(expected, ChangeTypeBuilder.NormaliseLabel(label));
+
+    [Fact]
+    public void AnEmojiLabel_GivesItsType()
+    {
+        Assert.Equal(ChangeTypeNames.BugFix, ChangeTypeBuilder.Build("Round totals", Issues(["🐛 bug", "type:bug"]), SourceFiles, aiOn: false).Type);
     }
 
     [Fact]
@@ -167,7 +255,7 @@ public class ChangeTypeTests : IDisposable
 
         Assert.Equal(ChangeTypeMarkdown.StartMarker, lines[0]);
         Assert.Equal("<summary><strong>Change type: Bug fix</strong> · severity of the issue fixed: High</summary>", lines[2]);
-        Assert.Contains("- A linked issue label says Bug fix.", lines);
+        Assert.Contains("- A linked issue label says \"Bug fix\".", lines);
         Assert.Contains(ChangeTypeNames.AiOff, lines);
         Assert.Equal(ChangeTypeMarkdown.EndMarker, lines[^2]);
         Assert.Equal("", lines[^1]);
