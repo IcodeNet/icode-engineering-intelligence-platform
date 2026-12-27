@@ -605,7 +605,7 @@ report:
 
 ## Walkthrough
 
-`report.md` carries a "Walkthrough" table of the changed files by area, and the sticky comment shows it after the findings table. It is built from the file list and the diff, not by AI, adds no finding and never affects the gate, so it is on by default.
+`report.md` carries a "Walkthrough" table of the changed files by area, and the sticky comment shows it after the findings table. It is built from the file list and the diff, not by AI, measured from the merge base of the base and head commits (as `git diff base...head` and GitHub's own file list are), so a branch that is behind its base shows only its own changes, adds no finding and never affects the gate, so it is on by default.
 
 ```yaml
 report:
