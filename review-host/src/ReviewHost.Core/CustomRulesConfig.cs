@@ -74,24 +74,17 @@ public sealed record CustomRule
     /// <summary>The finding rule: <c>Custom-&lt;id&gt;</c>, so a custom rule cannot collide with a built-in rule or <c>EIP-Config</c>.</summary>
     public string RuleName => $"Custom-{Id}";
 
-    /// <summary>True when <paramref name="path"/> (repository-relative, forward slashes) is in the rule's scope.</summary>
+    /// <summary>
+    /// True when <paramref name="path"/> (repository-relative, forward slashes) is in the rule's scope. For a name that is not valid UTF-8, an
+    /// <c>include</c> glob applies when it matches either reading of the name and an <c>exclude</c> glob only when it matches both
+    /// (<see cref="CustomRuleGlob.MatchesGitPath"/>, <see cref="CustomRuleGlob.MatchesEveryReading"/>), so a rule never skips a file it would check otherwise.
+    /// </summary>
     public bool AppliesTo(string path)
     {
-        if (Include.Count > 0 && !Include.Any(g => GlobMatches(g, path)))
+        var shown = GitQuotedPath.DisplayForm(path);
+        if (Include.Count > 0 && !Include.Any(g => CustomRuleGlob.IsMatch(g, path) || CustomRuleGlob.IsMatch(g, shown)))
             return false;
-        return !Exclude.Any(g => GlobMatches(g, path));
-    }
-
-    private static bool GlobMatches(Regex glob, string path)
-    {
-        try
-        {
-            return glob.IsMatch(path);
-        }
-        catch (RegexMatchTimeoutException)
-        {
-            return false;
-        }
+        return !Exclude.Any(g => CustomRuleGlob.IsMatch(g, path) && CustomRuleGlob.IsMatch(g, shown));
     }
 }
 
@@ -139,11 +132,33 @@ public static class CustomRuleGlob
 
     /// <summary>
     /// True when <paramref name="glob"/> matches the whole <paramref name="path"/> as git writes it: only <c>/</c> separates folders, so a backslash is
-    /// part of a name. A glob that exceeds its timeout does not match.
+    /// part of a name. A glob that exceeds its timeout does not match. A name kept as git wrote it because it is not valid UTF-8 (<see cref="GitQuotedPath.IsLossy"/>)
+    /// matches when either of its readings does: the name as written or the form it reads as text (<see cref="GitQuotedPath.DisplayForm"/>), so
+    /// <c>src/**</c> selects <c>"src/bad\377.js"</c>. Use it where a match selects a file for more checking; where a match hides or removes a file, use
+    /// <see cref="MatchesEveryReading"/>.
     /// </summary>
     public static bool MatchesGitPath(string glob, string path)
     {
-        var regex = Cache.Count > 256 ? Build(glob, true) : Cache.GetOrAdd(glob, g => Build(g, true));
+        var regex = RegexFor(glob);
+        return IsMatch(regex, path) || (GitQuotedPath.DisplayForm(path) is var shown && !ReferenceEquals(shown, path) && IsMatch(regex, shown));
+    }
+
+    /// <summary>
+    /// True when <paramref name="glob"/> matches every reading of <paramref name="path"/> (<see cref="MatchesGitPath"/>): for a name that is not valid
+    /// UTF-8, both the name as written and the form it reads as text. Excludes and suppressions match this way, so a file is never hidden by a glob
+    /// that matches only one reading: such a name is one that a different file could also be read as.
+    /// </summary>
+    public static bool MatchesEveryReading(string glob, string path)
+    {
+        var regex = RegexFor(glob);
+        return IsMatch(regex, path) && (GitQuotedPath.DisplayForm(path) is var shown && (ReferenceEquals(shown, path) || IsMatch(regex, shown)));
+    }
+
+    private static Regex RegexFor(string glob) => Cache.Count > 256 ? Build(glob, true) : Cache.GetOrAdd(glob, g => Build(g, true));
+
+    // A glob that exceeds its timeout does not match.
+    internal static bool IsMatch(Regex regex, string path)
+    {
         try
         {
             return regex.IsMatch(path);

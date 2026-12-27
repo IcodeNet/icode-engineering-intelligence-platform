@@ -211,9 +211,11 @@ public sealed class AiInventorySkill : IReviewSkill
     /// </summary>
     internal static string? AssistantLocation(string path)
     {
-        if (string.Equals(path, RootMcpFile, StringComparison.Ordinal))
+        // A name that is not valid UTF-8 is read in the form it reads as text (GitQuotedPath.DisplayForm), so its folders and file name are visible.
+        var shown = GitQuotedPath.DisplayForm(path);
+        if (string.Equals(shown, RootMcpFile, StringComparison.Ordinal))
             return "";
-        return string.Equals(FileName(path), FolderMcpFile, StringComparison.Ordinal) ? AssistantFolder(path) : null;
+        return string.Equals(FileName(shown), FolderMcpFile, StringComparison.Ordinal) ? AssistantFolder(shown) : null;
     }
 
     private const string RootMcpFile = ".mcp.json";
@@ -349,9 +351,11 @@ public sealed class AiInventorySkill : IReviewSkill
         return names.Count > MaxNamesPerGroup ? $"{shown} and {names.Count - MaxNamesPerGroup} more" : shown;
     }
 
+    // The file name, of the form a name that is not valid UTF-8 reads as text (GitQuotedPath.DisplayForm).
     private static string FileName(string path)
     {
-        var slash = path.LastIndexOf('/');
-        return slash < 0 ? path : path[(slash + 1)..];
+        var shown = GitQuotedPath.DisplayForm(path);
+        var slash = shown.LastIndexOf('/');
+        return slash < 0 ? shown : shown[(slash + 1)..];
     }
 }

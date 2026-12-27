@@ -13,7 +13,7 @@ public sealed record SarifIngestResult(IReadOnlyList<Finding> Findings, IReadOnl
 /// they are regular files of at most <see cref="IngestLimits.MaxFileBytes"/> bytes reached through no symbolic link. Nothing here
 /// throws on bad input: a file that cannot be used becomes a note.
 /// </summary>
-public static class SarifIngest
+public static partial class SarifIngest
 {
     /// <summary>Where a result's location points.</summary>
     internal enum LocationKind
@@ -407,6 +407,7 @@ public static class SarifIngest
         SafeReadStatus.TooLarge => $"it is larger than {IngestLimits.MaxFileBytes / (1024 * 1024)} MB",
         SafeReadStatus.NotRegularFile => "it is not a regular file",
         SafeReadStatus.OutsideRepository => "it is outside the ingest directory",
+        SafeReadStatus.NameNotUtf8 => "its name is not valid UTF-8, the usual way of writing text as bytes, so opening it by that name could open a different file",
         _ => "it is missing or cannot be read"
     };
 
@@ -459,11 +460,11 @@ public static class SarifIngest
             return true;
         if (!lineSets.TryGetValue(file, out var set))
         {
-            set = added.UnderNameOrSlashForm(file) is { } lines
-                ? new HashSet<int>(lines.Select(l => l.Number))
-                : new HashSet<int>();
+            set = LineSet(file, added);
             lineSets[file] = set;
         }
+        if (set.Contains(AnyLine))
+            return true;
         return set.Contains(line.Value);
     }
 

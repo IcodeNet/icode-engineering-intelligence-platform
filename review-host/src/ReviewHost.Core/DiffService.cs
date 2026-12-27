@@ -49,14 +49,10 @@ public static class DiffService
     /// <summary>
     /// Returns list of changed file paths (<c>git diff --name-only -z base head</c>). The paths are NUL-separated, so git writes every path as it is,
     /// unquoted: a non-ASCII letter, a tab, a backslash and a trailing space stay part of the name, matching the decoded paths of <see cref="GetUnifiedDiff"/>.
+    /// A name that is not valid UTF-8 is written in git's quoted form (<see cref="GitOutputText.NameList"/>), the same text as its key in the diff.
     /// </summary>
-    public static IReadOnlyList<string> GetChangedFiles(string repoRoot, string baseSha, string headSha)
-    {
-        var output = RunGit(repoRoot, "-c", "core.quotepath=false", "diff", "--name-only", "-z", baseSha, headSha);
-        if (string.IsNullOrEmpty(output))
-            return Array.Empty<string>();
-        return output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
-    }
+    public static IReadOnlyList<string> GetChangedFiles(string repoRoot, string baseSha, string headSha) =>
+        GitOutputText.NameList(RunGit(repoRoot, "-c", "core.quotepath=false", "diff", "--name-only", "-z", baseSha, headSha));
 
     /// <summary>
     /// Filter paths to those under size limit and not binary (by extension). A file over the size limit is recorded in <paramref name="limits"/>
@@ -94,10 +90,14 @@ public static class DiffService
         return new ReviewFileFilter(kept, skipped);
     }
 
+    // A name that is not valid UTF-8 (GitQuotedPath.IsLossy) is kept without a look at the checkout: its bytes are not this text, and no check opens it.
+    // It ends with a quote, so it is never left out as binary: leaving it out would hide it, and its extension as text could be another file's.
     private static ReviewSkipReason? SkipReason(string repoRoot, string path, long maxBytes)
     {
         if (IsBinaryPath(path))
             return ReviewSkipReason.Binary;
+        if (GitQuotedPath.IsLossy(path))
+            return null;
         try
         {
             var fullPath = Path.Combine(repoRoot, path.Replace('/', Path.DirectorySeparatorChar));
@@ -113,19 +113,21 @@ public static class DiffService
 
     /// <summary>
     /// Returns the unified diff (<c>git diff base head</c>) in a fixed shape: no colour, no external diff or text conversion drivers,
-    /// <c>a/</c> and <c>b/</c> path prefixes whatever the runner's git configuration says, and unquoted non-ASCII paths.
+    /// <c>a/</c> and <c>b/</c> path prefixes whatever the runner's git configuration says, and unquoted non-ASCII paths. The output is read as bytes
+    /// (<see cref="GitOutputText.Diff"/>), so a name that is not valid UTF-8 is written in git's quoted form and never reads as another file's name.
     /// </summary>
     public static string? GetUnifiedDiff(string repoRoot, string baseSha, string headSha)
     {
-        var output = RunGit(repoRoot, "-c", "core.quotepath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv",
-            "--src-prefix=a/", "--dst-prefix=b/", baseSha, headSha);
+        var output = GitOutputText.Diff(RunGit(repoRoot, "-c", "core.quotepath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv",
+            "--src-prefix=a/", "--dst-prefix=b/", baseSha, headSha));
         return string.IsNullOrWhiteSpace(output) ? null : output;
     }
 
-    private static string RunGit(string repoRoot, params string[] args)
+    // The bytes git writes to standard output, or none when git fails. They are not decoded here: a file name in them may not be valid UTF-8.
+    private static byte[] RunGit(string repoRoot, params string[] args)
     {
         if (!Directory.Exists(Path.Combine(repoRoot, ".git")))
-            return string.Empty;
+            return [];
 
         try
         {
@@ -135,8 +137,6 @@ public static class DiffService
                 WorkingDirectory = repoRoot,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
-                // git writes paths and diff text as UTF-8; read them as UTF-8 whatever the console code page is.
-                StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8,
                 UseShellExecute = false,
                 CreateNoWindow = true
@@ -146,17 +146,18 @@ public static class DiffService
 
             using var process = Process.Start(psi);
             if (process == null)
-                return string.Empty;
+                return [];
 
-            var stdout = process.StandardOutput.ReadToEnd();
+            using var stdout = new MemoryStream();
+            process.StandardOutput.BaseStream.CopyTo(stdout);
             var stderr = process.StandardError.ReadToEnd();
             process.WaitForExit(TimeSpan.FromSeconds(30));
 
-            return process.ExitCode == 0 ? stdout : string.Empty;
+            return process.ExitCode == 0 ? stdout.ToArray() : [];
         }
         catch
         {
-            return string.Empty;
+            return [];
         }
     }
 }

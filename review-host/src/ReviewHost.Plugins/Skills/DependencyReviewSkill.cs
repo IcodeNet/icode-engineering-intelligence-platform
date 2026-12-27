@@ -549,6 +549,7 @@ public sealed class DependencyReviewSkill : IReviewSkill
     {
         SafeReadStatus.TooLarge => $"over the {MaxLockfileBytes / (1024 * 1024)} MiB size cap",
         SafeReadStatus.OutsideRepository => "outside the repository",
+        SafeReadStatus.NameNotUtf8 => "its name is not valid UTF-8, the usual way of writing text as bytes, so opening it by that name could open a different file",
         _ => "not a regular file, or a symbolic link",
     };
 

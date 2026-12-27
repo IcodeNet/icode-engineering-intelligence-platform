@@ -199,4 +199,27 @@ public class TestExpectationSkillTests : IDisposable
         Assert.Equal(TestExpectationConfig.DefaultTestFileNameRegexes, new TestExpectationConfig().EffectiveTestFileNameRegexes);
         Assert.Equal(new[] { "x" }, new TestExpectationConfig { TestFileNameRegexes = new[] { "x" } }.EffectiveTestFileNameRegexes.ToArray());
     }
+
+    // A changed name that is not valid UTF-8 is keyed as git quotes it, so it starts and ends with a quote. The plugin matches watch and test paths
+    // against the form it reads as text, so such a test file counts as a test change and such a source file is watched.
+    [Theory]
+    [InlineData(new[] { "src/app.py", "\"tests/test_\\377.py\"" }, false)]
+    [InlineData(new[] { "\"src/bad\\377.py\"" }, true)]
+    public void ANameThatIsNotValidUtf8_IsMatchedAsItReadsAsText(string[] changed, bool missingTest)
+    {
+        var policy = Path.Combine(Path.GetTempPath(), $"eip-testexp-{Guid.NewGuid():N}.yml");
+        File.WriteAllText(policy, "testExpectation:\n  enabled: true\n  watchPathPrefixes: [src]\n  testPathPrefixes: [tests]\n  testFileNameRegexes: [\"^test_.*\\\\.py$\"]\n");
+        try
+        {
+            var context = new ReviewContext { RepoRoot = "/tmp", PolicyPath = policy, ChangedFiles = changed };
+
+            var findings = new ReviewHost.Plugins.TestExpectationPlugin().Run(context);
+
+            Assert.Equal(missingTest, findings.Any(f => f.Id == "TestExpectation-MissingTest"));
+        }
+        finally
+        {
+            File.Delete(policy);
+        }
+    }
 }

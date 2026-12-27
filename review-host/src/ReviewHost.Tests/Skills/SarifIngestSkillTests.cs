@@ -870,4 +870,24 @@ public class SarifIngestSkillTests : IDisposable
 
         Assert.Equal("src/x.js", finding.File);
     }
+
+    // A changed name that is not valid UTF-8, as the host keys it, and as a scanner writes it: with U+FFFD, the replacement character, in place of the bad byte.
+    private const string LossyKey = "\"src/bad\\377.js\"";
+
+    [Theory]
+    [InlineData("changed", "src/bad\uFFFD.js")]
+    [InlineData("lines", "src/bad\uFFFD.js")]
+    [InlineData("lines", "src/bad%EF%BF%BD.js")]
+    public void AResultOnANameThatIsNotValidUtf8_WrittenAsText_IsKept_UnderTheChangedName(string scope, string uri)
+    {
+        _ws.WriteIngest("secrets.sarif", Sarif(Result("aws-access-key", "error", uri, 2)));
+        var diff = string.Join('\n', $"diff --git \"a/src/bad\\377.js\" \"b/src/bad\\377.js\"", "new file mode 100644", "--- /dev/null",
+            "+++ \"b/src/bad\\377.js\"", "@@ -0,0 +1,2 @@", "+const a = 1;", "+const key = process.env.KEY;") + "\n";
+
+        var findings = Run($"ingest:\n  - name: secrets\n    path: secrets.sarif\n    secrets: true\n    scope: {scope}\n", [LossyKey], diff);
+
+        var finding = Assert.Single(Ingested(findings));
+        Assert.Equal(LossyKey, finding.File);
+        Assert.Equal(2, finding.Line);
+    }
 }

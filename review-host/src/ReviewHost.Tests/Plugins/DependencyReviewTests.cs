@@ -1446,4 +1446,19 @@ public class DependencyReviewTests : IDisposable
         var note = Assert.Single(context.Limits.Snapshot());
         Assert.Contains("every package in the pull request's version was checked against the lists", note.Detail);
     }
+
+    // A lockfile in a folder whose name is not valid UTF-8 (the byte 0xFF), as the host keys it. It is still a lockfile, but it is never opened by this
+    // text: a different file whose folder name really holds U+FFFD, the replacement character, could be opened in its place.
+    [Fact]
+    public void ALockfileWhoseNameIsNotValidUtf8_IsNotOpened_AndTheAnalysisLimitSaysWhy()
+    {
+        var repo = Repo();
+        Write(repo, "bad\uFFFD/package-lock.json", NpmLock(("acme-a", "1.0.0", "MIT")));
+        var context = Context(Policy(On), repo, "\"bad\\377/package-lock.json\"");
+
+        Assert.Empty(Skill().Evaluate(context));
+
+        var note = Assert.Single(context.Limits.Snapshot());
+        Assert.Contains("was not read (its name is not valid UTF-8", note.Detail, StringComparison.Ordinal);
+    }
 }

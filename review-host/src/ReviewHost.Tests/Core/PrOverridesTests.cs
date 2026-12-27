@@ -72,7 +72,7 @@ public class PrOverridesTests
 
     private static PrOverridesRule Rule(params string[] checks) => new() { Enabled = true, Checks = checks };
 
-    private static OverrideContext Context(PrOverridesRule? rule = null, string? codeowners = null, string? head = Head) => new()
+    private static OverrideContext Context(PrOverridesRule? rule = null, string? codeowners = null, string? head = Head, IReadOnlyList<string>? changed = null) => new()
     {
         Config = rule ?? Rule("scope", "description"),
         RunningChecks = new HashSet<string> { "title", "description", "linked-work-item", "linked-issue", "scope" },
@@ -81,7 +81,7 @@ public class PrOverridesTests
         Repository = Repo,
         ServerUrl = "https://github.com",
         CodeownersText = codeowners,
-        ChangedFiles = ["src/Orders/Cart.cs"],
+        ChangedFiles = changed ?? ["src/Orders/Cart.cs"],
     };
 
     private static OverrideComment Person(long id, string login, string body, string? updated = null) =>
@@ -877,5 +877,23 @@ public class PrOverridesTests
         Assert.Equal("Moderate", risk.Level);
         Assert.Contains(risk.Reasons, r => r.Code == MergeRiskCodes.CheckOverridden && r.Text.Contains(Approver, StringComparison.Ordinal));
         Assert.DoesNotContain(risk.Reasons, r => r.Code == MergeRiskCodes.NothingFound);
+    }
+
+    // A changed file whose name is not valid UTF-8 is keyed as git quotes it, "src/Orders/bad\377.cs": read as a path, its quote and its escape would
+    // let the repository-wide rule name the owner instead of the folder's rule. Its real folders cannot be read from the name, so nobody counts as a
+    // code owner, and the repository-wide owner cannot override.
+    [Fact]
+    public async Task ANameThatIsNotValidUtf8_GivesNoCodeOwner()
+    {
+        const string codeowners = "* @carl-code-owner\nsrc/Orders/ @someone-else\n";
+        var owner = Approved(login: "carl-code-owner");
+        owner.Reviews.Clear();
+
+        var lossy = Context(codeowners: codeowners, changed: ["\"src/Orders/bad\\377.cs\""]);
+        Assert.Equal(OverrideCodes.NotApprover, Code(await Evaluate(owner, lossy)));
+
+        var other = Approved(login: "carl-code-owner");
+        other.Reviews.Clear();
+        Assert.Equal(OverrideCodes.StatusApplied, Assert.Single((await Evaluate(other, Context(codeowners: codeowners, changed: ["README.md"]))).Entries).Status);
     }
 }
