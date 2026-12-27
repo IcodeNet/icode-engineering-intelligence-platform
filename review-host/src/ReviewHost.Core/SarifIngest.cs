@@ -449,64 +449,92 @@ public static partial class SarifIngest
     /// <summary>Lists the files (and links) under the ingest directory as relative paths with forward slashes, sorted. Links are listed so a source that matches one can report it as refused.</summary>
     private static List<string> ListFiles(string dir, List<string> notes, out bool truncated)
     {
-        truncated = false;
-        var files = new List<string>();
-        var options = new EnumerationOptions
+        var listing = new DirectoryListing(dir);
+        var options = ListingOptions();
+        listing.Pending.Push((dir, 0));
+        while (listing.Pending.Count > 0 && !listing.Stopped)
         {
-            RecurseSubdirectories = false,
-            IgnoreInaccessible = true,
-            AttributesToSkip = (FileAttributes)0,
-            ReturnSpecialDirectories = false
-        };
-        var pending = new Stack<(string Path, int Depth)>();
-        pending.Push((dir, 0));
-        var listed = 0;
-        var stopped = false;
-        while (pending.Count > 0 && !stopped)
-        {
-            var (current, depth) = pending.Pop();
-            List<FileSystemInfo> entries;
-            try
-            {
-                entries = new DirectoryInfo(current)
-                    .EnumerateFileSystemInfos("*", options)
-                    .Take(IngestLimits.MaxEntriesListed + 1)
-                    .OrderBy(e => e.Name, StringComparer.Ordinal)
-                    .ToList();
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
+            var (current, depth) = listing.Pending.Pop();
+            var entries = EntriesOf(current, options);
+            if (entries == null)
                 continue;
-            }
-            foreach (var entry in entries)
-            {
-                listed++;
-                if (listed > IngestLimits.MaxEntriesListed)
-                {
-                    stopped = true;
-                    break;
-                }
-                var isDirectory = (entry.Attributes & FileAttributes.Directory) != 0;
-                var isLink = (entry.Attributes & FileAttributes.ReparsePoint) != 0;
-                if (isDirectory && !isLink)
-                {
-                    if (depth < IngestLimits.MaxDepth)
-                        pending.Push((entry.FullName, depth + 1));
-                    else
-                        truncated = true;
-                }
-                else
-                {
-                    files.Add(Path.GetRelativePath(dir, entry.FullName).Replace('\\', '/'));
-                }
-            }
+            ListEntries(listing, entries, depth);
         }
-        if (stopped)
-            truncated = true;
-        if (stopped)
+        truncated = listing.DepthCut || listing.Stopped;
+        if (listing.Stopped)
             notes.Add($"Ingest: the ingest directory holds more than {IngestLimits.MaxEntriesListed} entries; only the first {IngestLimits.MaxEntriesListed} were listed");
-        files.Sort(StringComparer.Ordinal);
-        return files;
+        listing.Files.Sort(StringComparer.Ordinal);
+        return listing.Files;
+    }
+
+    /// <summary>One <see cref="ListFiles"/> walk: the files found, the directories still to read with their depth, the entries counted so far, and whether the entry cap or the depth limit cut the walk.</summary>
+    private sealed class DirectoryListing(string dir)
+    {
+        public string Dir => dir;
+        public List<string> Files { get; } = new();
+        public Stack<(string Path, int Depth)> Pending { get; } = new();
+        public int Listed { get; set; }
+        /// <summary>More than <see cref="IngestLimits.MaxEntriesListed"/> entries were met, so the walk stopped.</summary>
+        public bool Stopped { get; set; }
+        /// <summary>A directory deeper than <see cref="IngestLimits.MaxDepth"/> was met and not read.</summary>
+        public bool DepthCut { get; set; }
+    }
+
+    /// <summary>How one directory is read: its own entries only, hidden and system entries included, inaccessible ones skipped.</summary>
+    private static EnumerationOptions ListingOptions() => new()
+    {
+        RecurseSubdirectories = false,
+        IgnoreInaccessible = true,
+        AttributesToSkip = (FileAttributes)0,
+        ReturnSpecialDirectories = false
+    };
+
+    /// <summary>The first <see cref="IngestLimits.MaxEntriesListed"/> + 1 entries of <paramref name="current"/>, sorted by name (ordinal); null when the directory cannot be read.</summary>
+    private static List<FileSystemInfo>? EntriesOf(string current, EnumerationOptions options)
+    {
+        try
+        {
+            return new DirectoryInfo(current)
+                .EnumerateFileSystemInfos("*", options)
+                .Take(IngestLimits.MaxEntriesListed + 1)
+                .OrderBy(e => e.Name, StringComparer.Ordinal)
+                .ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Counts each entry of one directory and adds it to the listing, and stops the walk at the first entry over <see cref="IngestLimits.MaxEntriesListed"/>.</summary>
+    private static void ListEntries(DirectoryListing listing, List<FileSystemInfo> entries, int depth)
+    {
+        foreach (var entry in entries)
+        {
+            listing.Listed++;
+            if (listing.Listed > IngestLimits.MaxEntriesListed)
+            {
+                listing.Stopped = true;
+                return;
+            }
+            AddEntry(listing, entry, depth);
+        }
+    }
+
+    /// <summary>A directory that is not a link is queued when it is within <see cref="IngestLimits.MaxDepth"/>, else marks the depth cut; anything else (a file or a link) is listed.</summary>
+    private static void AddEntry(DirectoryListing listing, FileSystemInfo entry, int depth)
+    {
+        var isDirectory = (entry.Attributes & FileAttributes.Directory) != 0;
+        var isLink = (entry.Attributes & FileAttributes.ReparsePoint) != 0;
+        if (isDirectory && !isLink)
+        {
+            if (depth < IngestLimits.MaxDepth)
+                listing.Pending.Push((entry.FullName, depth + 1));
+            else
+                listing.DepthCut = true;
+            return;
+        }
+        listing.Files.Add(Path.GetRelativePath(listing.Dir, entry.FullName).Replace('\\', '/'));
     }
 
     private static string Describe(SafeReadStatus status) => status switch
@@ -784,29 +812,44 @@ public static partial class SarifIngest
         var bounded = SarifWriter.BoundInput(stripped, Math.Max(max, IngestLimits.MaxMaskInputLength));
         var cutBeforeMask = bounded.Length < stripped.Length;
         var text = (cutBeforeMask && bounded.Length == 0 ? PolicySecretMasker.Mask : PolicySecretMasker.Hide(bounded)).Trim();
+        var cleaned = CutKeepingPairs(text, max);
+        return cleaned.Length < text.Length || cutBeforeMask ? cleaned.TrimEnd() + "..." : cleaned;
+    }
+
+    /// <summary>The first <paramref name="max"/> characters of <paramref name="text"/>, never splitting a surrogate pair, with each lone surrogate replaced by U+FFFD.</summary>
+    private static string CutKeepingPairs(string text, int max)
+    {
         var sb = new StringBuilder(Math.Min(text.Length, max));
         for (var i = 0; i < text.Length && sb.Length < max; i++)
         {
-            var c = text[i];
-            if (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
-            {
-                if (sb.Length + 2 > max)
-                    break;
-                sb.Append(c).Append(text[i + 1]);
-                i++;
-            }
-            else if (char.IsSurrogate(c))
-            {
-                sb.Append('�');
-            }
-            else
-            {
-                sb.Append(c);
-            }
+            var taken = AppendCharacter(sb, text, i, max);
+            if (taken == 0)
+                break;
+            i += taken - 1;
         }
-        var cleaned = sb.ToString();
-        return cleaned.Length < text.Length || cutBeforeMask ? cleaned.TrimEnd() + "..." : cleaned;
+        return sb.ToString();
     }
+
+    /// <summary>
+    /// Appends the character at <paramref name="i"/>, or the surrogate pair that starts there, and returns how many characters of <paramref name="text"/> it took:
+    /// 2 for a pair, 1 otherwise, and 0 when a pair would pass <paramref name="max"/>, which ends the cut. A lone surrogate is appended as U+FFFD.
+    /// </summary>
+    private static int AppendCharacter(StringBuilder sb, string text, int i, int max)
+    {
+        var c = text[i];
+        if (IsSurrogatePairAt(text, i))
+        {
+            if (sb.Length + 2 > max)
+                return 0;
+            sb.Append(c).Append(text[i + 1]);
+            return 2;
+        }
+        sb.Append(char.IsSurrogate(c) ? '\uFFFD' : c);
+        return 1;
+    }
+
+    private static bool IsSurrogatePairAt(string text, int i) =>
+        char.IsHighSurrogate(text[i]) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]);
 
     /// <summary>
     /// Turns a SARIF artefact URI into a repository-relative path with forward slashes. A <c>file:</c> URI or an absolute path
