@@ -1102,4 +1102,18 @@ public class SarifIngestSkillTests : IDisposable
         else
             Assert.Contains(findings, f => f.Rule == "scan.ingest-incomplete" && f.Message.Contains("maxFindings", StringComparison.Ordinal));
     }
+
+    // A scanner rule literally named ingest-incomplete gives the rule scan.ingest-incomplete, the same as EIP's incomplete-read finding. Its copies
+    // still count toward maxFindings, so one is reported, and EIP's own incomplete-read finding (which always gates) says the cap left one out.
+    [Fact]
+    public void AScannerRuleNamedIngestIncomplete_CountsTowardTheCap()
+    {
+        const string lossy = "\"src/a%41\\377.js\"";
+        _ws.WriteIngest("scan.sarif", Sarif(Result("ingest-incomplete", "error", SarifWriter.ArtifactUri(lossy), 2)));
+
+        var findings = Run("ingest:\n  - name: scan\n    path: scan.sarif\n    maxFindings: 1\n    advisory: false\n", [lossy, "src/a%41%FF.js"]);
+
+        Assert.Single(findings, f => f.Rule == "scan.ingest-incomplete" && !f.AlwaysGates);
+        Assert.Single(findings, f => f.Rule == "scan.ingest-incomplete" && f.AlwaysGates && f.Message.Contains("maxFindings", StringComparison.Ordinal));
+    }
 }

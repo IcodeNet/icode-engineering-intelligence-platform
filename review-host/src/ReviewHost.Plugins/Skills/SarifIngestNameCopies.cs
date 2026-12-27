@@ -38,15 +38,18 @@ internal static class SarifIngestNameCopies
         var kept = findings.Where(f => !left.Contains(f)).ToList();
         if (source.Advisory)
             notes.Add($"Ingest source '{source.Name}': {detail}");
-        else if (!kept.Any(f => f.Rule == IncompleteRule(source)))
+        else if (!kept.Any(f => IsIncompleteRead(f, source)))
             kept.Add(SarifIngest.IncompleteSourceFinding(source, [detail]));
         return kept;
     }
 
     // A result of the source: its rule is <source>.<rule id>, for the source with the longest such name, and it is not the incomplete-read finding.
     private static bool IsResultOf(Finding finding, IngestSource source, IReadOnlyList<IngestSource> sources) =>
-        finding.Rule != IncompleteRule(source)
+        !IsIncompleteRead(finding, source)
         && ReferenceEquals(sources.Where(s => finding.Rule.StartsWith(s.Name + ".", StringComparison.Ordinal)).MaxBy(s => s.Name.Length), source);
 
-    private static string IncompleteRule(IngestSource source) => $"{source.Name}.ingest-incomplete";
+    // The incomplete-read finding that EIP makes for the source. It is told apart by AlwaysGates, which EIP sets only on that finding and never on a
+    // scanner result, so a scanner rule that is itself named ingest-incomplete still counts as a result.
+    private static bool IsIncompleteRead(Finding finding, IngestSource source) =>
+        finding.AlwaysGates && finding.Rule == $"{source.Name}.ingest-incomplete";
 }
