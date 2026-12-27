@@ -50,6 +50,110 @@ public class ChangeTypeTests : IDisposable
     }
 
     [Theory]
+    [InlineData("feat/export-orders", ChangeTypeNames.Feature)]
+    [InlineData("feature/export-orders", ChangeTypeNames.Feature)]
+    [InlineData("fix/12-rounding", ChangeTypeNames.BugFix)]
+    [InlineData("bugfix/rounding", ChangeTypeNames.BugFix)]
+    [InlineData("hotfix/rounding", ChangeTypeNames.BugFix)]
+    [InlineData("refactor/split-order-reader", ChangeTypeNames.Refactor)]
+    [InlineData("docs/guide", ChangeTypeNames.Documentation)]
+    [InlineData("test/pricing", ChangeTypeNames.Tests)]
+    [InlineData("tests/pricing", ChangeTypeNames.Tests)]
+    [InlineData("chore/bump", ChangeTypeNames.Chore)]
+    [InlineData("perf/cache-prices", ChangeTypeNames.Performance)]
+    [InlineData("ci/cache", ChangeTypeNames.BuildOrCi)]
+    [InlineData("build/sdk", ChangeTypeNames.BuildOrCi)]
+    [InlineData("style/format", ChangeTypeNames.Style)]
+    [InlineData("revert/cache", ChangeTypeNames.Revert)]
+    [InlineData("Refactor/split", ChangeTypeNames.Refactor)]
+    [InlineData("refs/heads/refactor/split", ChangeTypeNames.Refactor)]
+    public void BranchPrefix_GivesTheType_WhenTheTitleHasNone(string branch, string expected)
+    {
+        var change = ChangeTypeBuilder.Build("Split the order reader", null, SourceFiles, aiOn: false, branch);
+
+        Assert.Equal(expected, change.Type);
+        Assert.Equal($"The branch name prefix says \"{expected}\".", Assert.Single(change.Signals));
+    }
+
+    [Theory]
+    [InlineData("main")]
+    [InlineData("refactor")]                 // no slash
+    [InlineData("refactor-split")]           // not a slash
+    [InlineData("users/sam/refactor")]       // the prefix is not the first segment
+    [InlineData("wip/split")]
+    [InlineData("/refactor/split")]
+    [InlineData("refactor/split\u0007")]     // a control character
+    public void OtherBranchNames_GiveNoType(string branch)
+    {
+        Assert.Null(ChangeTypeBuilder.BranchType(branch));
+        Assert.Equal(ChangeTypeNames.NotSure, ChangeTypeBuilder.Build("Split the order reader", null, SourceFiles, aiOn: false, branch).Type);
+    }
+
+    [Fact]
+    public void TheTitlePrefix_ComesBeforeTheBranchPrefix()
+    {
+        var change = ChangeTypeBuilder.Build("fix: round totals", null, SourceFiles, aiOn: false, "refactor/split");
+
+        Assert.Equal(ChangeTypeNames.BugFix, change.Type);
+        Assert.Equal(["The title prefix says \"Bug fix\".", "The branch name prefix says \"Refactor\"; the title prefix comes first, so it is not used."], change.Signals);
+    }
+
+    [Fact]
+    public void ABranchThatAgreesWithTheTitle_AddsNoSentence() =>
+        Assert.Equal(["The title prefix says \"Bug fix\"."], ChangeTypeBuilder.Build("fix: round", null, SourceFiles, aiOn: false, "fix/12-round").Signals);
+
+    [Fact]
+    public void TheBranchPrefix_ComesBeforeTheDescription()
+    {
+        var change = ChangeTypeBuilder.Build("Round totals", null, SourceFiles, aiOn: false, "fix/round", "No behaviour change.");
+
+        Assert.Equal(ChangeTypeNames.BugFix, change.Type);
+        Assert.Equal("The branch name prefix says \"Bug fix\".", Assert.Single(change.Signals));
+    }
+
+    [Theory]
+    [InlineData("No behaviour change.")]
+    [InlineData("This split has no behavior changes")]
+    [InlineData("no behavioural change for callers")]
+    [InlineData("NO FUNCTIONAL CHANGE")]
+    [InlineData("Part of #41\n\nNo behaviour\nchange.")]
+    public void NoBehaviourChange_GivesRefactor_WhenTheTitleAndBranchGiveNone(string body)
+    {
+        var change = ChangeTypeBuilder.Build("Split the order reader", null, SourceFiles, aiOn: false, "main", body);
+
+        Assert.Equal(ChangeTypeNames.Refactor, change.Type);
+        Assert.Equal("The description says there is no behaviour change, so \"Refactor\".", Assert.Single(change.Signals));
+    }
+
+    [Theory]
+    [InlineData("```\nno behaviour change\n```")]
+    [InlineData("<!-- no behaviour change -->")]
+    [InlineData("`no behaviour change`")]
+    [InlineData("no behaviour-change-log")]
+    [InlineData("Adds a behaviour change")]
+    public void NoBehaviourChange_InCodeOrOtherWords_IsNotRead(string body) => Assert.False(ChangeTypeBuilder.SaysNoBehaviourChange(body));
+
+    [Fact]
+    public void ABranchPrefixAndALabelThatDisagree_AreNotSure_AndNameTheBranch()
+    {
+        var change = ChangeTypeBuilder.Build("Split the order reader", Issues(["bug"]), SourceFiles, aiOn: false, "refactor/split");
+
+        Assert.Equal(ChangeTypeNames.NotSure, change.Type);
+        Assert.Equal("The branch name and the labels disagree, so the type is not sure.", change.Signals[^1]);
+    }
+
+    [Fact]
+    public void ARefactorBranchWithNoTitlePrefixAndANonClosingReference_IsRefactor()
+    {
+        // The shape of a split that is part of a larger issue: no title prefix, "Part of #41" (not closing, so no labels are read) and a refactor/ branch.
+        var change = ChangeTypeBuilder.Build("Split the order reader below the function limits", null, SourceFiles, aiOn: false,
+            "refactor/split-order-reader", "Part of #41");
+
+        Assert.Equal(ChangeTypeNames.Refactor, change.Type);
+        Assert.Null(change.Severity);
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData("Round the order totals")]

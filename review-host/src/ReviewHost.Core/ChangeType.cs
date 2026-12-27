@@ -9,9 +9,11 @@ namespace ReviewHost.Core;
 /// <param name="Severity">For a bug fix, the severity of the issue fixed (<c>Critical</c>, <c>High</c>, <c>Medium</c> or <c>Low</c>), <see cref="ChangeTypeNames.NotStated"/>
 /// when no linked issue label gives one, <see cref="ChangeTypeNames.NotSure"/> when the labels disagree, or <see cref="ChangeTypeNames.NotChecked"/> when the
 /// run did not look up the linked issues; null for any other type.</param>
-/// <param name="Signals">One fixed sentence per signal read, in the order title, linked issues, files.</param>
+/// <param name="Signals">One fixed sentence per signal read, in the order title, branch name, description, linked issues, files.</param>
 /// <param name="AiReading">The line about the AI reading.</param>
-public sealed record ChangeTypeSummary(string Type, string? Severity, IReadOnlyList<string> Signals, string AiReading);
+/// <param name="RelatedIssues">The related issues that the description and the branch name name (<see cref="RelatedIssuesMarkdown"/>), written right after
+/// the change type line; null when there are none.</param>
+public sealed record ChangeTypeSummary(string Type, string? Severity, IReadOnlyList<string> Signals, string AiReading, RelatedIssueList? RelatedIssues = null);
 
 /// <summary>The fixed names that <see cref="ChangeTypeSummary"/> uses.</summary>
 public static class ChangeTypeNames
@@ -41,7 +43,8 @@ public static class ChangeTypeNames
 
 /// <summary>
 /// Writes the change type line of <c>report.md</c> (<c>report.changeType.enabled</c>), between <see cref="StartMarker"/> and <see cref="EndMarker"/>, right
-/// after the security surface block: the type, the severity of the issue fixed for a bug fix, the signals in a folded block, and the AI reading.
+/// after the security surface block: the type, the severity of the issue fixed for a bug fix, the signals in a folded block, and the AI reading. The
+/// related issues section (<see cref="RelatedIssuesMarkdown"/>) follows it when the summary has related issues.
 /// </summary>
 public static class ChangeTypeMarkdown
 {
@@ -62,16 +65,17 @@ public static class ChangeTypeMarkdown
         lines.Add($"<summary>{Line(change)}</summary>");
         lines.Add("");
         if (change.Signals.Count == 0)
-            lines.Add("- No signal: the title has no type prefix such as `fix:` or `feat:`, no linked issue label names a type, and the files are not only documentation, tests or CI.");
+            lines.Add("- No signal: the title and the branch name have no type prefix such as `fix:` or `fix/`, the description does not say \"no behaviour change\", no linked issue label names a type, and the files are not only documentation, tests or CI.");
         foreach (var signal in change.Signals)
             lines.Add($"- {signal}");
         lines.Add("");
         lines.Add(change.AiReading);
         lines.Add("");
-        lines.Add("The type comes from fixed rules, not AI: the title's type prefix (a conventional-commit prefix, such as `fix:` or `feat:`), the labels of the linked issues, and the files changed. It is for information only: it never adds a finding or affects the gate.");
+        lines.Add("The type comes from fixed rules, not AI: the title's type prefix (a conventional-commit prefix, such as `fix:` or `feat:`), or when it has none the branch name's prefix (such as `fix/`), or when that has none the words \"no behaviour change\" in the description; then the labels of the linked issues, and the files changed. It is for information only: it never adds a finding or affects the gate.");
         lines.Add("");
         lines.Add("</details>");
         lines.Add(EndMarker);
         lines.Add("");
+        RelatedIssuesMarkdown.AppendSection(lines, change.RelatedIssues);
     }
 }

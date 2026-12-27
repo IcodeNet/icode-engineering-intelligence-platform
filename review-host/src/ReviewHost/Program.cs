@@ -500,11 +500,18 @@ if (PolicyLoader.LoadReportSecuritySurface(effectivePolicyPath).Enabled)
         pluginOutcomes.Any(o => o.Name == ReviewHost.Skills.DependencyReviewSkill.RuleName && o.Status == "success"),
         policyRelative != null && !policyRelative.StartsWith("../", StringComparison.Ordinal) ? policyRelative : null));
 }
-// report.changeType.enabled (default on): the kind of change and, for a bug fix, the severity of the issue fixed, from the title prefix, the labels of the
-// linked issues the host read and every changed file (paths.exclude not applied). Display only: it never changes a finding or the gate.
+// report.changeType.enabled (default on): the kind of change and, for a bug fix, the severity of the issue fixed, from the title prefix (or the branch name
+// prefix, or "no behaviour change" in the description), the labels of the linked issues the host read and every changed file (paths.exclude not applied),
+// and with it the related issues that the description and the branch name name without closing them. The branch name is GITHUB_HEAD_REF, which the
+// workflow and the action set on pull request runs; it is untrusted text with a length cap. Display only: it never changes a finding or the gate.
+var changeTypeAiOn = aiAudit.Enabled && plugins.Any(p => p.Name == AIPluginNames.AICodeReview);
+var headBranch = Environment.GetEnvironmentVariable("GITHUB_HEAD_REF");
 var changeType = PolicyLoader.LoadReportChangeType(effectivePolicyPath).Enabled
-    ? ReviewHost.Skills.ChangeTypeBuilder.Build(prTitle, context.LinkedIssues, context.AllChangedFiles,
-        aiAudit.Enabled && plugins.Any(p => p.Name == AIPluginNames.AICodeReview))
+    ? ReviewHost.Skills.ChangeTypeBuilder.Build(prTitle, context.LinkedIssues, context.AllChangedFiles, changeTypeAiOn, headBranch, prBody) with
+    {
+        RelatedIssues = RelatedIssuesMarkdown.Build(prTitle, prBody, headBranch, Environment.GetEnvironmentVariable("GITHUB_REPOSITORY"),
+            Environment.GetEnvironmentVariable("GITHUB_SERVER_URL"), changeTypeAiOn)
+    }
     : null;
 // report.walkthrough.enabled (default on): the changed files by area for report.md, from the analysed files and the diff. Display-only.
 var walkthrough = PolicyLoader.LoadReportWalkthrough(effectivePolicyPath).Enabled
