@@ -618,6 +618,14 @@ report:
     enabled: false   # default true
 ```
 
+Above the table, a few plain sentences describe each area, built from the same data. For example:
+
+> The change touches 3 areas.
+>
+> - `src/orders`: 3 files change, with 120 lines added and 30 removed. They are 2 source files and 1 test file. It adds `pricing.ts`. The largest change is in `checkout.ts` (+40 / −25).
+> - `src/legacy`: it deletes `oldExport.ts`, 30 lines in all.
+> - Docs and config: 3 files change, with 15 lines added and 3 removed. They are 1 config file and 2 documentation files. It adds `docs/guide.md`. No check reads `docs/diagram.png` (binary). The largest change is in `docs/guide.md` (+10 / −0).
+
 | Area | Files | Lines | What changed |
 | --- | --- | --- | --- |
 | `src/orders` | 3 | +120 / −30 | 2 source, 1 test; adds `pricing.ts`; largest `checkout.ts` (+40 / −25) |
@@ -627,6 +635,7 @@ report:
 - **Areas.** One row per module as the [review effort](#review-effort) estimate counts modules (the first two directory levels of a file that counts), so the files, lines and modules of those rows agree with the estimate. The documentation, config-only, generated and binary files that the estimate skips share one "Docs and config" row. The binary files and the files over the size limit (`EIP_MAX_FILE_BYTES`) that the host leaves out before any check reads them are named in that row with their reason, and add no file or line to it; a file that `paths.exclude` removes is not named. A path that is not a regular file in the checkout (a submodule or a symbolic link to a directory) or that cannot be read is not named. Files at the repository root form a "Repository root" row.
 - **Order and cap.** Most changed lines first, then most files, then the name. A row that only deletes files sorts by the lines it deletes, so a large deletion is not the row the cap hides. The "Docs and config" row is always last. At most 10 module rows show, followed by "…and K more areas."; the "Docs and config" row does not count towards the cap and always shows.
 - **What changed.** The counts by kind (source, test, config, docs, generated, binary), the files the change adds and deletes, the files the host skips with their reason (binary or over the size limit), three named of each and then a count, and the largest file of a row with more than one. A deleted file is not analysed, so it adds no file or line to its row; its removed lines show after its name.
+- **Prose.** One lead sentence counts the areas, then one bullet per row that the table shows, in the same order: how many files change and by how many lines, what kind of files they are, the files the area adds, deletes and skips, and its largest file. A side with no line says "none" ("with 5 lines added and none removed"). When the table is capped, the last bullet says how many areas are not listed. An area with source files and no test file says "No test file changes in this area."; when no test file changes anywhere, the lead says "No test file changes." once instead. Every sentence comes from the file list and the diff, so it says what changed, never why. Paths are code spans, as in the table, but a pipe stays as it is because the prose is not a table.
 - **Paths.** A path that git writes in C-quoted form (in double quotes, with escapes such as `\t` and octal bytes) is unquoted first. A path from the pull request is shown as a code span cut to 200 characters, without backticks or format characters, and with any pipe escaped, so it cannot break the table.
 - **Section and lock.** `report` replaces the whole base section, so a repository policy that sets only `report.annotations` keeps the walkthrough on, because the key defaults to on. A value that is not a boolean is reported as an Info `EIP-Config` finding and the walkthrough stays on.
 
