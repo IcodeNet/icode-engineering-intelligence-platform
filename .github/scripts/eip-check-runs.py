@@ -44,7 +44,7 @@ from pathlib import Path
 
 SUMMARY_FILE_NAME = "run-summary.json"
 SUMMARY_FILE_CAP = 256 * 1024     # bytes (256 KB, kilobytes) of run-summary.json that are read: about a hundred times the size of a real one, and the same cap as the fork comment publisher
-MAX_CHECKS = 20                   # entries of PreMergeChecks.Checks that are read: five exist, so 20 leaves room for later checks and still bounds the work
+MAX_CHECKS = 20                   # entries of PreMergeChecks.Checks that are read: six exist, so 20 leaves room for later checks and still bounds the work
 MAX_OVERRIDES = 50                # entries of Overrides that are read; the schema allows at most 50
 FIELD_CAP = 2000                  # characters of any one text field of the record; a real reason is under 200 (the table cuts at 200), so a longer one is not from the host
 REASON_CAP = 500                  # characters of the reason that are shown, before escaping; the table of report.md cuts at 200
