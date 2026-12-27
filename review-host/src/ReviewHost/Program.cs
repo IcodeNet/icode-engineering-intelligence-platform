@@ -100,14 +100,19 @@ string? unifiedDiff = null;
 IReadOnlyList<string>? pullRequestPaths = null;
 // Where the analysis is limited (a cap, a skip, a time limit, a cut input, excluded files); every check records into it through the context.
 var analysisLimits = new AnalysisLimits();
+// A git failure (a broken .git file, a missing commit, an untrusted checkout) is recorded, and fails a gating run: an empty change is never a passing review.
+var gitFailureFailsRun = false;
 if (!string.IsNullOrWhiteSpace(baseSha) && !string.IsNullOrWhiteSpace(headSha))
 {
-    var raw = DiffService.GetChangedFiles(repoRoot, baseSha.Trim(), headSha.Trim());
+    var change = DiffService.ReadChange(repoRoot, baseSha.Trim(), headSha.Trim());
+    var raw = change.Files;
     pullRequestPaths = raw;
     var filtered = DiffService.Filter(repoRoot, raw, analysisLimits);  // skip binaries and files over EIP_MAX_FILE_BYTES
     changedFiles = filtered.Kept;
     skippedFiles = filtered.Skipped;
-    unifiedDiff = DiffService.GetUnifiedDiff(repoRoot, baseSha.Trim(), headSha.Trim());
+    unifiedDiff = change.Diff;
+    if (change.Failure is { } gitFailure)
+        gitFailureFailsRun = DiffService.RecordFailure(gitFailure, analysisLimits, configWarnings, gating: !advisoryRun && !gate.AdvisoryOnly);
 }
 var prTitle = Environment.GetEnvironmentVariable("EIP_PR_TITLE");
 var prBody = Environment.GetEnvironmentVariable("EIP_PR_BODY");
@@ -461,10 +466,11 @@ var mergeRisk = PolicyLoader.LoadReportMergeRisk(effectivePolicyPath).Enabled
     ? ReviewHost.Skills.MergeRiskBuilder.Build(findings, gate, advisoryOnlyPlugins, metadata.PrRiskMetrics, prRiskMeasured, preMergeChecksSummary, headSha,
         // The same flags as GatePassed below, so a failed gate is always High or Critical.
         new MergeRiskRunState(
-            GateFails: !GateLogic.Passes(findings, gate, advisoryOnlyPlugins) || policyRefusalFailsRun || orgPolicyFailsRun || orgBlocksRun,
+            GateFails: !GateLogic.Passes(findings, gate, advisoryOnlyPlugins) || policyRefusalFailsRun || orgPolicyFailsRun || orgBlocksRun || gitFailureFailsRun,
             RepositoryPolicyRefused: policyRefusalFailsRun,
             OrganisationPolicyFailed: orgPolicyFailsRun,
-            LockViolationBlocks: orgBlocksRun),
+            LockViolationBlocks: orgBlocksRun,
+            GitFailed: gitFailureFailsRun),
         overrideEvaluation)
     : null;
 // report.walkthrough.enabled (default on): the changed files by area for report.md, from the analysed files and the diff. Display-only.
@@ -565,7 +571,7 @@ BaselineStore.Write(outputDir, findings, metadata);
 
 // A refused repository policy fails a gating run. EIP-Config findings never gate and a policy suppression could hide a new rule,
 // so the host decides here, after the artefacts are written, and records the failure in run-summary.json.
-var passed = GateLogic.Passes(findings, gate, advisoryOnlyPlugins) && !policyRefusalFailsRun && !orgPolicyFailsRun && !orgBlocksRun;
+var passed = GateLogic.Passes(findings, gate, advisoryOnlyPlugins) && !policyRefusalFailsRun && !orgPolicyFailsRun && !orgBlocksRun && !gitFailureFailsRun;
 
 // Write run summary
 OrgPolicySummary? orgSummary = !orgPolicyConfigured
@@ -632,6 +638,12 @@ if (policyRefusalFailsRun)
 if (orgPolicyFailsRun)
 {
     Console.Error.WriteLine($"EIP gate failed: {orgPolicyNote}");
+    return 1;
+}
+
+if (gitFailureFailsRun)
+{
+    Console.Error.WriteLine("EIP gate failed: git could not read the change between the base and head commits, so no check saw the pull request (see the Analysis limits of report.md).");
     return 1;
 }
 

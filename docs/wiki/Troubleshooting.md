@@ -99,7 +99,7 @@ Each entry names an area and a kind. What to do about each one:
 | Area | Kind | What happened and what to change |
 |------|------|----------------------------------|
 | `Paths` | `excluded` | `paths.exclude` removed files from the checks (by default lock files, `node_modules`, `dist`, `vendor`, `generated`, snapshots and minified scripts). Intended; change the `paths.exclude` list if a file should be analysed. The secret scan and ingested scanner results still read excluded files. |
-| `Diff` | `skip` | Changed files larger than `EIP_MAX_FILE_BYTES` (1 MiB by default) are not read by any check. Keep generated or large files out of the pull request, or raise the variable. |
+| `Diff` | `skip` | Changed files larger than `EIP_MAX_FILE_BYTES` (1 MiB by default) are not read by any check. Keep generated or large files out of the pull request, or raise the variable. Or git could not read the change between the base and head commits, so no check saw the pull request: see [The gate fails because git could not read the change](#the-gate-fails-because-git-could-not-read-the-change). |
 | `SafeFileReader` | `skip` | Changed files that are a symbolic link, larger than 2 MB, or have a name that is not valid UTF-8 were not read (see "Some changed files are not read"). |
 | `PrRisk.BlastRadius` | `cap`, `timeout`, `skip` | The importer scan stopped at 20,000 source files or 10 seconds, skipped a source file over 512 KB or a directory it could not read, or its pattern timed out on a file. The count of downstream importers is a lower bound. |
 | `PrRisk.HotspotChurn` | `cap`, `truncated`, `skip` | The git log reached 20,000 commits, the checkout is shallow (set `fetch-depth` to `0`), or the history could not be read. Churn counts are lower bounds. |
@@ -150,6 +150,22 @@ The job fails only when both switches allow it and an active finding reaches the
 - Open the report and read the worst finding.
 - A `PluginFailure` finding (`Major`) means a plugin crashed or exceeded `gate.pluginTimeoutSeconds` (default 30). Check `PluginOutcomes` in `run-summary.json`: `failure` or `timeout`. Raise the timeout for a large repository.
 - An `ArchitectureBoundary` finding in `substring` mode is a text match. Check that `toPrefix` is not a common substring, or set `architecture.matchMode: imports` to match import statements only. A finding in `imports` mode names the resolved import in its message.
+
+## The gate fails because git could not read the change
+
+When a base and a head commit are set and git cannot read the change between them, the review sees no changed file and no diff. EIP does not show that as an empty, passing review:
+
+- An Analysis limits entry in the area `Diff` says `git could not read the change between the base and head commits`, with the reason: git's exit code and the first line of its error output, or that the checkout has no `.git` folder or file.
+- An Info `EIP-Config` note says the same.
+- In a gating run (`gate.advisoryOnly: false` in the policy, and `EIP_ADVISORY_ONLY` not `true`; the base policy sets `gate.advisoryOnly: true`, so a run is advisory until the policy turns it off), the gate fails: the note ends `so the gate fails`, the job exits with `EIP gate failed: git could not read the change ...`, `run-summary.json` records the gate as failed, and the merge risk is Critical. An advisory run reports the failure and does not fail.
+
+A git call that runs longer than 120 seconds is stopped, with every process it started, and is a failure too (`git did not finish within 120 second(s)`). Its output and error output are read at the same time, so a git that writes much to one of them never waits on the other. The limit is far above what a real diff takes: the whole history of the EIP repository, 11.5 MB of diff, takes git about 0.2 seconds. To set another limit, set `EIP_GIT_TIMEOUT_SECONDS` to a whole number of seconds from 1 to 3600.
+
+Common causes:
+
+- **The base commit is not in the checkout** (`fatal: bad object ...`): a shallow clone. Set `fetch-depth: 0` in the checkout step, or fetch the base commit.
+- **A broken `.git` file** (`fatal: not a git repository: ...`): a linked worktree or a submodule whose repository has moved or is not in the job.
+- **Git does not trust the checkout** (`fatal: detected dubious ownership in repository at ...`): another user owns the folder, as can happen in a container. Run the job as the owner, or add the folder to git's `safe.directory` list (`git config --global --add safe.directory <path>`).
 
 ## EIP ref and version pinning
 

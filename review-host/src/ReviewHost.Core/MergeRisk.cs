@@ -39,10 +39,10 @@ public sealed record MergeRiskSummary
 }
 
 /// <summary>
-/// What the run knows about its own result that is not a finding: whether the gate fails, and which of the three policy reasons that fail a gating run apply
-/// (the same flags that <c>Program.cs</c> combines with <c>GateLogic.Passes</c> into <c>GatePassed</c>).
+/// What the run knows about its own result that is not a finding: whether the gate fails, and which of the reasons that fail a gating run apply, the
+/// three policy reasons and a git failure (the same flags that <c>Program.cs</c> combines with <c>GateLogic.Passes</c> into <c>GatePassed</c>).
 /// </summary>
-public sealed record MergeRiskRunState(bool GateFails, bool RepositoryPolicyRefused = false, bool OrganisationPolicyFailed = false, bool LockViolationBlocks = false);
+public sealed record MergeRiskRunState(bool GateFails, bool RepositoryPolicyRefused = false, bool OrganisationPolicyFailed = false, bool LockViolationBlocks = false, bool GitFailed = false);
 
 /// <summary>The fixed reason codes of <see cref="MergeRiskSummary.Reasons"/>. A reader treats a code it does not know as unknown, so a minor version can add codes.</summary>
 public static class MergeRiskCodes
