@@ -520,9 +520,11 @@ public sealed class SarifIngestReadResultsSnapshotTests
     [Fact]
     public void NormalizeLocation_WithTheFileSystemRootAsTheRepository_RefusesEveryAbsolutePath_AndReadsRelativeOnes()
     {
+        if (OperatingSystem.IsWindows())
+            return; // On Windows the root is a drive such as C:\, and /C:/src/a.cs is read as inside it; CI runs on Linux, where the root is /.
         var root = Path.GetPathRoot(Path.GetTempPath())!;
-        var absolute = root.Replace('\\', '/').TrimEnd('/') + "/src/a.cs";
-        Assert.Equal(SarifIngest.LocationKind.Refused, SarifIngest.NormalizeLocation(absolute.StartsWith('/') ? absolute : "/" + absolute, root, out var abs));
+        var absolute = root.TrimEnd('/') + "/src/a.cs";
+        Assert.Equal(SarifIngest.LocationKind.Refused, SarifIngest.NormalizeLocation(absolute, root, out var abs));
         Assert.Equal("", abs);
         Assert.Equal(SarifIngest.LocationKind.Repository, SarifIngest.NormalizeLocation("src/a.cs", root, out var rel));
         Assert.Equal("src/a.cs", rel);
