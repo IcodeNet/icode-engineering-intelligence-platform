@@ -7,21 +7,24 @@ namespace ReviewHost.Skills.Dimensions;
 
 /// <summary>
 /// The names a Python module lists in <c>__all__</c>, its public interface for <c>from module import *</c>. The list is used only when every
-/// statement that sets or changes <c>__all__</c> is read in full: <c>__all__ = [...]</c> or <c>(...)</c> (with or without a type annotation),
-/// <c>__all__ += [...]</c> and <c>__all__.extend([...])</c> at module level, each holding only string literals, with nothing after it on its line.
-/// Any other statement on <c>__all__</c> (<c>+= other</c>, <c>.append(...)</c>, <c>[...] + other</c>, one inside a block), a bracket that does not
-/// balance, or a string with an escape leaves the list unknown, so the file keeps all its names. Comments and the text of triple-quoted strings
-/// (such as docstrings) are ignored.
+/// use of <c>__all__</c> is a plain assignment read in full: <c>__all__ = [...]</c> or <c>(...)</c> (with or without a type annotation) at the start
+/// of a line, holding only string literals, with nothing after it on its line. Any other use of <c>__all__</c> anywhere in the code (<c>+=</c>,
+/// <c>.append(...)</c>, <c>.extend(...)</c>, <c>del __all__</c>, <c>globals()["__all__"]</c>, <c>[...] + other</c>, one inside a block or after
+/// another statement on its line), a bracket that does not balance, a string with an escape, or a triple-quoted string inside the list leaves the
+/// list unknown, so the file keeps all its names. Comments, and triple-quoted strings (such as docstrings) outside the list, are ignored.
 /// </summary>
 internal static class PythonAllNames
 {
-    // A statement on __all__ at the start of a line, up to its opening bracket.
+    // A plain assignment to __all__ at the start of a line, up to its opening bracket.
     private static readonly Regex Start = new(
-        @"\G__all__[ \t]*(?:(?::[^=\n]*)?=|\+=|\.extend\()[ \t]*([\[(])",
+        @"\G__all__[ \t]*(?::[^=\n]*)?=[ \t]*([\[(])",
         RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
-    // Any line whose code starts with __all__, at module level or indented, so no statement on it is missed.
-    private static readonly Regex AnyUse = new(@"^[ \t]*__all__\b", RegexOptions.CultureInvariant | RegexOptions.Multiline, TimeSpan.FromSeconds(1));
+    // Every use of the name __all__ in the code, strings included, so no statement on it is missed.
+    private static readonly Regex AnyUse = new(@"(?<![A-Za-z0-9_])__all__(?![A-Za-z0-9_])", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    // What a triple-quoted string leaves in the code: this mark, then spaces. It is no name and no bracket, so a list that holds one is not read.
+    private const char BlankedString = '\0';
 
     // One string literal with no prefix and no escape: 'name' or "name".
     private static readonly Regex Literal = new(
@@ -42,7 +45,7 @@ internal static class PythonAllNames
         HashSet<string>? names = null;
         foreach (Match use in AnyUse.Matches(code))
         {
-            if (use.Value.StartsWith(' ') || use.Value.StartsWith('\t'))
+            if (use.Index > 0 && code[use.Index - 1] != '\n')
                 return null;
             if (!TryReadStatement(code, use.Index, out var listed))
                 return null;
@@ -52,7 +55,7 @@ internal static class PythonAllNames
         return names;
     }
 
-    // One module-level statement on __all__ at index, read in full: its literal names, or false when it is anything else.
+    // One plain assignment to __all__ at index, read in full: its literal names, or false when it is anything else.
     private static bool TryReadStatement(string code, int index, out List<string> listed)
     {
         listed = [];
@@ -67,25 +70,10 @@ internal static class PythonAllNames
         var body = code[bodyStart..close];
         if (!string.IsNullOrWhiteSpace(Literal.Replace(body, "").Replace(",", "")))
             return false;
-        var after = close + 1;
-        if (start.Value.Contains(".extend(", StringComparison.Ordinal))
-        {
-            after = SkipSpaces(code, after);
-            if (after >= code.Length || code[after] != ')')
-                return false;
-            after++;
-        }
-        if (!RestOfLineIsEmpty(code, after))
+        if (!RestOfLineIsEmpty(code, close + 1))
             return false;
         listed.AddRange(Literal.Matches(body).Select(m => m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value));
         return true;
-    }
-
-    private static int SkipSpaces(string code, int i)
-    {
-        while (i < code.Length && (code[i] == ' ' || code[i] == '\t'))
-            i++;
-        return i;
     }
 
     private static bool RestOfLineIsEmpty(string code, int i)
@@ -95,8 +83,9 @@ internal static class PythonAllNames
     }
 
     /// <summary>
-    /// The source with comments and the text of triple-quoted strings replaced by spaces (line breaks kept), so neither can be read as a statement
-    /// or a bracket. Single-line strings are kept as they are: they hold the names.
+    /// The source with comments replaced by spaces, and each triple-quoted string by one <see cref="BlankedString"/> mark and spaces (line breaks
+    /// kept), so neither can be read as a statement or a bracket, and a list that holds such a string is not read. Single-line strings are kept as
+    /// they are: they hold the names.
     /// </summary>
     internal static string Blank(string source)
     {
@@ -116,7 +105,8 @@ internal static class PythonAllNames
         if ((c == '"' || c == '\'') && string.CompareOrdinal(source, i, new string(c, 3), 0, 3) == 0)
         {
             var end = source.IndexOf(new string(c, 3), i + 3, StringComparison.Ordinal);
-            return BlankUntil(source, i, end < 0 ? -1 : end + 3, text);
+            text.Append(BlankedString);
+            return BlankUntil(source, i + 1, end < 0 ? -1 : end + 3, text);
         }
         if (c == '"' || c == '\'')
             return CopyString(source, i, c, text);

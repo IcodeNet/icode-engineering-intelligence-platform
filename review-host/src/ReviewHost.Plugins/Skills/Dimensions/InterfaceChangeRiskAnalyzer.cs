@@ -10,8 +10,8 @@ namespace ReviewHost.Skills.Dimensions;
 /// Interface changes carry backward-compatibility risk for downstream consumers.
 /// Test files (<see cref="ReviewEffortEstimator.IsTest"/>, the test-expectation stacks and the common test folders and names) are no interface and
 /// are not counted. In a Python file a public module-level <c>def</c>, <c>async def</c> or <c>class</c> counts (one at the start of its line, whose
-/// name has no leading <c>_</c>, and, when the file at head lists its names in <c>__all__</c>, one of those names), and so does a public method (an
-/// indented <c>def</c> or <c>async def</c> whose name has no leading <c>_</c>, so no dunder).
+/// name has no leading <c>_</c>, and, when the file at head lists its names in <c>__all__</c>, one of those names), and so does a public method or
+/// nested class (an indented <c>def</c>, <c>async def</c> or <c>class</c> whose name has no leading <c>_</c>, so no dunder).
 /// </summary>
 public sealed class InterfaceChangeRiskAnalyzer : IDimensionAnalyzer
 {
@@ -31,9 +31,9 @@ public sealed class InterfaceChangeRiskAnalyzer : IDimensionAnalyzer
         @"^(?:async[ \t]+def|def|class)[ \t]+([A-Za-z_][A-Za-z0-9_]*)",
         RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
-    // A Python def or async def inside a class or function: indented.
+    // A Python def, async def or class inside a class or function: indented.
     private static readonly Regex PythonMethod = new(
-        @"^[ \t]+(?:async[ \t]+def|def)[ \t]+([A-Za-z_][A-Za-z0-9_]*)",
+        @"^[ \t]+(?:async[ \t]+def|def|class)[ \t]+([A-Za-z_][A-Za-z0-9_]*)",
         RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     /// <summary>Most files that get a finding in one run. A summary says how many more files have interface changes, and the run records a cap limit.</summary>
@@ -254,7 +254,7 @@ public sealed class InterfaceChangeRiskAnalyzer : IDimensionAnalyzer
         var definition = PythonDefinition.Match(text);
         if (definition.Success)
             return definition.Groups[1].Value.StartsWith('_') ? null : definition.Groups[1].Value;
-        // A public method (an indented def or async def): counted, but not filtered by __all__, which lists module-level names only.
+        // A public method or nested class (an indented def, async def or class): counted, but not filtered by __all__, which lists module-level names only.
         var method = PythonMethod.Match(text);
         return method.Success && !method.Groups[1].Value.StartsWith('_') ? "" : null;
     }
