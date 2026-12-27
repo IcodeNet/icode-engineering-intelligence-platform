@@ -205,6 +205,24 @@ public class DocstringCoverageTests : IDisposable
     }
 
     [Fact]
+    public void AFunctionInsideANamedFunction_IsNotCounted()
+    {
+        var diff = NewFile("src/orders/totals.py", """"
+            def total(order):
+                """Totals the order."""
+                def line_total(line):
+                    return line.price * line.quantity
+                return sum(line_total(line) for line in order)
+            """");
+
+        var coverage = Measure(diff, "src/orders/totals.py");
+
+        Assert.Equal(DocstringCoverageState.Measured, coverage.State);
+        Assert.Equal((1, 1), (coverage.Total, coverage.Documented));
+        Assert.Empty(coverage.Undocumented);
+    }
+
+    [Fact]
     public void TheArtefactSchemasPage_SaysThatNoCheckRunIsMadeForDocstrings_AndTheCheckRunsScriptHasNone()
     {
         var root = AppContext.BaseDirectory;
