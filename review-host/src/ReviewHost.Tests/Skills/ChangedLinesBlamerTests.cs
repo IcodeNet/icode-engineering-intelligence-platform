@@ -311,6 +311,40 @@ public class ChangedLinesBlamerTests : IDisposable
     }
 
     [Fact]
+    public void EqualLineCounts_PutTheLowerNumberFirst()
+    {
+        var porcelain = string.Join("\n",
+            $"{new string('a', 40)} 1 1 1", "summary Later change (#30)", "\tx",
+            $"{new string('b', 40)} 2 2 1", "summary Earlier change (#12)", "\ty",
+            $"{new string('c', 40)} 3 3 1", "summary Another change (#21)", "\tz", "");
+        var git = new FakeGit { BlameResult = new GitRunResult(0, porcelain) };
+
+        var blame = new ChangedLinesBlamer(git).Blame("/repo", Sha, Removing(File, 3, 1, 2, 3), Files(File), 50, new AnalysisLimits());
+
+        Assert.Equal(new[] { 12, 21, 30 }, blame!.Items.Select(b => b.Number));
+    }
+
+    [Fact]
+    public void AFailedBlameOfOneFile_PassesOverIt_AndTracesTheNextFile()
+    {
+        var sha = new string('d', 40);
+        var git = new FakeGit
+        {
+            BlameFor = call => call[^1] == "src/orders/a.ts"
+                ? new GitRunResult(128, "")
+                : new GitRunResult(0, $"{sha} 2 2 1\nsummary Fix totals (#14)\n\tx\n"),
+        };
+        var limits = new AnalysisLimits();
+
+        var blame = new ChangedLinesBlamer(git).Blame("/repo", Sha, Removing("src/orders/a.ts", 3, 2) + Removing("src/orders/b.ts", 3, 2), Files("src/orders/a.ts", "src/orders/b.ts"), 50, limits);
+
+        Assert.Equal(2, git.Calls.Count);
+        Assert.Equal(new[] { new BlamedPullRequest(14, 1) }, blame!.Items);
+        Assert.Equal(1, blame.TracedLines);
+        Assert.Equal(AnalysisLimitKinds.Skip, Assert.Single(limits.Snapshot()).Kind);
+    }
+
+    [Fact]
     public void Ranges_MergeConsecutiveLines()
     {
         Assert.Equal(new[] { (1, 3), (5, 5), (9, 10) }, ChangedLinesBlamer.Ranges([3, 1, 2, 5, 10, 9, 2, 0]));
@@ -326,13 +360,15 @@ public class ChangedLinesBlamerTests : IDisposable
 
         public GitRunResult? LogResult { get; init; }
 
+        public Func<string[], GitRunResult>? BlameFor { get; init; }
+
         public GitRunResult Run(string workingDirectory, IReadOnlyList<string> arguments, TimeSpan timeout)
         {
             Calls.Add(arguments.ToArray());
             if (arguments[0] == "rev-parse")
                 return new GitRunResult(0, Shallow ? "true\n" : "false\n");
             if (arguments.Contains("blame"))
-                return BlameResult ?? new GitRunResult(0, "");
+                return BlameFor?.Invoke(arguments.ToArray()) ?? BlameResult ?? new GitRunResult(0, "");
             return LogResult ?? new GitRunResult(0, "");
         }
     }
