@@ -8,6 +8,10 @@ namespace ReviewHost.Skills.Dimensions;
 /// <summary>
 /// Detects modifications to public API surfaces, exported interfaces, and type contracts.
 /// Interface changes carry backward-compatibility risk for downstream consumers.
+/// Test files (<see cref="ReviewEffortEstimator.IsTest"/>, the test-expectation stacks and the common test folders and names) are no interface and
+/// are not counted. In a Python file a public module-level <c>def</c>, <c>async def</c> or <c>class</c> counts (one at the start of its line, whose
+/// name has no leading <c>_</c>, and, when the file at head lists its names in <c>__all__</c>, one of those names), and so does a public method (an
+/// indented <c>def</c> or <c>async def</c> whose name has no leading <c>_</c>, so no dunder).
 /// </summary>
 public sealed class InterfaceChangeRiskAnalyzer : IDimensionAnalyzer
 {
@@ -22,17 +26,30 @@ public sealed class InterfaceChangeRiskAnalyzer : IDimensionAnalyzer
         @"|\b(public|protected)\s+(virtual|abstract|override)\s+" +
         @"|\bdef\s+\w+\s*\(";
 
+    // A Python definition at module level: at the very start of the line, so a method or a nested function (indented) is not one.
+    private static readonly Regex PythonDefinition = new(
+        @"^(?:async[ \t]+def|def|class)[ \t]+([A-Za-z_][A-Za-z0-9_]*)",
+        RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    // A Python def or async def inside a class or function: indented.
+    private static readonly Regex PythonMethod = new(
+        @"^[ \t]+(?:async[ \t]+def|def)[ \t]+([A-Za-z_][A-Za-z0-9_]*)",
+        RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
     /// <summary>Most files that get a finding in one run. A summary says how many more files have interface changes, and the run records a cap limit.</summary>
     public const int MaxFileFindings = 5;
 
     private const string FindingId = "PrRisk-InterfaceChangeRisk";
 
-    /// <summary>One added line that matches the interface pattern: the file it is in (empty when the diff names none) and its line in the new file (null when no hunk header gave it).</summary>
-    internal readonly record struct InterfaceChange(string File, int? Line);
+    /// <summary>
+    /// One added line that matches the interface pattern: the file it is in (empty when the diff names none), its line in the new file (null when no
+    /// hunk header gave it) and, in a Python file, the name it defines.
+    /// </summary>
+    internal readonly record struct InterfaceChange(string File, int? Line, string? Name = null);
 
     public DimensionResult Analyze(ReviewContext context)
     {
-        var changes = FindInterfaceChanges(context.UnifiedDiff);
+        var changes = RespectAll(context.RepoRoot, FindInterfaceChanges(context.UnifiedDiff));
         var changeCount = changes.Count;
         var rawScore = NormalizeToUnit(changeCount, DefaultThreshold);
         var level = DeriveLevel(rawScore);
@@ -97,86 +114,185 @@ public sealed class InterfaceChangeRiskAnalyzer : IDimensionAnalyzer
     /// </summary>
     internal static List<InterfaceChange> FindInterfaceChanges(string? unifiedDiff)
     {
-        var result = new List<InterfaceChange>();
-        if (string.IsNullOrEmpty(unifiedDiff))
-            return result;
-
-        var file = "";
-        string? oldHeader = null;
-        var oldRemaining = 0;
-        var newRemaining = 0;
-        int? newLine = null;
-        foreach (var raw in unifiedDiff.Split('\n'))
+        var walker = new DiffWalker();
+        if (!string.IsNullOrEmpty(unifiedDiff))
         {
-            var line = raw.TrimEnd('\r');
-            var inHunk = oldRemaining > 0 || newRemaining > 0;
-
-            // A header where the counts promised more lines is not a content line: the hunk was cut short.
-            if (inHunk && (line.StartsWith("diff --git ", StringComparison.Ordinal) || HunkHeader.IsMatch(line)))
-            {
-                oldRemaining = 0;
-                newRemaining = 0;
-                inHunk = false;
-            }
-
-            if (inHunk)
-            {
-                if (line.StartsWith('\\'))
-                    continue;
-                if (line.StartsWith('+'))
-                {
-                    if (!line.StartsWith("+++", StringComparison.Ordinal) && Regex.IsMatch(line[1..], InterfacePattern, RegexOptions.IgnoreCase))
-                        result.Add(new InterfaceChange(file, newLine));
-                    newLine++;
-                    newRemaining--;
-                }
-                else if (line.StartsWith('-'))
-                {
-                    oldRemaining--;
-                }
-                else
-                {
-                    newLine++;
-                    newRemaining--;
-                    oldRemaining--;
-                }
-                continue;
-            }
-
-            if (line.StartsWith("diff --git ", StringComparison.Ordinal))
-            {
-                file = "";
-                oldHeader = null;
-                newLine = null;
-            }
-            else if (line.StartsWith("--- ", StringComparison.Ordinal))
-            {
-                oldHeader = line[4..];
-            }
-            else if (line.StartsWith("+++ ", StringComparison.Ordinal) && oldHeader != null)
-            {
-                file = NewPathOf(line[4..], oldHeader);
-                oldHeader = null;
-            }
-            else if (line.StartsWith("rename to ", StringComparison.Ordinal))
-            {
-                file = NormalizePath(GitQuotedPath.Unquote(line["rename to ".Length..].Trim()));
-            }
-            else if (HunkHeader.Match(line) is { Success: true } m)
-            {
-                oldRemaining = m.Groups[1].Success ? int.Parse(m.Groups[1].Value) : 1;
-                newLine = int.Parse(m.Groups[2].Value);
-                newRemaining = m.Groups[3].Success ? int.Parse(m.Groups[3].Value) : 1;
-            }
-            else if (line.StartsWith('+') && !line.StartsWith("+++", StringComparison.Ordinal))
-            {
-                // An added line outside any hunk (a diff without hunk headers) still counts, with the line it has when known.
-                if (Regex.IsMatch(line[1..], InterfacePattern, RegexOptions.IgnoreCase))
-                    result.Add(new InterfaceChange(file, newLine));
-                newLine++;
-            }
+            foreach (var raw in unifiedDiff.Split('\n'))
+                walker.Read(raw.TrimEnd('\r'));
         }
-        return result;
+        return walker.Changes;
+    }
+
+    // Walks a unified diff line by line, following the hunk counts, and collects the added lines that are interface changes.
+    private sealed class DiffWalker
+    {
+        public List<InterfaceChange> Changes { get; } = [];
+        private string _file = "";
+        private string? _oldHeader;
+        private int _oldRemaining;
+        private int _newRemaining;
+        private int? _newLine;
+
+        public void Read(string line)
+        {
+            // A header where the counts promised more lines is not a content line: the hunk was cut short.
+            if (InHunk && (line.StartsWith("diff --git ", StringComparison.Ordinal) || HunkHeader.IsMatch(line)))
+            {
+                _oldRemaining = 0;
+                _newRemaining = 0;
+            }
+            if (InHunk)
+                ReadHunkLine(line);
+            else
+                ReadHeaderLine(line);
+        }
+
+        private bool InHunk => _oldRemaining > 0 || _newRemaining > 0;
+
+        private void ReadHunkLine(string line)
+        {
+            if (line.StartsWith('\\'))
+                return;
+            if (line.StartsWith('+'))
+            {
+                if (!line.StartsWith("+++", StringComparison.Ordinal))
+                    Added(line[1..]);
+                _newLine++;
+                _newRemaining--;
+                return;
+            }
+            _oldRemaining--;
+            if (line.StartsWith('-'))
+                return;
+            _newLine++;
+            _newRemaining--;
+        }
+
+        // Each kind of line outside a hunk has its own step; the first that takes the line ends the read.
+        private void ReadHeaderLine(string line)
+        {
+            if (FileStart(line) || OldHeader(line) || NewHeader(line) || RenameTo(line) || HunkStart(line))
+                return;
+            LooseAddedLine(line);
+        }
+
+        private bool FileStart(string line)
+        {
+            if (!line.StartsWith("diff --git ", StringComparison.Ordinal))
+                return false;
+            _file = "";
+            _oldHeader = null;
+            _newLine = null;
+            return true;
+        }
+
+        private bool OldHeader(string line)
+        {
+            if (!line.StartsWith("--- ", StringComparison.Ordinal))
+                return false;
+            _oldHeader = line[4..];
+            return true;
+        }
+
+        private bool NewHeader(string line)
+        {
+            if (!line.StartsWith("+++ ", StringComparison.Ordinal) || _oldHeader == null)
+                return false;
+            _file = NewPathOf(line[4..], _oldHeader);
+            _oldHeader = null;
+            return true;
+        }
+
+        private bool RenameTo(string line)
+        {
+            if (!line.StartsWith("rename to ", StringComparison.Ordinal))
+                return false;
+            _file = NormalizePath(GitQuotedPath.Unquote(line["rename to ".Length..].Trim()));
+            return true;
+        }
+
+        private bool HunkStart(string line)
+        {
+            var m = HunkHeader.Match(line);
+            if (!m.Success)
+                return false;
+            StartHunk(m);
+            return true;
+        }
+
+        // An added line outside any hunk (a diff without hunk headers) still counts, with the line it has when known.
+        private void LooseAddedLine(string line)
+        {
+            if (!line.StartsWith('+') || line.StartsWith("+++", StringComparison.Ordinal))
+                return;
+            Added(line[1..]);
+            _newLine++;
+        }
+
+        private void StartHunk(Match m)
+        {
+            _oldRemaining = m.Groups[1].Success ? int.Parse(m.Groups[1].Value) : 1;
+            _newLine = int.Parse(m.Groups[2].Value);
+            _newRemaining = m.Groups[3].Success ? int.Parse(m.Groups[3].Value) : 1;
+        }
+
+        private void Added(string text)
+        {
+            if (Match(_file, text) is { } name)
+                Changes.Add(new InterfaceChange(_file, _newLine, name.Length == 0 ? null : name));
+        }
+    }
+
+    // Null when the added line is no interface change; otherwise the Python name it defines, or "" in any other file. A test file and a
+    // documentation file (ChangedFileClassifier: Markdown and other doc types, and any file under a docs folder) have none.
+    private static string? Match(string file, string text)
+    {
+        if (file.Length > 0 && (IsTestFile(file) || ChangedFileClassifier.Classify(file) == ChangedFileKind.Documentation))
+            return null;
+        if (!IsPython(file))
+            return Regex.IsMatch(text, InterfacePattern, RegexOptions.IgnoreCase) ? "" : null;
+        var definition = PythonDefinition.Match(text);
+        if (definition.Success)
+            return definition.Groups[1].Value.StartsWith('_') ? null : definition.Groups[1].Value;
+        // A public method (an indented def or async def): counted, but not filtered by __all__, which lists module-level names only.
+        var method = PythonMethod.Match(text);
+        return method.Success && !method.Groups[1].Value.StartsWith('_') ? "" : null;
+    }
+
+    /// <summary>
+    /// A test file for the interface count: <see cref="ReviewEffortEstimator.IsTest"/>, except that a file named only by a <c>Spec</c> or <c>Specs</c>
+    /// suffix (<c>OrderSpec.cs</c>) is a test only inside a test folder or test project, because outside one such a name is often a production type
+    /// (a specification object).
+    /// </summary>
+    internal static bool IsTestFile(string path)
+    {
+        if (!ReviewEffortEstimator.IsTest(path))
+            return false;
+        return !SpecSuffix.IsMatch(path) || TestFolder.IsMatch(path);
+    }
+
+    private static readonly Regex SpecSuffix = new(
+        @"(^|/)[^/]*Specs?\.(cs|fs|vb|java|kt|kts|scala)$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    private static readonly Regex TestFolder = new(
+        @"(^|/)([Tt]ests?|__tests__|[Ss]pecs?|[^/]*\.(Tests?|Specs?|UnitTests|IntegrationTests))/|(^|/)src/test/",
+        RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    private static bool IsPython(string file) =>
+        file.EndsWith(".py", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".pyi", StringComparison.OrdinalIgnoreCase);
+
+    // Drops the Python definitions whose name the file's __all__ (read at head) does not list. A file without a readable, literal __all__ keeps them all.
+    private static List<InterfaceChange> RespectAll(string repoRoot, List<InterfaceChange> changes)
+    {
+        var lists = new Dictionary<string, HashSet<string>?>(StringComparer.Ordinal);
+        return changes.Where(change =>
+        {
+            if (change.Name == null)
+                return true;
+            if (!lists.TryGetValue(change.File, out var names))
+                lists[change.File] = names = PythonAllNames.Read(repoRoot, change.File);
+            return names == null || names.Contains(change.Name);
+        }).ToList();
     }
 
     private static readonly Regex HunkHeader = new(
