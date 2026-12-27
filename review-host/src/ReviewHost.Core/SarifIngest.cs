@@ -585,82 +585,7 @@ public static partial class SarifIngest
         {
             if (run.ValueKind != JsonValueKind.Object)
                 continue;
-
-            var rules = new List<RuleInfo>();
-            // A run of a known secret scanner (the SARIF tool name) reports secrets whatever the policy source is called.
-            var driverIsSecretScanner = TryGet(run, "tool", out var toolForName) && TryGet(toolForName, "driver", out var driverForName)
-                && SecretFindings.IsSecretScannerName(GetString(driverForName, "name"));
-            if (TryGet(run, "tool", out var tool) && TryGet(tool, "driver", out var driver)
-                && TryGet(driver, "rules", out var ruleArray) && ruleArray.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var rule in ruleArray.EnumerateArray())
-                {
-                    string? defaultLevel = null;
-                    if (TryGet(rule, "defaultConfiguration", out var configuration))
-                        defaultLevel = GetString(configuration, "level");
-                    string? description = null;
-                    if (TryGet(rule, "shortDescription", out var shortDescription))
-                        description = GetString(shortDescription, "text");
-                    rules.Add(new RuleInfo(GetString(rule, "id"), defaultLevel, description, HasSecretTag(rule)));
-                }
-            }
-
-            if (!TryGet(run, "results", out var results) || results.ValueKind != JsonValueKind.Array)
-                continue;
-            foreach (var result in results.EnumerateArray())
-            {
-                if (result.ValueKind != JsonValueKind.Object)
-                    continue;
-                if (list.Count >= 2 * IngestLimits.MaxResultsPerFile)
-                {
-                    list = KeepMostSevere(list, severityOf);
-                    truncated = true;
-                }
-
-                var kind = GetString(result, "kind");
-                if (string.Equals(kind, "pass", StringComparison.OrdinalIgnoreCase) || string.Equals(kind, "notApplicable", StringComparison.OrdinalIgnoreCase))
-                    continue;
-                // A result the scanner itself marks as suppressed is not a finding.
-                if (TryGet(result, "suppressions", out var suppressions) && suppressions.ValueKind == JsonValueKind.Array && suppressions.GetArrayLength() > 0)
-                    continue;
-
-                RuleInfo? info = null;
-                if (TryGet(result, "ruleIndex", out var indexElement) && indexElement.ValueKind == JsonValueKind.Number
-                    && indexElement.TryGetInt32(out var index) && index >= 0 && index < rules.Count)
-                    info = rules[index];
-
-                var ruleId = GetString(result, "ruleId");
-                if (string.IsNullOrWhiteSpace(ruleId) && TryGet(result, "rule", out var ruleRef))
-                    ruleId = GetString(ruleRef, "id");
-                if (string.IsNullOrWhiteSpace(ruleId))
-                    ruleId = info?.Id;
-                if (string.IsNullOrWhiteSpace(ruleId))
-                    ruleId = "unknown";
-                info ??= rules.FirstOrDefault(r => string.Equals(r.Id, ruleId, StringComparison.Ordinal));
-
-                var level = (GetString(result, "level") ?? info?.Level ?? "warning").Trim().ToLowerInvariant();
-
-                string? text = null;
-                if (TryGet(result, "message", out var message))
-                    text = GetString(message, "text") ?? GetString(message, "markdown");
-                var messageText = Clean(string.IsNullOrWhiteSpace(text) ? (info?.Description ?? ruleId) : text, IngestLimits.MaxMessageLength);
-
-                string? uri = null;
-                int? line = null;
-                if (TryGet(result, "locations", out var locations) && locations.ValueKind == JsonValueKind.Array
-                    && locations.GetArrayLength() > 0 && TryGet(locations[0], "physicalLocation", out var physical))
-                {
-                    if (TryGet(physical, "artifactLocation", out var artifact))
-                        uri = GetString(artifact, "uri");
-                    if (TryGet(physical, "region", out var region)
-                        && TryGet(region, "startLine", out var startLine)
-                        && startLine.ValueKind == JsonValueKind.Number
-                        && startLine.TryGetInt32(out var number) && number > 0)
-                        line = number;
-                }
-
-                list.Add(new SarifResult(ruleId!, level, messageText, uri, line, driverIsSecretScanner || info?.SecretTagged == true || HasSecretTag(result)));
-            }
+            ReadRun(run, severityOf, ref list, ref truncated);
         }
         if (list.Count > IngestLimits.MaxResultsPerFile)
         {
@@ -668,6 +593,142 @@ public static partial class SarifIngest
             truncated = true;
         }
         return list;
+    }
+
+    /// <summary>
+    /// Adds the results of one SARIF run to <paramref name="list"/>. Once the list holds twice <see cref="IngestLimits.MaxResultsPerFile"/> results,
+    /// the most severe are kept before the next result is read and <paramref name="truncated"/> is set.
+    /// </summary>
+    private static void ReadRun(JsonElement run, Func<string, Severity> severityOf, ref List<SarifResult> list, ref bool truncated)
+    {
+        // A run of a known secret scanner (the SARIF tool name) reports secrets whatever the policy source is called.
+        var driverIsSecretScanner = IsSecretScannerRun(run);
+        var rules = ReadRules(run);
+
+        if (!TryGet(run, "results", out var results) || results.ValueKind != JsonValueKind.Array)
+            return;
+        foreach (var result in results.EnumerateArray())
+        {
+            if (result.ValueKind != JsonValueKind.Object)
+                continue;
+            if (list.Count >= 2 * IngestLimits.MaxResultsPerFile)
+            {
+                list = KeepMostSevere(list, severityOf);
+                truncated = true;
+            }
+
+            var read = ReadResult(result, rules, driverIsSecretScanner);
+            if (read != null)
+                list.Add(read);
+        }
+    }
+
+    /// <summary>True when the SARIF <c>tool.driver.name</c> of the run is a known secret scanner (<see cref="SecretFindings.IsSecretScannerName"/>).</summary>
+    private static bool IsSecretScannerRun(JsonElement run) =>
+        TryGet(run, "tool", out var toolForName) && TryGet(toolForName, "driver", out var driverForName)
+        && SecretFindings.IsSecretScannerName(GetString(driverForName, "name"));
+
+    /// <summary>The rules of the run's <c>tool.driver.rules</c>, in their order, so a result's <c>ruleIndex</c> points into the list; empty when there are none.</summary>
+    private static List<RuleInfo> ReadRules(JsonElement run)
+    {
+        var rules = new List<RuleInfo>();
+        if (TryGet(run, "tool", out var tool) && TryGet(tool, "driver", out var driver)
+            && TryGet(driver, "rules", out var ruleArray) && ruleArray.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var rule in ruleArray.EnumerateArray())
+                rules.Add(ReadRule(rule));
+        }
+        return rules;
+    }
+
+    /// <summary>One rule: its id, default level, short description and whether its tags mark it as a secret rule.</summary>
+    private static RuleInfo ReadRule(JsonElement rule)
+    {
+        string? defaultLevel = null;
+        if (TryGet(rule, "defaultConfiguration", out var configuration))
+            defaultLevel = GetString(configuration, "level");
+        string? description = null;
+        if (TryGet(rule, "shortDescription", out var shortDescription))
+            description = GetString(shortDescription, "text");
+        return new RuleInfo(GetString(rule, "id"), defaultLevel, description, HasSecretTag(rule));
+    }
+
+    /// <summary>
+    /// One SARIF result, or null when it is not a finding (kind <c>pass</c> or <c>notApplicable</c>, or suppressed by the scanner). The rule is the one at
+    /// <c>ruleIndex</c>, else the first with the result's rule id.
+    /// </summary>
+    private static SarifResult? ReadResult(JsonElement result, List<RuleInfo> rules, bool driverIsSecretScanner)
+    {
+        if (IsNotAFinding(result))
+            return null;
+
+        var info = RuleAtIndex(result, rules);
+        var ruleId = RuleIdOf(result, info);
+        info ??= rules.FirstOrDefault(r => string.Equals(r.Id, ruleId, StringComparison.Ordinal));
+
+        var level = (GetString(result, "level") ?? info?.Level ?? "warning").Trim().ToLowerInvariant();
+        var messageText = MessageOf(result, info, ruleId);
+        ReadLocation(result, out var uri, out var line);
+
+        return new SarifResult(ruleId, level, messageText, uri, line, driverIsSecretScanner || info?.SecretTagged == true || HasSecretTag(result));
+    }
+
+    /// <summary>True for a result of kind <c>pass</c> or <c>notApplicable</c>, and for a result the scanner itself marks as suppressed.</summary>
+    private static bool IsNotAFinding(JsonElement result)
+    {
+        var kind = GetString(result, "kind");
+        if (string.Equals(kind, "pass", StringComparison.OrdinalIgnoreCase) || string.Equals(kind, "notApplicable", StringComparison.OrdinalIgnoreCase))
+            return true;
+        // A result the scanner itself marks as suppressed is not a finding.
+        return TryGet(result, "suppressions", out var suppressions) && suppressions.ValueKind == JsonValueKind.Array && suppressions.GetArrayLength() > 0;
+    }
+
+    /// <summary>The rule at the result's <c>ruleIndex</c>, or null when there is none or it is not a whole number in range.</summary>
+    private static RuleInfo? RuleAtIndex(JsonElement result, List<RuleInfo> rules)
+    {
+        if (TryGet(result, "ruleIndex", out var indexElement) && indexElement.ValueKind == JsonValueKind.Number
+            && indexElement.TryGetInt32(out var index) && index >= 0 && index < rules.Count)
+            return rules[index];
+        return null;
+    }
+
+    /// <summary>The rule id: <c>ruleId</c>, then <c>rule.id</c>, then the id of the rule at <c>ruleIndex</c>, the first that is not blank, else <c>unknown</c>.</summary>
+    private static string RuleIdOf(JsonElement result, RuleInfo? info)
+    {
+        var ruleId = GetString(result, "ruleId");
+        if (string.IsNullOrWhiteSpace(ruleId) && TryGet(result, "rule", out var ruleRef))
+            ruleId = GetString(ruleRef, "id");
+        if (string.IsNullOrWhiteSpace(ruleId))
+            ruleId = info?.Id;
+        if (string.IsNullOrWhiteSpace(ruleId))
+            ruleId = "unknown";
+        return ruleId;
+    }
+
+    /// <summary>The message: <c>message.text</c>, else <c>message.markdown</c>; when that is blank, the rule description, else the rule id. Cleaned by <see cref="Clean"/>.</summary>
+    private static string MessageOf(JsonElement result, RuleInfo? info, string ruleId)
+    {
+        string? text = null;
+        if (TryGet(result, "message", out var message))
+            text = GetString(message, "text") ?? GetString(message, "markdown");
+        return Clean(string.IsNullOrWhiteSpace(text) ? (info?.Description ?? ruleId) : text, IngestLimits.MaxMessageLength);
+    }
+
+    /// <summary>The URI and start line of the result's first location's <c>physicalLocation</c>; null for each that is missing. The line counts only when it is a whole number above zero.</summary>
+    private static void ReadLocation(JsonElement result, out string? uri, out int? line)
+    {
+        uri = null;
+        line = null;
+        if (!TryGet(result, "locations", out var locations) || locations.ValueKind != JsonValueKind.Array
+            || locations.GetArrayLength() == 0 || !TryGet(locations[0], "physicalLocation", out var physical))
+            return;
+        if (TryGet(physical, "artifactLocation", out var artifact))
+            uri = GetString(artifact, "uri");
+        if (TryGet(physical, "region", out var region)
+            && TryGet(region, "startLine", out var startLine)
+            && startLine.ValueKind == JsonValueKind.Number
+            && startLine.TryGetInt32(out var number) && number > 0)
+            line = number;
     }
 
     /// <summary>Keeps the <see cref="IngestLimits.MaxResultsPerFile"/> most severe results (file order among equals), so a flood of minor results cannot push a severe one out.</summary>
@@ -764,47 +825,84 @@ public static partial class SarifIngest
         if (text.IndexOfAny(['?', '#']) >= 0)
             return LocationKind.Refused;
 
+        var path = WithoutFileScheme(text);
+        if (path == null)
+            return LocationKind.Refused;
+
+        var decoded = DecodedPath(path);
+        if (decoded == null)
+            return LocationKind.Refused;
+
+        var stopped = WithoutRoot(decoded, repoRoot, out var relative);
+        if (stopped != null)
+            return stopped.Value;
+
+        return JoinSegments(relative, out file);
+    }
+
+    /// <summary>
+    /// The path of a <c>file:</c> URI (with an empty host or <c>localhost</c>), or the text itself when it has no scheme; null when the URI names
+    /// another host or has another scheme.
+    /// </summary>
+    private static string? WithoutFileScheme(string text)
+    {
         if (text.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
         {
             var rest = text[5..];
-            if (rest.StartsWith("//", StringComparison.Ordinal))
-            {
-                rest = rest[2..];
-                var slash = rest.IndexOf('/');
-                var host = slash < 0 ? rest : rest[..slash];
-                if (host.Length > 0 && !string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
-                    return LocationKind.Refused;
-                rest = slash < 0 ? "" : rest[slash..];
-            }
-            text = rest;
+            if (!rest.StartsWith("//", StringComparison.Ordinal))
+                return rest;
+            rest = rest[2..];
+            var slash = rest.IndexOf('/');
+            var host = slash < 0 ? rest : rest[..slash];
+            if (host.Length > 0 && !string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
+                return null;
+            return slash < 0 ? "" : rest[slash..];
         }
-        else if (text.Contains("://", StringComparison.Ordinal))
-        {
-            return LocationKind.Refused;
-        }
+        return text.Contains("://", StringComparison.Ordinal) ? null : text;
+    }
 
+    /// <summary>The path percent-decoded once, with a backslash read as <c>/</c> and the <c>/</c> before a drive letter removed; null when it holds a control character.</summary>
+    private static string? DecodedPath(string text)
+    {
         var decoded = Uri.UnescapeDataString(text).Replace('\\', '/');
         if (decoded.Any(char.IsControl))
-            return LocationKind.Refused;
+            return null;
         if (decoded.Length >= 3 && decoded[0] == '/' && char.IsAsciiLetter(decoded[1]) && decoded[2] == ':')
             decoded = decoded[1..];
+        return decoded;
+    }
 
+    /// <summary>
+    /// For an absolute path, the part under <paramref name="repoRoot"/> in <paramref name="relative"/>. Returns <see cref="LocationKind.None"/> for the root
+    /// itself, <see cref="LocationKind.Refused"/> for a path outside it, and null to go on with <paramref name="relative"/> (a relative path as given).
+    /// </summary>
+    private static LocationKind? WithoutRoot(string decoded, string repoRoot, out string relative)
+    {
+        relative = decoded;
         var isAbsolute = decoded.StartsWith('/') || (decoded.Length >= 2 && char.IsAsciiLetter(decoded[0]) && decoded[1] == ':');
-        if (isAbsolute)
-        {
-            var root = Path.GetFullPath(repoRoot).Replace('\\', '/').TrimEnd('/');
-            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-            if (root.Length == 0)
-                return LocationKind.Refused;
-            if (string.Equals(decoded.TrimEnd('/'), root, comparison))
-                return LocationKind.None;
-            if (!decoded.StartsWith(root + "/", comparison))
-                return LocationKind.Refused;
-            decoded = decoded[(root.Length + 1)..];
-        }
+        if (!isAbsolute)
+            return null;
+        var root = Path.GetFullPath(repoRoot).Replace('\\', '/').TrimEnd('/');
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (root.Length == 0)
+            return LocationKind.Refused;
+        if (string.Equals(decoded.TrimEnd('/'), root, comparison))
+            return LocationKind.None;
+        if (!decoded.StartsWith(root + "/", comparison))
+            return LocationKind.Refused;
+        relative = decoded[(root.Length + 1)..];
+        return null;
+    }
 
+    /// <summary>
+    /// Joins the segments of a relative path with <c>/</c>, skipping empty and <c>.</c> segments. A <c>..</c> segment or a first segment that is a
+    /// drive (<c>C:</c>) is refused, and a path with no segment left is <see cref="LocationKind.None"/>.
+    /// </summary>
+    private static LocationKind JoinSegments(string relative, out string file)
+    {
+        file = "";
         var segments = new List<string>();
-        foreach (var segment in decoded.Split('/'))
+        foreach (var segment in relative.Split('/'))
         {
             if (segment.Length == 0 || segment == ".")
                 continue;

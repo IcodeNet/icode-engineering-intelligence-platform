@@ -311,6 +311,40 @@ public sealed class SarifIngestCollectSnapshotTests : IDisposable
     }
 
     [Fact]
+    public void LocationForms_AreNormalised_OnlyTheFirstLocationCounts_AndALineNeedsAFile()
+    {
+        var absolute = _ws.Repo.Replace('\\', '/');
+        var prefix = absolute.StartsWith('/') ? "file://" : "file:///";
+        var results = string.Join(",",
+            Result("A", "error", "./src\\\\a.cs", 2),
+            Result("B", "error", prefix + absolute + "/src/b%20c.cs", 3),
+            Result("C", "error", null, null, extra: "\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"src/x.cs\",\"uriBaseId\":\"SRCROOT\"}}}]"),
+            Result("D", "error", "", 5),
+            Result("E", "error", null, null),
+            Result("F", "error", absolute, 6),
+            Result("G", "error", "src/bad%FF.js", 7),
+            Result("H", "error", "src\\\\..\\\\..\\\\x.cs", 8),
+            Result("I", "error", "src/%252e%252e/y.cs", 0),
+            "{\"ruleId\":\"J\",\"level\":\"error\",\"message\":{\"text\":\"m\"},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"first.cs\"},\"region\":{\"startLine\":9}}},"
+                + "{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"../second.cs\"},\"region\":{\"startLine\":10}}}]}");
+        _ws.WriteIngest("a.sarif", Sarif(results));
+        Pin($"""
+            finding SarifIngest-scan.D | scan.D | Blocker |  | - | Ingest | adv=0 noInline=1 secret=0 gates=0 | m | -
+            finding SarifIngest-scan.E | scan.E | Blocker |  | - | Ingest | adv=0 noInline=1 secret=0 gates=0 | m | -
+            finding SarifIngest-scan.F | scan.F | Blocker |  | - | Ingest | adv=0 noInline=1 secret=0 gates=0 | m | -
+            finding SarifIngest-scan.J | scan.J | Blocker | first.cs | 9 | Ingest | adv=0 noInline=1 secret=0 gates=0 | m | -
+            finding SarifIngest-scan.I | scan.I | Blocker | src/%2e%2e/y.cs | - | Ingest | adv=0 noInline=1 secret=0 gates=0 | m | -
+            finding SarifIngest-scan.A | scan.A | Blocker | src/a.cs | 2 | Ingest | adv=0 noInline=1 secret=0 gates=0 | m | -
+            finding SarifIngest-scan.B | scan.B | Blocker | src/b c.cs | 3 | Ingest | adv=0 noInline=1 secret=0 gates=0 | m | -
+            finding SarifIngest-scan.G | scan.G | Blocker | src/bad%FF.js | 7 | Ingest | adv=0 noInline=1 secret=0 gates=0 | m | -
+            finding SarifIngest-scan.C | scan.C | Blocker | src/x.cs | - | Ingest | adv=0 noInline=1 secret=0 gates=0 | m | -
+            finding SarifIngest-scan.ingest-incomplete | scan.ingest-incomplete | Blocker |  | - | Ingest | adv=0 noInline=1 secret=0 gates=1 | Scanner results for source 'scan' were not fully read, so the gate cannot rely on them: 1 result(s) were skipped because their location is not a path inside the repository | {Incomplete}
+            limit SarifIngest | skip | 1 | Source 'scan': 1 result(s) were skipped because their location is not a path inside the repository.
+
+            """, Collect(Gating("a.sarif"), []));
+    }
+
+    [Fact]
     public void EachLevel_MapsThroughTheSeverityMap_AndAnUnknownLevelReadsAsWarning()
     {
         var results = string.Join(",", Result("E", "error", "e.cs", 1), Result("W", "warning", "w.cs", 1), Result("N", "note", "n.cs", 1),
