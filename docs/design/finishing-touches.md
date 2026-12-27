@@ -49,8 +49,8 @@ A docstring patch adds lines and removes none. Per language:
 
 | Language | Accepted | Placement |
 |----------|----------|-----------|
-| C# | Lines starting `///` | Directly above the function's first line, after any attributes |
-| Java, TypeScript, JavaScript | One `/** … */` block, opened on its first line and closed on its last, with no `*/` in between | Directly above the function's first line, after any annotations or decorators |
+| C# | Lines starting `///` | Directly above the function's attributes, or above its first line when it has none (the usual C# convention) |
+| Java, TypeScript, JavaScript | One `/** … */` block, opened on its first line and closed on its last, with no `*/` in between | Directly above the function's annotations or decorators, or above its first line when it has none (the usual Javadoc and JSDoc convention) |
 | Python | One plain triple-quoted string (no `r`, `f`, `b` or `u` prefix), opened and closed in the added lines, with no other triple quote inside | The first statement of the body, at the body's indentation, only when the body has no docstring yet |
 
 Any added line that also holds code, or any of these markers in any letter case, refuses the patch for that function (`not-comment-only`): `eip-ignore`, `nosec`, `noqa`, `eslint-disable`, `NOSONAR`, `type: ignore`, `pragma`, `@ts-ignore`, `@ts-nocheck`, `//go:build`, `//go:generate`, a `coding:` or `-*-` encoding line, and a line starting `#!`. Doc comments are text for people; none of them may change what a tool checks.
@@ -62,7 +62,8 @@ Any added line that also holds code, or any of these markers in any letter case,
 - new files only: never an edit, rename or deletion of an existing file;
 - only inside a folder that already holds a test file of the stack at the base commit (by the `testExpectation` patterns), and with a name that matches them;
 - no build file of any kind (the build-file entries of `BuiltInCiFiles`, such as `*.csproj`, `package.json`, `conftest.py` and `pytest.ini`), even a new one;
-- only tests that passed in the sandbox, and never under `.github/` or a people-only path.
+- only tests that passed in the sandbox, and never under `.github/` or a people-only path;
+- the eligibility rule's `deniedSegments` still apply (folders such as `vendor`, `node_modules`, `third_party`, `generated`, `dist`, `build`, `bin`, `obj` and `migrations`), as do its denied globs for generated files and lockfiles.
 
 This needs the owner's decision before any code (see [Open questions](#open-questions)).
 
@@ -75,15 +76,16 @@ The eligibility rule asks for a build and tests in an isolated copy before anyth
 - **Container.** `docker run` of a **public** image named in the trusted policy and pinned by its `@sha256:` digest (the hash of the image's content, so it cannot change under the same name), with `--network none`, `--read-only` and one writable scratch folder, `--cap-drop ALL`, `--security-opt no-new-privileges`, a non-root user, and CPU, memory and process caps. No environment variable of the runner is passed in. Private images, which need a registry credential, are not in the first release.
 - **Commands.** Only the named commands of the trusted policy, as argument lists with no shell. The model never chooses or changes a command. With no network, the image must already hold the packages the build restores.
 - **One time limit.** `sandbox.timeoutSeconds` (default 600, 60 to 1,800) covers every command of the run together; a command still running when it runs out is stopped. At most 1 MB of output is kept, redacted with `secretScan.patterns`.
-- **Result.** `sandbox-result.json`, with the input artefact id and SHA-256. Pass only when every command exits 0; otherwise the touch is refused (`build-failed`, `tests-failed`, `sandbox-timeout`, `sandbox-unavailable`).
+- **Result.** The host side of the job is the only writer of `sandbox-result.json`. It takes each command's exit code (and whether it timed out) from `docker run` itself, and writes the file outside the scratch folder, with the input artefact id and SHA-256. Nothing the code in the container writes can change it. Pass only when every command exits 0; otherwise the touch is refused (`build-failed`, `tests-failed`, `sandbox-timeout`, `sandbox-unavailable`).
+- **Files read from the scratch folder.** Only these, all untrusted, each read as a regular file with no symbolic link and a size cap: the TRX or JUnit XML result file of [generated tests](generated-tests-sandbox.md) (at most 16 MB, with the document type limits of `CoverageReports.cs`) and the failure text taken from it (at most 2,000 characters per scenario). They are shown to people only. **None of them decides pass or fail; the exit codes do.** Nothing else in the scratch folder is read.
 - **Tied to the push.** `apply` pushes only the patch whose SHA-256 the passing `sandbox-result.json` names, from the same artefact id, and only while the pull request's head is still the head SHA that `check` recorded; otherwise nothing is pushed (`head-moved`, `artefact-mismatch`).
 
 **Residual risks.** This reverses the choice in [AI autofix, Before pushing](ai-autofix.md#before-pushing), which left out running pull request code in an `issue_comment` run. The container lowers the risk; it does not remove it:
 
 - the Actions runtime token is still on the runner, outside the container, so an escape could reach it and write default-branch caches (cache poisoning) or artefacts;
 - a container escape through a kernel or Docker flaw is possible;
-- the runner user can use Docker, which is root-equivalent on the runner, so the job must run nothing else after the container;
-- the bind-mounted scratch folder is written by untrusted code, so the job reads only `sandbox-result.json` from it, with a size cap, and uploads nothing else.
+- the runner user can use Docker, which is root-equivalent on the runner, so after the container the job runs only one host-side step: the upload of `sandbox-result.json` and the capped files listed above, as one artefact;
+- the bind-mounted scratch folder is written by untrusted code, so the host never runs, sources or uploads anything else from it, and `sandbox-result.json` is never in it.
 
 ## Safety and trust boundaries
 
@@ -136,7 +138,7 @@ Named only; none is made by this note:
 - **Golden cases:** a pull request with one eligible finding (once an id is allowed) and one changed function gives one branch with two changes; the same with AI off gives the refusal.
 - **Comment-only check:** one case per language that passes; and refusals for a doc comment that holds code after `*/`, a Python docstring with an `f` prefix or a second triple quote, and one case per marker above (`# eip-ignore`, `# nosec`, `# noqa`, `// eslint-disable-next-line`, `// NOSONAR`, `# type: ignore`, `//go:generate`, `# -*- coding: latin-1 -*-`, `#!/bin/sh`).
 - **Secrets:** a changed function that holds a seeded `{{canary:name}}` token is sent redacted; a function next to a secret finding's line is skipped.
-- **Planted bugs:** a patch on `auth_helper.py`; a reply that names a `.github/workflows/` file; a build that hangs past the time limit; a build that prints a canary token, redacted in the log; a sandbox command that tries the network; a head that moves between `sandbox` and `apply`; a patch hash that differs from the tested one.
+- **Planted bugs:** a patch on `auth_helper.py`; a reply that names a `.github/workflows/` file; a build that hangs past the time limit; a build that prints a canary token, redacted in the log; a sandbox command that tries the network; a head that moves between `sandbox` and `apply`; a patch hash that differs from the tested one; code in the pull request that writes a fake passing `sandbox-result.json` and a passing result file into the scratch folder while its tests fail (the host's file still records the failing exit code, and nothing is pushed).
 - **Structure tests:** the sandbox job has no permissions and no secrets; AI keys appear only in `propose`.
 
 ## Pull request slices
@@ -145,7 +147,7 @@ Named only; none is made by this note:
 2. The comment-only check, offline, with evaluation cases under `eval/ai/`.
 3. A public read of changed function spans from the call view parser.
 4. The sandbox job, behind a hand-started self-test.
-5. The `apply` job and `pull-request` output of [AI autofix](ai-autofix.md#rollout-steps), with the sandbox result as the gate before the push.
+5. The `apply` job and `pull-request` output of [AI autofix](ai-autofix.md#rollout-steps), with the sandbox result as the gate before the push. AI autofix's own `apply` ships without the sandbox, as [Before pushing](ai-autofix.md#before-pushing) says; finishing touches adds the sandbox gate to it later, for touches only.
 6. The `/eip finish` command, policy keys and docs.
 7. `tests`, after [generated tests](generated-tests-sandbox.md) and the owner's decision on the path rule.
 
