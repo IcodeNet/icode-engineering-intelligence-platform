@@ -1068,4 +1068,38 @@ public class SarifIngestSkillTests : IDisposable
         Assert.False(underLossy.IsSuppressed);
         Assert.All(applied.Where(f => f.Rule == "scan.R1"), f => Assert.False(f.IsSuppressed));
     }
+
+    // The lossy name and two literal files that differ only in letter case all read back as one location. One result on each literal file
+    // expands to every name; the copies are deduplicated, so each name has one finding, not two.
+    [Fact]
+    public void CopiesUnderSeveralNames_AreDeduplicated_OnePerName()
+    {
+        const string lossy = "\"src/a%41\\377.js\"";
+        string[] changed = [lossy, "src/a%41%FF.js", "SRC/a%41%FF.js"];
+        _ws.WriteIngest("scan.sarif", Sarif(Result("R1", "error", SarifWriter.ArtifactUri(changed[1]), 2) + "," + Result("R1", "error", SarifWriter.ArtifactUri(changed[2]), 2)));
+
+        var findings = Run("ingest:\n  - name: scan\n    path: scan.sarif\n", changed);
+
+        Assert.Equal(new[] { lossy, "SRC/a%41%FF.js", "src/a%41%FF.js" }, Ingested(findings).Select(f => f.File).OrderBy(f => f, StringComparer.Ordinal).ToArray());
+    }
+
+    // Copies under several names count toward maxFindings. With maxFindings 1, one result on the lossy and the literal name is reported once,
+    // and the copy left out is not dropped without a word: a gating source gives its incomplete-read finding, an advisory source a note.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CopiesOverMaxFindings_AreCapped_AndTheCapIsReported(bool advisory)
+    {
+        const string lossy = "\"src/a%41\\377.js\"";
+        _ws.WriteIngest("scan.sarif", Sarif(Result("R1", "error", SarifWriter.ArtifactUri(lossy), 2)));
+        var policy = $"ingest:\n  - name: scan\n    path: scan.sarif\n    maxFindings: 1\n    advisory: {(advisory ? "true" : "false")}\n";
+
+        var findings = Run(policy, [lossy, "src/a%41%FF.js"]);
+
+        Assert.Single(findings, f => f.Rule == "scan.R1");
+        if (advisory)
+            Assert.Contains(Notes(findings), n => n.Contains("maxFindings", StringComparison.Ordinal) && n.Contains("every changed name", StringComparison.Ordinal));
+        else
+            Assert.Contains(findings, f => f.Rule == "scan.ingest-incomplete" && f.Message.Contains("maxFindings", StringComparison.Ordinal));
+    }
 }

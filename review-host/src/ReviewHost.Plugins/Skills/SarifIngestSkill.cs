@@ -42,8 +42,10 @@ public sealed class SarifIngestSkill : IReviewSkill
             return [];
 
         var result = SarifIngest.Collect(config, _ingestDir(), context.RepoRoot, SarifIngest.WithNamesAsText(context.AllChangedFiles), context.FullUnifiedDiff, context.Limits);
-        var findings = new List<Finding>(ConfigFindings.FromWarnings(result.Notes));
-        findings.AddRange(result.Findings.SelectMany(f => UnderChangedNames(f, context.AllChangedFiles)));
+        var notes = new List<string>(result.Notes);
+        var reported = SarifIngestNameCopies.Reported(result.Findings, context.AllChangedFiles, config, context.Limits, notes);
+        var findings = new List<Finding>(ConfigFindings.FromWarnings(notes));
+        findings.AddRange(reported);
         return findings;
     }
 
