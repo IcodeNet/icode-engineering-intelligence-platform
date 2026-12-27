@@ -17,7 +17,35 @@ public static partial class SarifIngest
             return [AnyLine];
         var set = added.UnderNameOrSlashForm(file) is { } lines ? new HashSet<int>(lines.Select(l => l.Number)) : [];
         set.UnionWith(MarkedKeyLines(file, added));
+        set.UnionWith(added.ByFile.Where(entry => IsReadBackFormOf(entry.Key, file)).SelectMany(entry => entry.Value.Select(l => l.Number)));
         return set;
+    }
+
+    /// <summary>
+    /// The location that <see cref="NormalizeLocation"/> gives for the URI that EIP's own SARIF output writes for <paramref name="key"/>
+    /// (<see cref="SarifWriter.ArtifactUri"/>): the URI decoded, with a backslash read as <c>/</c>.
+    /// </summary>
+    public static string ReadBackForm(string key) => Uri.UnescapeDataString(SarifWriter.ArtifactUri(key)).Replace('\\', '/');
+
+    /// <summary>
+    /// True when <paramref name="key"/> is a name that is not valid UTF-8 whose location, as EIP writes it, reads back as <paramref name="file"/> but would not
+    /// be mapped to it by <see cref="PercentEncodedLossyKey"/>. That is a name that also holds a literal <c>%</c> and two hex digits, such as
+    /// <c>"src/a%41\377.js"</c>: EIP writes <c>src/a%2541%FF.js</c>, decoding gives <c>src/a%41%FF.js</c>, and reading each <c>%XX</c> there as a byte gives
+    /// <c>"src/aA\377.js"</c>, a different name.
+    /// </summary>
+    private static bool IsReadBackFormOf(string key, string file) =>
+        GitQuotedPath.IsLossy(key)
+        && string.Equals(ReadBackForm(key), file, StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(PercentEncodedLossyKey(file), key, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The one changed name that is not valid UTF-8 whose location, as EIP writes it, reads back as <paramref name="file"/> and that
+    /// <see cref="PercentEncodedLossyKey"/> does not give (<see cref="IsReadBackFormOf"/>), or null when there is none or more than one.
+    /// </summary>
+    public static string? LossyKeyReadBackAs(IReadOnlyList<string> changedFiles, string file)
+    {
+        var matches = changedFiles.Where(f => IsReadBackFormOf(f, file)).Take(2).ToList();
+        return matches.Count == 1 ? matches[0] : null;
     }
 
     /// <summary>
@@ -32,12 +60,20 @@ public static partial class SarifIngest
 
     /// <summary>
     /// <paramref name="changedFiles"/> with, after each name that is not valid UTF-8, the form it reads as text (<see cref="GitQuotedPath.DisplayForm"/>),
-    /// so a scanner location that writes such a name with U+FFFD counts as a changed file.
+    /// so a scanner location that writes such a name with U+FFFD counts as a changed file, and the location that EIP's own SARIF output gives for it
+    /// once decoded (<see cref="ReadBackForm"/>), so that location counts too when it also holds a literal <c>%</c> and two hex digits.
     /// </summary>
     public static IReadOnlyList<string> WithNamesAsText(IReadOnlyList<string> changedFiles) =>
         changedFiles.Any(GitQuotedPath.IsLossy)
-            ? changedFiles.SelectMany(f => GitQuotedPath.IsLossy(f) ? new[] { f, GitQuotedPath.DisplayForm(f) } : new[] { f }).ToList()
+            ? changedFiles.SelectMany(f => GitQuotedPath.IsLossy(f) ? LossyForms(f) : new[] { f }).ToList()
             : changedFiles;
+
+    // A name that is not valid UTF-8, its text form, and the location EIP writes for it when PercentEncodedLossyKey would not map that location back.
+    private static string[] LossyForms(string key)
+    {
+        var readBack = ReadBackForm(key);
+        return IsReadBackFormOf(key, readBack) ? [key, GitQuotedPath.DisplayForm(key), readBack] : [key, GitQuotedPath.DisplayForm(key)];
+    }
 
     /// <summary>
     /// The key a location gives when it percent-encodes raw bytes of a file name that are not valid UTF-8, such as <c>src/bad%FF.js</c>: decoding leaves

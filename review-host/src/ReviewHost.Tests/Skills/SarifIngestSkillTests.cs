@@ -1004,6 +1004,7 @@ public class SarifIngestSkillTests : IDisposable
     [InlineData("\"src/caf\\303\\251 \\377.js\"")]
     [InlineData("/\"\\377\"")]
     [InlineData("%22%5C377%22")]
+    [InlineData("\"src/a%41\\377.js\"")]
     public void ALocationThatEipWrites_ReadsBackAsTheSameKey(string key)
     {
         _ws.WriteIngest("secrets.sarif", Sarif(Result("aws-access-key", "error", SarifWriter.ArtifactUri(key), 2)));
@@ -1012,5 +1013,21 @@ public class SarifIngestSkillTests : IDisposable
 
         var finding = Assert.Single(Ingested(findings));
         Assert.Equal(key, finding.File);
+    }
+
+    // A name that is not valid UTF-8 and also holds a literal %41 is written src/a%2541%FF.js. Decoding gives src/a%41%FF.js, which read byte by
+    // byte would be a different name, src/aA<0xFF>.js; the location is matched to the name EIP wrote it for, on its own lines too.
+    [Fact]
+    public void ALocationThatEipWritesForALossyNameWithALiteralPercent_IsKeptOnItsLine()
+    {
+        const string escaped = "src/a%41\\377.js";
+        var key = $"\"{escaped}\"";
+        Assert.Equal("src/a%2541%FF.js", SarifWriter.ArtifactUri(key));
+        _ws.WriteIngest("secrets.sarif", Sarif(Result("aws-access-key", "error", SarifWriter.ArtifactUri(key), 2)));
+
+        var findings = Run(SecretsPolicy("lines"), [key], QuotedNewFileDiff(escaped));
+
+        var finding = Assert.Single(Ingested(findings));
+        Assert.Equal((key, (int?)2), (finding.File, finding.Line));
     }
 }

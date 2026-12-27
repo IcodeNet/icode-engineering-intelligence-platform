@@ -99,7 +99,7 @@ The `artifactLocation.uri` of a result, and of its fix, is the file's path from 
 | `src\a.cs` (a backslash in the name) | `src%5Ca.cs` |
 | a name that is not valid UTF-8, with the byte 0xFF (git writes it `"src/bad\377.js"`) | `src/bad%FF.js` |
 
-A reader that decodes the URI gets the file's real name, bytes included. SARIF ingest reads each of these back to the same file.
+A reader that decodes the URI gets the file's real name, bytes included. SARIF ingest reads each of these back to the same file, also a name that is not valid UTF-8 and holds a literal `%` and two hex digits (`src/a%2541%FF.js`). A name with a control character, such as a tab, is written too (`%09`), but ingest refuses a location with a control character and counts it as refused, so such a result is not read back.
 
 ### Suppressions in `results.sarif`
 
