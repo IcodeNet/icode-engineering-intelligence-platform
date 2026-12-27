@@ -17,7 +17,7 @@ internal enum ChangedFileKind
 }
 
 /// <summary>
-/// The one classifier that hotspot churn, blast radius, the cognitive complexity diff proxy and the conditional, branching and cyclomatic keyword fallback use to leave out changed files that carry no code signal. It looks at the
+/// The one classifier that hotspot churn, blast radius, the cognitive complexity diff proxy, the nesting depth diff proxy and the conditional, branching and cyclomatic keyword fallback use to leave out changed files that carry no code signal. It looks at the
 /// repository-relative path only (directory names and extension, ignoring case), never at the content. <c>paths.exclude</c> is separate:
 /// the host removes those files from the change before any check runs, so the classifier sees only what remains.
 /// </summary>
@@ -81,7 +81,7 @@ internal static class ChangedFileClassifier
     internal static bool IsSkipped(string path) => Classify(path) != ChangedFileKind.Source;
 
     /// <summary>
-    /// True when hotspot churn, the review effort estimate and the cognitive complexity diff proxy skip the file: <see cref="IsSkipped"/>, except CI and deploy definitions and dependency manifests, whose frequent change is a
+    /// True when hotspot churn, the review effort estimate and the diff fallbacks (cognitive complexity, nesting depth, and the conditional, branching and cyclomatic keyword counts) skip the file: <see cref="IsSkipped"/>, except CI and deploy definitions and dependency manifests, whose frequent change is a
     /// real defect signal (<see cref="IsPipelineOrDependencyFile"/>). Blast radius still skips them, because nothing imports them.
     /// </summary>
     internal static bool IsSkippedForChurn(string path) => IsSkipped(path) && !IsPipelineOrDependencyFile(path);
