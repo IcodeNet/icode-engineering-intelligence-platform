@@ -229,7 +229,7 @@ public class BootstrapGoldenTests : IDisposable
         return (process.ExitCode, (output + error.Result).Replace("\r\n", "\n"));
     }
 
-    // The tool is built beside this test project (ReviewHost.Tests.csproj builds it first), in the same configuration and target framework.
+    // The tool is built in the same configuration and target framework as this test project (ReviewHost.Tests.csproj builds it first).
     private static string ToolPath()
     {
         var output = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
