@@ -1459,7 +1459,11 @@ report:
 
 The merge risk answers "how careful should the merge be?" in one word, for one commit. `report.md` and the sticky comment carry one line near the top: in `report.md` right after the header, above the pre-merge checks table; in the comment right after its first line (the risk badge, findings and gate). For example:
 
-> **Merge risk: Moderate** (a normal review is needed), for commit [`1a2b3c4`](https://github.com/acme-co/acme-orders-web/commit/1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b). Why: 1. PR risk tier is Medium (score 64 of 100). 2. 2 active Major findings do not block the merge gate. 3. The PR description check gave a warning.
+> **Merge risk: Moderate (level 3 of 5)** (a normal review is needed), for commit [`1a2b3c4`](https://github.com/acme-co/acme-orders-web/commit/1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b). Why: 1. PR risk tier is Medium (score 64 of 100). 2. 2 active Major findings do not block the merge gate. 3. The PR description check gave a warning.
+
+"Level 3 of 5" is the place of the level on the scale of five in the table below, from level 1 (Minimal) to level 5 (Critical), so a reader can see how far it is from the top without the table. A level the line does not know shows as "unknown", with no place on the scale.
+
+`report.md` has one risk headline, this line: the [PR risk tier](#risk-thresholds-and-critical-paths) is in the collapsed Dimensions block, as one input to the merge risk. The first line of the comment still shows the PR risk tier badge ("Risk: Low") before it; that line is built by `.github/scripts/build-pr-comment.sh` and changes in a later pull request ([issue #425](https://github.com/IcodeNet/icode-engineering-intelligence-platform/issues/425)).
 
 The short commit SHA (the first 7 characters of the commit's 40-character hexadecimal id) links to the full commit, so nobody reads the level for a later push. It is the pull request head commit, or the merge group head commit in a merge queue run. The line shows at most 3 reasons; `run-summary.json` lists them all. The merge risk adds no finding and never changes the gate.
 
