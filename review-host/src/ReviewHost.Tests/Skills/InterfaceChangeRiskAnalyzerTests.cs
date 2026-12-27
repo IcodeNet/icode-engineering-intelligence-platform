@@ -401,8 +401,7 @@ public class InterfaceChangeRiskAnalyzerTests
     [InlineData("__all__ = ('a,b')\n", null)]
     [InlineData("__all__ = ('a',)\n", "a")]
     [InlineData("__all__ = ()\n", "")]
-    // A comma inside a string is part of the name, not a separator.
-    [InlineData("__all__ = ['a,b']\n", "a,b")]
+    // A comma inside a string is part of the name, not a separator: PythonAll_CommaInsideStringStaysInOneName checks the exact names.
     // A leading comma and two commas in a row are not valid Python, so the list is not read.
     [InlineData("__all__ = [,]\n", null)]
     [InlineData("__all__ = [,'a']\n", null)]
@@ -445,5 +444,19 @@ public class InterfaceChangeRiskAnalyzerTests
         var names = PythonAllNames.Parse(source);
 
         Assert.Equal(expected, names == null ? null : string.Join(',', names.Order(StringComparer.Ordinal)));
+    }
+
+    // A comma inside a string is part of the name, not a separator. The names are compared one by one, because joining
+    // them with commas would make the one name a,b look the same as the two names a and b.
+    [Fact]
+    public void PythonAll_CommaInsideStringStaysInOneName()
+    {
+        var single = PythonAllNames.Parse("__all__ = ['a,b']\n");
+        Assert.NotNull(single);
+        Assert.Equal("a,b", Assert.Single(single));
+
+        var two = PythonAllNames.Parse("__all__ = ['a, b', 'c']\n");
+        Assert.NotNull(two);
+        Assert.Equal(["a, b", "c"], two.Order(StringComparer.Ordinal));
     }
 }
