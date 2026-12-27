@@ -99,16 +99,19 @@ The fix efforts are `Quick win` (a fix of a few lines, or one that EIP proposes 
 
 ### The rule table
 
-A finding is looked up by its key: the rule id, except for these cases. A `PrRisk` finding is looked up by its finding id, such as `PrRisk-BlastRadius`, because one rule holds many dimensions. A custom rule (`Custom-<id>`) uses the key `Custom-*`. An AI review finding (id `AICodeReview-<n>`) uses its rule when the rule starts with `AI-` and is in the table, else `AI-*`. An ingested scanner result (id `SarifIngest-...`) uses `SarifIngest:incomplete` when it says the results were not fully read, `SarifIngest:secret` for a secret, else `SarifIngest:other`. A key that is not in the table gives `Not checked` and `Moderate`.
+A finding is looked up by its key: the rule id, except for these cases. A `PrRisk` or `DependencyReview` finding is looked up by its finding id, such as `PrRisk-BlastRadius` or `DependencyReview-DeniedLicence`, because one rule holds findings of different kinds. A custom rule (`Custom-<id>`) uses the key `Custom-*`. An AI review finding (id `AICodeReview-<n>`) uses its rule when the rule starts with `AI-` and is in the table, else `AI-*`. An ingested scanner result (id `SarifIngest-...`) uses `SarifIngest:incomplete` when it says the results were not fully read (its rule ends with `.ingest-incomplete` and it always gates, so a scanner rule of that name does not count), `SarifIngest:secret` for a secret, else `SarifIngest:other`. A key that is not in the table gives `Not checked` and `Moderate`.
 
 | Key | Category | Fix effort in the table |
 |-----|----------|-------------------------|
 | `SecretScan` | Security | Moderate (remove the value and rotate it) |
 | `ActionPinning` | Security | Quick win |
-| `DependencyReview` | Security | Moderate |
+| `DependencyReview-Changes`, `DependencyReview-DeniedPackage` | Security | Moderate |
+| `DependencyReview-DeniedLicence`, `DependencyReview-LicenceNotAllowed` | Governance | Moderate (a licence policy decision) |
+| `DependencyReview-UnknownLicence` | Governance | Quick win |
 | `ArchitectureBoundary`, `CrossRepo-BoundaryViolation` | Maintainability | Moderate |
 | `TestExpectation`, `ChangedLineCoverage` | Tests | Moderate |
-| `WorkItemLinkage`, `WorkItemContext` | Governance | Quick win |
+| `WorkItemLinkage` | Governance | Quick win |
+| `WorkItemContext` (EIP cut the work item context short) | Configuration | Quick win |
 | `PrHygiene-Title`, `PrHygiene-Description`, `PrHygiene-WorkItem`, `PrHygiene-LinkedIssue` | Governance | Quick win |
 | `PrHygiene-Scope` | Governance | Moderate |
 | `PrHygiene-Docstrings` | Documentation | Moderate |
@@ -140,9 +143,9 @@ The `AI-` rule ids are the ones the built-in AI review prompt asks the model to 
 The fix effort in the table then gives way to two rules, in this order:
 
 1. A finding with a deterministic patch (`fix` in `findings.json`, such as a custom rule with a `replacement`) is a `Quick win`, whatever the table says.
-2. A function over its per-function limits (`PrRisk-FunctionComplexity`) is a `Larger change` when its worst metric is more than 1.5 times its limit, and `Moderate` otherwise. The worst metric is the one with the highest value divided by its limit, among cyclomatic complexity, cognitive complexity, conditionals, branches and nesting depth. With the default limit of 15, a cyclomatic complexity of 22 is `Moderate` and 23 is a `Larger change`; with the nesting limit of 5, a depth of 7 is `Moderate` and 8 is a `Larger change`.
+2. A function over its per-function limits (`PrRisk-FunctionComplexity`) is a `Larger change` when its worst metric is more than 1.5 times its limit, and `Moderate` otherwise. At half as much again as the limit, one extracted helper can no longer bring the function under it, so the fix is a redesign of the function rather than one step. The worst metric is the one with the highest value divided by its limit, among cyclomatic complexity, cognitive complexity, conditionals, branches and nesting depth. With the default limit of 15, a cyclomatic complexity of 22 is `Moderate` and 23 is a `Larger change`; with the nesting limit of 5, a depth of 7 is `Moderate` and 8 is a `Larger change`.
 
-A test (`FindingTaxonomyTests.EveryRuleInTheSource_HasATableEntry`) reads every rule id and `PrRisk` finding id in the Review Host source and fails when one has no entry, so a new rule cannot ship without a category.
+A test (`FindingTaxonomyTests.EveryRuleInTheSource_HasATableEntry`) reads the Review Host source and fails when a rule has no entry. It reads every `Rule =` assignment, resolving a string literal or a string constant, every constant whose name holds `Rule`, and every literal `PrRisk-` and `DependencyReview-` finding id. It also fails on a `Rule =` value it cannot resolve and on an interpolated `PrRisk-` or `DependencyReview-` id, except for a short list of expressions where the rule comes from the policy, a scanner or the AI model, so a new rule cannot ship without a category.
 
 A reader of 1.7 or earlier does not see `standardCategory` or `fixEffort`.
 

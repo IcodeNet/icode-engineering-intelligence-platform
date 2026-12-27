@@ -112,13 +112,8 @@ public static class AgentPromptMarkdown
         var shown = 0;
         foreach (var (f, file, line, rule, message, suggestion) in listed)
         {
-            var add = new List<string>();
-            var newFile = currentFile == null || !string.Equals(currentFile, file, StringComparison.Ordinal);
             var shownPath = file.Length == 0 ? NoFile : Clean(file, MaxPathChars);
-            if (newFile)
-                add.Add("File: " + shownPath);
-            if (newFile || currentLine != line)
-                add.Add(line > 0 ? string.Create(CultureInfo.InvariantCulture, $"  Line {line}") : "  Whole file");
+            var add = HeaderLines(currentFile, currentLine, file, line, shownPath);
             add.AddRange(FindingLines(f, shownPath, line, rule, message, suggestion, Clean));
 
             var needed = add.Sum(l => l.Length + 1);
@@ -134,6 +129,21 @@ public static class AgentPromptMarkdown
         var rest = listed.Count - shown;
         if (rest > 0)
             lines.Add(string.Create(CultureInfo.InvariantCulture, $"… and {rest} more {(rest == 1 ? "finding" : "findings")}"));
+        return lines;
+    }
+
+    /// <summary>
+    /// The heading lines before a finding: a <c>File:</c> line when its file differs from <paramref name="currentFile"/> (or nothing was written yet), and a
+    /// <c>  Line n</c> (or <c>  Whole file</c>) line when the file or the line differs from the last one written.
+    /// </summary>
+    private static List<string> HeaderLines(string? currentFile, int? currentLine, string file, int line, string shownPath)
+    {
+        var lines = new List<string>();
+        var newFile = currentFile == null || !string.Equals(currentFile, file, StringComparison.Ordinal);
+        if (newFile)
+            lines.Add("File: " + shownPath);
+        if (newFile || currentLine != line)
+            lines.Add(line > 0 ? string.Create(CultureInfo.InvariantCulture, $"  Line {line}") : "  Whole file");
         return lines;
     }
 

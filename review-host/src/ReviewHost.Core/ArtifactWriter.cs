@@ -96,7 +96,10 @@ public static class ArtifactWriter
             // Audit stamp (present since schema 1.2, so in every current schema): which policy and which EIP build produced this run.
             policy = (metadata?.Stamp is { } stamp) ? new { sha256 = stamp.Policy.Sha256, repoSha256 = stamp.Policy.RepoSha256, source = stamp.Policy.Source } : null,
             eip = (metadata?.Stamp is { } eipStamp) ? new { version = eipStamp.Eip.Version, commit = eipStamp.Eip.Commit } : null,
-            findings = findings.Select(f => new
+            // The fixed category and the fix effort are classified once per finding.
+            findings = (from f in findings
+                        let c = FindingTaxonomy.Classify(f)
+                        select new
             {
                 f.Id,
                 severity = f.Severity.ToString(),
@@ -105,8 +108,8 @@ public static class ArtifactWriter
                 f.File,
                 f.Category,
                 // Schema 1.8: the fixed category and the fix effort (FindingTaxonomy), next to the free-text Category.
-                standardCategory = FindingTaxonomy.Classify(f).Category,
-                fixEffort = FindingTaxonomy.Classify(f).FixEffort,
+                standardCategory = c.Category,
+                fixEffort = c.FixEffort,
                 f.Line,
                 f.Suggestion,
                 f.Confidence,

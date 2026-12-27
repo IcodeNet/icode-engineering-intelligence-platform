@@ -64,9 +64,11 @@ public sealed record FindingClass(string Category, string FixEffort);
 /// (<see cref="KeyOf"/>) is, in this order:
 /// <list type="number">
 /// <item>an AI review finding (id <c>AICodeReview-</c>): its rule when the rule starts with <c>AI-</c> and the table has it, else <see cref="AiUnknownKey"/>;</item>
-/// <item>an ingested scanner result (id <c>SarifIngest-</c>): <see cref="IngestIncompleteKey"/> for the finding that says the results were not fully read,
+/// <item>an ingested scanner result (id <c>SarifIngest-</c>): <see cref="IngestIncompleteKey"/> for the finding that says the results were not fully read
+/// (its rule ends with <c>.ingest-incomplete</c> and it has <see cref="Finding.AlwaysGates"/>, so a scanner rule of that name does not count),
 /// <see cref="IngestSecretKey"/> for a secret, else <see cref="IngestOtherKey"/>;</item>
-/// <item>a <c>PrRisk</c> finding: its finding id, such as <c>PrRisk-BlastRadius</c>, because one rule holds many dimensions;</item>
+/// <item>a <c>PrRisk</c> or <c>DependencyReview</c> finding (<see cref="FindingIdRules"/>): its finding id, such as <c>PrRisk-BlastRadius</c> or
+/// <c>DependencyReview-DeniedLicence</c>, because one rule holds findings of different kinds;</item>
 /// <item>a custom rule (rule <c>Custom-</c>, from <c>customRules</c>): <see cref="CustomRuleKey"/>;</item>
 /// <item>any other finding: its rule.</item>
 /// </list>
@@ -101,6 +103,9 @@ public static class FindingTaxonomy
     /// <summary>The finding id of a function over its per-function limits (<c>AstFindingBuilder.FunctionFindingId</c>).</summary>
     public const string FunctionComplexityId = "PrRisk-FunctionComplexity";
 
+    /// <summary>The rules whose findings are looked up by finding id, because one rule holds findings of different kinds.</summary>
+    public static readonly IReadOnlySet<string> FindingIdRules = new HashSet<string>(StringComparer.Ordinal) { "PrRisk", "DependencyReview" };
+
     private const string AiIdPrefix = "AICodeReview-";
     private const string IngestIdPrefix = "SarifIngest-";
     private const string IngestIncompleteSuffix = ".ingest-incomplete";
@@ -113,13 +118,17 @@ public static class FindingTaxonomy
         // Deterministic checks, by rule id.
         ["SecretScan"] = C(FindingCategories.Security, FixEfforts.Moderate),
         ["ActionPinning"] = C(FindingCategories.Security, FixEfforts.QuickWin),
-        ["DependencyReview"] = C(FindingCategories.Security, FixEfforts.Moderate),
+        ["DependencyReview-Changes"] = C(FindingCategories.Security, FixEfforts.Moderate),
+        ["DependencyReview-DeniedPackage"] = C(FindingCategories.Security, FixEfforts.Moderate),
+        ["DependencyReview-DeniedLicence"] = C(FindingCategories.Governance, FixEfforts.Moderate),
+        ["DependencyReview-LicenceNotAllowed"] = C(FindingCategories.Governance, FixEfforts.Moderate),
+        ["DependencyReview-UnknownLicence"] = C(FindingCategories.Governance, FixEfforts.QuickWin),
         ["ArchitectureBoundary"] = C(FindingCategories.Maintainability, FixEfforts.Moderate),
         ["CrossRepo-BoundaryViolation"] = C(FindingCategories.Maintainability, FixEfforts.Moderate),
         ["TestExpectation"] = C(FindingCategories.Tests, FixEfforts.Moderate),
         ["ChangedLineCoverage"] = C(FindingCategories.Tests, FixEfforts.Moderate),
         ["WorkItemLinkage"] = C(FindingCategories.Governance, FixEfforts.QuickWin),
-        ["WorkItemContext"] = C(FindingCategories.Governance, FixEfforts.QuickWin),
+        ["WorkItemContext"] = C(FindingCategories.Configuration, FixEfforts.QuickWin),
         ["PrHygiene-Title"] = C(FindingCategories.Governance, FixEfforts.QuickWin),
         ["PrHygiene-Description"] = C(FindingCategories.Governance, FixEfforts.QuickWin),
         ["PrHygiene-WorkItem"] = C(FindingCategories.Governance, FixEfforts.QuickWin),
@@ -186,14 +195,14 @@ public static class FindingTaxonomy
             return rule.StartsWith("AI-", StringComparison.Ordinal) && Table.ContainsKey(rule) ? rule : AiUnknownKey;
         if (finding.Id.StartsWith(IngestIdPrefix, StringComparison.Ordinal))
             return IngestKey(finding, rule);
-        if (string.Equals(rule, "PrRisk", StringComparison.Ordinal))
+        if (FindingIdRules.Contains(rule))
             return finding.Id;
         return rule.StartsWith("Custom-", StringComparison.Ordinal) ? CustomRuleKey : rule;
     }
 
     private static string IngestKey(Finding finding, string rule)
     {
-        if (rule.EndsWith(IngestIncompleteSuffix, StringComparison.Ordinal))
+        if (finding.AlwaysGates && rule.EndsWith(IngestIncompleteSuffix, StringComparison.Ordinal))
             return IngestIncompleteKey;
         return finding.IsSecret ? IngestSecretKey : IngestOtherKey;
     }

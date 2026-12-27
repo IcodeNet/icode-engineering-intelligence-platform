@@ -34,10 +34,29 @@ public class FindingTaxonomyTests : IDisposable
 
     private static readonly FindingFix OneLineFix = new() { StartLine = 3, EndLine = 3, ReplacementText = "const x = 1;" };
 
-    // A rule id that a production source file writes: a Rule = "..." literal, a constant whose name holds Rule or RuleName, or a PrRisk finding id.
-    private static readonly Regex RuleLiteral = new(@"\bRule\s*=\s*""(?<id>[^""]+)""", RegexOptions.CultureInvariant);
+    // The forms the scan reads in a production source file:
+    // - Rule = <right-hand side>, where the right-hand side is a string literal, a string constant (of the same file for a bare name, the only constant of
+    //   that name in the source for a dotted one) or one of AllowedRuleExpressions; anything else is unresolved and fails the scan;
+    // - a constant whose name holds Rule;
+    // - a literal finding id of a rule that is looked up by finding id (PrRisk-..., DependencyReview-...); an interpolated one ($"PrRisk-{...}") fails the scan.
+    private static readonly Regex RuleAssignment = new(@"\bRule\s*=(?!=)\s*(?<rhs>[^,;\r\n}]+?)\s*(?=[,;\r\n}])", RegexOptions.CultureInvariant);
     private static readonly Regex RuleConstant = new(@"const\s+string\s+\w*Rule\w*\s*=\s*""(?<id>[^""]+)""", RegexOptions.CultureInvariant);
-    private static readonly Regex PrRiskId = new(@"""(?<id>PrRisk-[A-Za-z]+)""", RegexOptions.CultureInvariant);
+    private static readonly Regex StringConstant = new(@"const\s+string\s+(?<name>\w+)\s*=\s*""(?<value>[^""]*)""", RegexOptions.CultureInvariant);
+    private static readonly Regex StringLiteral = new(@"^""(?<id>[^""]*)""$", RegexOptions.CultureInvariant);
+    private static readonly Regex DottedName = new(@"^(?:\w+\.)*(?<name>\w+)$", RegexOptions.CultureInvariant);
+    private static readonly Regex FindingIdLiteral = new(@"(?<!\$)""(?<id>(?:PrRisk|DependencyReview)-[A-Za-z]+)""", RegexOptions.CultureInvariant);
+    private static readonly Regex FindingIdInterpolated = new(@"\$""(?:PrRisk|DependencyReview)-[^""]*""", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Right-hand sides of <c>Rule =</c> that the scan cannot resolve to one id and accepts, each for a reason: a rule chosen from constants that the scan reads
+    /// anyway (<c>rule</c> in PrHygieneSkill), a rule named by the policy, a scanner or the AI model (custom rules, policy suppressions, SARIF ingest, AI review),
+    /// and records other than a finding that copy a rule (fix artefacts, the dashboard record).
+    /// </summary>
+    private static readonly HashSet<string> AllowedRuleExpressions = new(StringComparer.Ordinal)
+    {
+        "rule", "rule.RuleName", "finding.Rule", "f.Rule",
+        "IsValidRule(finding.Rule) ? finding.Rule : DefaultRule", "ReadString(item", "string.Equals(rule", "Text(item", "Clean(f.Rule)", "Clean(f.Rule) ?? \"\"",
+    };
 
     private static string SourceRoot()
     {
@@ -48,32 +67,93 @@ public class FindingTaxonomyTests : IDisposable
         return Path.Combine(dir!.FullName, "review-host", "src");
     }
 
-    /// <summary>Every rule id and PrRisk finding id that the production code writes, read from the source, so a new rule without an entry fails here.</summary>
-    internal static SortedSet<string> RuleIdsInSource()
+    private static List<(string Path, string Text)> ProductionSources()
     {
+        var sep = Path.DirectorySeparatorChar;
+        return Directory.EnumerateFiles(SourceRoot(), "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains($"{sep}ReviewHost.Tests{sep}", StringComparison.Ordinal) && !f.Contains($"{sep}obj{sep}", StringComparison.Ordinal)
+                && !f.EndsWith($"{sep}FindingTaxonomy.cs", StringComparison.Ordinal))
+            .OrderBy(f => f, StringComparer.Ordinal)
+            .Select(f => (f, File.ReadAllText(f)))
+            .ToList();
+    }
+
+    private static Dictionary<string, string> ConstantsOf(string text)
+    {
+        var constants = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (Match m in StringConstant.Matches(text))
+            constants.TryAdd(m.Groups["name"].Value, m.Groups["value"].Value);
+        return constants;
+    }
+
+    /// <summary>The id a <c>Rule =</c> right-hand side names, or null when the scan cannot resolve it.</summary>
+    private static string? Resolve(string rhs, Dictionary<string, string> local, Dictionary<string, HashSet<string>> global)
+    {
+        if (StringLiteral.Match(rhs) is { Success: true } literal)
+            return literal.Groups["id"].Value;
+        if (DottedName.Match(rhs) is not { Success: true } dotted)
+            return null;
+        var name = dotted.Groups["name"].Value;
+        // A bare name is a constant of the same file or it is not resolved (it may be a property or a local); a dotted name is the only constant of that name.
+        if (!rhs.Contains('.'))
+            return local.TryGetValue(name, out var value) ? value : null;
+        return global.TryGetValue(name, out var values) && values.Count == 1 ? values.First() : null;
+    }
+
+    /// <summary>
+    /// Every rule id and every finding id of a rule looked up by finding id that the production code writes, read from the source, and the places the scan
+    /// could not resolve. A new rule without an entry, or a rule the scan cannot read, fails <see cref="EveryRuleInTheSource_HasATableEntry"/>.
+    /// </summary>
+    internal static (SortedSet<string> Ids, List<string> Unresolved) RuleIdsInSource()
+    {
+        var sources = ProductionSources();
+        var global = GlobalConstants(sources);
         var ids = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var file in Directory.EnumerateFiles(SourceRoot(), "*.cs", SearchOption.AllDirectories))
+        var unresolved = new List<string>();
+        foreach (var (path, text) in sources)
+            ScanFile(Path.GetFileName(path), text, global, ids, unresolved);
+        return (ids, unresolved);
+    }
+
+    /// <summary>Every string constant of the production source, by name, with each value it has.</summary>
+    private static Dictionary<string, HashSet<string>> GlobalConstants(List<(string Path, string Text)> sources)
+    {
+        var global = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        foreach (var (name, value) in sources.SelectMany(s => ConstantsOf(s.Text)))
         {
-            var sep = Path.DirectorySeparatorChar;
-            if (file.Contains($"{sep}ReviewHost.Tests{sep}", StringComparison.Ordinal) || file.Contains($"{sep}obj{sep}", StringComparison.Ordinal)
-                || file.EndsWith($"{sep}FindingTaxonomy.cs", StringComparison.Ordinal))
-                continue;
-            var text = File.ReadAllText(file);
-            foreach (var regex in new[] { RuleLiteral, RuleConstant, PrRiskId })
-                foreach (Match m in regex.Matches(text))
-                    ids.Add(m.Groups["id"].Value);
+            if (!global.TryGetValue(name, out var values))
+                global[name] = values = new HashSet<string>(StringComparer.Ordinal);
+            values.Add(value);
         }
-        return ids;
+        return global;
+    }
+
+    /// <summary>Adds the ids that one source file writes to <paramref name="ids"/>, and the places it cannot resolve to <paramref name="unresolved"/>.</summary>
+    private static void ScanFile(string where, string text, Dictionary<string, HashSet<string>> global, SortedSet<string> ids, List<string> unresolved)
+    {
+        var local = ConstantsOf(text);
+        foreach (Match m in RuleAssignment.Matches(text))
+        {
+            var rhs = m.Groups["rhs"].Value;
+            if (Resolve(rhs, local, global) is { } id)
+                ids.Add(id);
+            else if (!AllowedRuleExpressions.Contains(rhs))
+                unresolved.Add($"{where}: Rule = {rhs}");
+        }
+        foreach (Match m in RuleConstant.Matches(text).Concat(FindingIdLiteral.Matches(text)))
+            ids.Add(m.Groups["id"].Value);
+        unresolved.AddRange(FindingIdInterpolated.Matches(text).Select(m => $"{where}: {m.Value}"));
     }
 
     [Fact]
     public void EveryRuleInTheSource_HasATableEntry()
     {
-        var ids = RuleIdsInSource();
-        Assert.True(ids.Count >= 40, $"the source scan found only {ids.Count} ids: {string.Join(", ", ids)}");
+        var (ids, unresolved) = RuleIdsInSource();
+        Assert.True(ids.Count >= 45, $"the source scan found only {ids.Count} ids: {string.Join(", ", ids)}");
+        Assert.True(unresolved.Count == 0, "rule ids the scan cannot resolve (use a string constant, or add the expression to AllowedRuleExpressions with its reason): " + string.Join("; ", unresolved));
 
-        // PrRisk is one rule with many dimensions: its findings are keyed by id. AI-General is the default AI rule, which names no category.
-        var missing = ids.Where(id => id != "PrRisk" && id != AiFindingValidator.DefaultRule && !FindingTaxonomy.Table.ContainsKey(id)).ToList();
+        // The rules looked up by finding id hold their ids in the table instead. AI-General is the default AI rule, which names no category.
+        var missing = ids.Where(id => !FindingTaxonomy.FindingIdRules.Contains(id) && id != AiFindingValidator.DefaultRule && !FindingTaxonomy.Table.ContainsKey(id)).ToList();
         Assert.True(missing.Count == 0, "rules without a FindingTaxonomy.Table entry: " + string.Join(", ", missing));
     }
 
@@ -83,7 +163,8 @@ public class FindingTaxonomyTests : IDisposable
         string[] constants =
         [
             PrHygieneSkill.TitleRule, PrHygieneSkill.DescriptionRule, PrHygieneSkill.WorkItemRule, PrHygieneSkill.LinkedIssueRule,
-            PrHygieneSkill.ScopeRule, PrHygieneSkill.DocstringsRule, ChangedLineCoverageSkill.RuleName, DependencyReviewSkill.RuleName,
+            PrHygieneSkill.ScopeRule, PrHygieneSkill.DocstringsRule, ChangedLineCoverageSkill.RuleName, DependencyReviewSkill.ChangesId, DependencyReviewSkill.DeniedPackageId,
+            DependencyReviewSkill.DeniedLicenceId, DependencyReviewSkill.LicenceNotAllowedId, DependencyReviewSkill.UnknownLicenceId,
             AiInventorySkill.RuleName, ActionPinningSkill.RuleName, GateLogic.ConfigurationRule, PluginRunner.PluginFailureRule,
             OrgPolicyLayer.LockViolationRule, TemplateDrift.Rule, SuppressionEngine.SecretScanRule, AstFindingBuilder.FunctionFindingId,
         ];
@@ -115,17 +196,33 @@ public class FindingTaxonomyTests : IDisposable
     [InlineData("PrRisk", "PrRisk-ChangedFilesOver", FindingCategories.Maintainability, FixEfforts.LargerChange)]
     [InlineData("PrRisk", "PrRisk-SomethingNew", FindingCategories.NotChecked, FixEfforts.Moderate)]
     [InlineData("Custom-no-console-log", null, FindingCategories.Governance, FixEfforts.QuickWin)]
+    [InlineData("DependencyReview", "DependencyReview-Changes", FindingCategories.Security, FixEfforts.Moderate)]
+    [InlineData("DependencyReview", "DependencyReview-DeniedPackage", FindingCategories.Security, FixEfforts.Moderate)]
+    [InlineData("DependencyReview", "DependencyReview-DeniedLicence", FindingCategories.Governance, FixEfforts.Moderate)]
+    [InlineData("DependencyReview", "DependencyReview-LicenceNotAllowed", FindingCategories.Governance, FixEfforts.Moderate)]
+    [InlineData("DependencyReview", "DependencyReview-UnknownLicence", FindingCategories.Governance, FixEfforts.QuickWin)]
+    [InlineData("WorkItemContext", "WorkItemContext-Truncated", FindingCategories.Configuration, FixEfforts.QuickWin)]
     [InlineData("AI-Security", "AICodeReview-0", FindingCategories.Security, FixEfforts.Moderate)]
     [InlineData("AI-BugRisk", "AICodeReview-1", FindingCategories.FunctionalCorrectness, FixEfforts.Moderate)]
     [InlineData("AI-Performance", "AICodeReview-2", FindingCategories.Performance, FixEfforts.Moderate)]
     [InlineData("AI-General", "AICodeReview-3", FindingCategories.NotChecked, FixEfforts.Moderate)]
     [InlineData("SecretScan", "AICodeReview-4", FindingCategories.NotChecked, FixEfforts.Moderate)]
     [InlineData("gitleaks.generic-api-key", "SarifIngest-gitleaks.generic-api-key", FindingCategories.NotChecked, FixEfforts.Moderate)]
-    [InlineData("semgrep.ingest-incomplete", "SarifIngest-semgrep.ingest-incomplete", FindingCategories.Configuration, FixEfforts.Moderate)]
+    [InlineData("semgrep.ingest-incomplete", "SarifIngest-semgrep.ingest-incomplete", FindingCategories.NotChecked, FixEfforts.Moderate)]
     [InlineData("Acme-Unknown", null, FindingCategories.NotChecked, FixEfforts.Moderate)]
     public void Classify_UsesTheKeyOfTheFinding(string rule, string? id, string category, string effort)
     {
         Assert.Equal(new FindingClass(category, effort), FindingTaxonomy.Classify(F(rule, id)));
+    }
+
+    [Fact]
+    public void TheIncompleteReadFinding_IsConfiguration_OnlyWhenItAlwaysGates()
+    {
+        var finding = F("semgrep.ingest-incomplete", "SarifIngest-semgrep.ingest-incomplete") with { AlwaysGates = true };
+
+        Assert.Equal(FindingCategories.Configuration, FindingTaxonomy.Classify(finding).Category);
+        // A scanner rule that is only named ingest-incomplete is an ordinary ingested result.
+        Assert.Equal(FindingCategories.NotChecked, FindingTaxonomy.Classify(finding with { AlwaysGates = false }).Category);
     }
 
     [Fact]
@@ -156,6 +253,14 @@ public class FindingTaxonomyTests : IDisposable
 
         Assert.Equal(FindingCategories.Maintainability, c.Category);
         Assert.Equal(effort, c.FixEffort);
+    }
+
+    [Fact]
+    public void AFunctionFindingWithAPatch_IsAQuickWin_BeforeTheRatioRule()
+    {
+        var c = FindingTaxonomy.Classify(F("PrRisk", FindingTaxonomy.FunctionComplexityId, fix: OneLineFix, ratio: 3.0));
+
+        Assert.Equal(FixEfforts.QuickWin, c.FixEffort);
     }
 
     [Theory]
