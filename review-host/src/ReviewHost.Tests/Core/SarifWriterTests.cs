@@ -605,4 +605,24 @@ public class SarifWriterTests : IDisposable
         var suppressedInJson = json.RootElement.GetProperty("findings").EnumerateArray().Count(f => f.GetProperty("IsSuppressed").GetBoolean());
         Assert.Equal(4, suppressedInJson);
     }
+
+    // A file whose valid name reads like git's quoted form of a lossy name is keyed with a leading slash (/"\377"). SARIF names it by its real name,
+    // not as a path from the root, with each folder level percent-encoded so its backslash and quotes are not read as separators.
+    [Fact]
+    public void Write_NamesAMarkedKey_ByItsRealName()
+    {
+        var findings = new[]
+        {
+            new Finding { Id = "F1", Severity = Severity.Minor, Rule = "R", Message = "m", File = "/\"\\377\"", Category = "Quality", Line = 1 },
+            new Finding { Id = "F2", Severity = Severity.Minor, Rule = "R", Message = "m", File = "/\"src/caf\\351.js\"", Category = "Quality", Line = 1 }
+        };
+
+        SarifWriter.Write(OutputPath, findings, "1.0.0");
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(OutputPath));
+        var uris = doc.RootElement.GetProperty("runs")[0].GetProperty("results").EnumerateArray()
+            .Select(r => r.GetProperty("locations")[0].GetProperty("physicalLocation").GetProperty("artifactLocation").GetProperty("uri").GetString())
+            .ToArray();
+        Assert.Equal(new[] { "%22%5C377%22", "%22src/caf%5C351.js%22" }, uris);
+    }
 }

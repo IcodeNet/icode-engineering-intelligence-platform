@@ -193,4 +193,22 @@ public class GitOutputTextTests
         Assert.False(PathExclusion.IsExcluded(["\"*"], key));
         Assert.True(PathExclusion.IsExcluded(["**"], key));
     }
+
+    // The third reading of a marked key is the real name read as text: "src/\377" read as git's quoted form gives src/<U+FFFD>. A custom rule
+    // include src/** matches only that reading (the key and the real name start with / and with a quote), and an include needs one reading,
+    // so the rule still applies. An exclude src/** does not match every reading, so it does not hide the file.
+    [Fact]
+    public void ACustomRuleInclude_ThatMatchesOnlyTheThirdReading_StillApplies()
+    {
+        const string key = "/\"src/\\377\"";
+        var srcOnly = new List<System.Text.RegularExpressions.Regex> { CustomRuleGlob.ToRegex("src/**") };
+        var included = new CustomRule { Id = "acme-rule", Pattern = new System.Text.RegularExpressions.Regex("x"), Include = srcOnly };
+        var excluded = new CustomRule { Id = "acme-rule", Pattern = new System.Text.RegularExpressions.Regex("x"), Exclude = srcOnly };
+
+        Assert.Equal(new[] { key, "\"src/\\377\"", "src/\uFFFD" }, GitQuotedPath.Readings(key));
+        Assert.True(included.AppliesTo(key));
+        Assert.True(CustomRuleGlob.MatchesGitPath("src/**", key));
+        Assert.True(excluded.AppliesTo(key));
+        Assert.False(included.AppliesTo("lib/a.cs"));
+    }
 }

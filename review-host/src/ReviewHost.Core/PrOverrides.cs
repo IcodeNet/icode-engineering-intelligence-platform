@@ -581,11 +581,9 @@ public static class PrOverrides
                 return;
             _ownerLogins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             _ownerTeams = [];
-            // A changed name that is not valid UTF-8 (GitQuotedPath.IsLossy) does not show its real folders, so CODEOWNERS could name the wrong owner
+            // A changed name that is not valid UTF-8 or that holds a backslash does not show its real folders, so CODEOWNERS could name the wrong owner
             // for it: nobody counts as a code owner then, and only the allowlist and approvals can grant an override.
-            var owners = _context.ChangedFiles.Any(GitQuotedPath.IsLossy)
-                ? CodeownersOwners.None
-                : CodeownersOwnership.OwnersOf(_context.CodeownersText, _context.ChangedFiles);
+            var owners = CodeownersOwnership.OwnersOfChange(_context.CodeownersText, _context.ChangedFiles);
             foreach (var login in owners.Logins)
             {
                 if (IsLogin(login))

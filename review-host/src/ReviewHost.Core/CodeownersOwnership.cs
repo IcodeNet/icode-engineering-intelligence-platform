@@ -18,7 +18,7 @@ public sealed record CodeownersOwners(IReadOnlySet<string> Logins, IReadOnlyList
 /// not support (<c>!</c>, <c>[ ]</c>, a backslash other than <c>\#</c>) or an owner that is neither <c>@user</c>, <c>@org/team</c> nor an email makes the whole file unreadable
 /// here, and then nobody counts as a code owner: failing closed is the safe answer for a permission.
 /// </summary>
-public static class CodeownersOwnership
+public static partial class CodeownersOwnership
 {
     private static readonly TimeSpan MatchTimeout = TimeSpan.FromSeconds(1);
     private const int MaxTextLength = 3 * 1024 * 1024;

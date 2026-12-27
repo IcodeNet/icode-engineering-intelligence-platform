@@ -204,4 +204,15 @@ public class GitQuotedNamesTests
         Assert.Equal("\"\\377\"", GitQuotedPath.HeaderPath("\"b/\\377\"", "b/"));
         Assert.Equal("src/caf\u00e9.cs", GitQuotedPath.HeaderPath("\"b/src/caf\\303\\251.cs\"", "b/"));
     }
+
+    // The key of a file named with a quoted text is shown, and sorted by name, as that real name: DisplayForm drops the leading slash. A lossy name
+    // shows as its text form, and any other name as itself.
+    [Fact]
+    public void DisplayForm_OfAMarkedKey_IsTheRealName_WithoutTheSlash()
+    {
+        Assert.Equal("\"\\377\"", GitQuotedPath.DisplayForm("/\"\\377\""));
+        Assert.Equal("\"src/caf\\351.js\"", GitQuotedPath.DisplayForm("/\"src/caf\\351.js\""));
+        Assert.Equal("\uFFFD", GitQuotedPath.DisplayForm("\"\\377\""));
+        Assert.Equal("/src/a.cs", GitQuotedPath.DisplayForm("/src/a.cs"));
+    }
 }

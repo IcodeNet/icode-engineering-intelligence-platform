@@ -138,4 +138,23 @@ public class CodeownersOwnershipTests
     {
         Assert.Equal("a,b", Owners("/x/ @a\n/y/ @b\n", "x/1", "y/2", "z/3"));
     }
+
+    // Git allows a backslash in a file name, so x\docs\y is one file in the root, not a file in a folder docs. For the files of a change, a changed name
+    // with a backslash gives no owner for any changed file, as a name that is not valid UTF-8 does, because reading it either way could grant the wrong owner.
+    [Fact]
+    public void ANameWithABackslash_GetsNoOwner_AndNeitherDoTheOtherFiles()
+    {
+        const string codeowners = "* @all\ndocs/ @docs-owner\n";
+        static string OfChange(string text, params string[] files)
+        {
+            var owners = CodeownersOwnership.OwnersOfChange(text, files);
+            return string.Join(",", owners.Logins.OrderBy(l => l, StringComparer.Ordinal).Concat(owners.Teams));
+        }
+
+        Assert.Equal("", OfChange(codeowners, "x\\docs\\y"));
+        Assert.Equal("", OfChange(codeowners, "README.md", "x\\docs\\y"));
+        Assert.Equal("", OfChange(codeowners, "README.md", "\"src/bad\\377.js\""));
+        Assert.Equal("docs-owner", OfChange(codeowners, "docs/a.md"));
+        Assert.Equal("all", OfChange(codeowners, "x/y"));
+    }
 }
