@@ -17,7 +17,7 @@ internal enum ChangedFileKind
 }
 
 /// <summary>
-/// The one classifier that hotspot churn, blast radius and the cognitive complexity diff proxy use to leave out changed files that carry no code signal. It looks at the
+/// The one classifier that hotspot churn, blast radius, the cognitive complexity diff proxy and the conditional, branching and cyclomatic keyword fallback use to leave out changed files that carry no code signal. It looks at the
 /// repository-relative path only (directory names and extension, ignoring case), never at the content. <c>paths.exclude</c> is separate:
 /// the host removes those files from the change before any check runs, so the classifier sees only what remains.
 /// </summary>
