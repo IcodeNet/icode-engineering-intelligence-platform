@@ -260,6 +260,8 @@ public static class PolicyLoader
             Check(checkRunsMap, "report.checkRuns.", "enabled", false);
         if (GetSection(root, "report") is { } mergeRiskReport && AsMap(mergeRiskReport, "mergeRisk") is { } mergeRiskMap)
             Check(mergeRiskMap, "report.mergeRisk.", "enabled", true);
+        if (GetSection(root, "report") is { } surfaceReport && AsMap(surfaceReport, "securitySurface") is { } surfaceMap)
+            Check(surfaceMap, "report.securitySurface.", "enabled", true);
         if (GetSection(root, "report") is { } detailsReport && AsMap(detailsReport, "reviewDetails") is { } detailsMap)
             Check(detailsMap, "report.reviewDetails.", "enabled", true);
         if (GetSection(root, "report") is { } promptReport && AsMap(promptReport, "agentPrompt") is { } promptMap)
@@ -2030,6 +2032,20 @@ public static class PolicyLoader
         if (report == null || AsMap(report, "checkRuns") is not { } checkRuns)
             return new ReportCheckRunsConfig();
         return new ReportCheckRunsConfig { Enabled = GetBool(checkRuns, "enabled", false) };
+    }
+
+    /// <summary>
+    /// Reads <c>report.securitySurface.enabled</c>: whether the run rates the security surface of the change. On when the file, section or key is missing; off
+    /// only for a recognised false spelling, so an unrecognised value (which the boolean warnings report) keeps the default.
+    /// </summary>
+    public static ReportSecuritySurfaceConfig LoadReportSecuritySurface(string policyPath)
+    {
+        if (string.IsNullOrEmpty(policyPath) || !File.Exists(policyPath))
+            return new ReportSecuritySurfaceConfig();
+        var report = GetSection(DeserializeRoot(policyPath), "report");
+        if (report == null || AsMap(report, "securitySurface") is not { } surface)
+            return new ReportSecuritySurfaceConfig();
+        return new ReportSecuritySurfaceConfig { Enabled = GetBool(surface, "enabled", true) };
     }
 
     /// <summary>

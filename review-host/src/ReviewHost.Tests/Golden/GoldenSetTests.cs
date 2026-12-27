@@ -180,6 +180,27 @@ public class GoldenSetTests : IDisposable
     }
 
     [Fact]
+    public void EachGoldenCaseWithAnExpectedSecuritySurface_MatchesIt()
+    {
+        // A case with expected_security_surface.md must produce exactly that security surface section of report.md.
+        var checkedCases = 0;
+        var failures = new List<string>();
+        foreach (var name in GoldenTestRunner.DiscoverCaseNames())
+        {
+            if (GoldenTestRunner.LoadExpectedSecuritySurface(name) is not { } expected)
+                continue;
+            var loaded = GoldenTestRunner.LoadCase(name) ?? throw new InvalidOperationException($"{name} is missing");
+            var actual = GoldenTestRunner.NormaliseSnapshot(GoldenCaseEngine.Run(loaded.Input, _tempFiles).SecuritySurface);
+            checkedCases++;
+            if (actual != expected)
+                failures.Add($"{name}: security surface differs.\n--- expected\n{expected}--- actual\n{actual}");
+        }
+
+        Assert.True(checkedCases >= 2, $"Only {checkedCases} golden case(s) carry an expected security surface.");
+        Assert.False(failures.Count > 0, "Golden security surface mismatches:\n" + string.Join("\n", failures));
+    }
+
+    [Fact]
     public void EachGoldenCaseWithExpectedPreMergeChecks_MatchesThem()
     {
         // A case with expected_pre_merge_checks.md must produce exactly that "Pre-merge checks" block of report.md (an empty file: no block).

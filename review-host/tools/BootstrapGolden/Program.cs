@@ -169,6 +169,21 @@ internal static class Program
                     }
                 }
 
+                // A case with expected_security_surface.md also pins the security surface section of report.md; a case without one does not.
+                var surfacePath = Path.Combine(caseDir, "expected_security_surface.md");
+                var surfaceOk = true;
+                if (File.Exists(surfacePath))
+                {
+                    if (!check)
+                        File.WriteAllText(surfacePath, NormaliseSnapshot(output.SecuritySurface));
+                    else if (NormaliseSnapshot(File.ReadAllText(surfacePath)) != NormaliseSnapshot(output.SecuritySurface))
+                    {
+                        surfaceOk = false;
+                        Console.WriteLine("  [{0}] SECURITY SURFACE MISMATCH. Actual:", name);
+                        Console.WriteLine(output.SecuritySurface);
+                    }
+                }
+
                 if (!check)
                 {
                     File.WriteAllText(expectedPath, actualJson);
@@ -180,7 +195,7 @@ internal static class Program
                     ? JsonSerializer.Deserialize<ExpectedFinding[]>(File.ReadAllText(expectedPath), ReadOptions) ?? []
                     : [];
                 var result = Compare(name, expected, output, input.ExpectGatePass, input.ExpectSuppressed);
-                if (!walkthroughOk || !callViewOk || !relatedOk || !checksOk || !detailsOk || !promptOk)
+                if (!walkthroughOk || !callViewOk || !relatedOk || !checksOk || !detailsOk || !promptOk || !surfaceOk)
                 {
                     mismatches++;
                 }

@@ -31,7 +31,8 @@ public static class RunSummaryWriter
         PreMergeChecksSummary? preMergeChecks = null,
         MergeRiskSummary? mergeRisk = null,
         TemplatesDriftSummary? templates = null,
-        OverrideEvaluation? overrides = null)
+        OverrideEvaluation? overrides = null,
+        SecuritySurfaceSummary? securitySurface = null)
     {
         var activeFindingsList = findings.Where(f => !f.IsSuppressed).ToList();
         var countsBySeverity = activeFindingsList
@@ -79,7 +80,7 @@ public static class RunSummaryWriter
 
         return new RunSummary
         {
-            SchemaVersion = "1.13",
+            SchemaVersion = "1.14",
             Repository = metadata?.Repository,
             PullRequestNumber = metadata?.PullRequestNumber,
             Branch = metadata?.Branch,
@@ -112,7 +113,8 @@ public static class RunSummaryWriter
             PreMergeChecks = preMergeChecks ?? new PreMergeChecksSummary(),
             MergeRisk = mergeRisk,
             Templates = templates ?? TemplatesDriftSummary.NotUsed,
-            Overrides = overrides?.Entries ?? []
+            Overrides = overrides?.Entries ?? [],
+            SecuritySurface = securitySurface
         };
     }
 }
@@ -167,6 +169,8 @@ public sealed record RunSummary
     public TemplatesDriftSummary? Templates { get; init; }
     /// <summary>The <c>/eip override</c> comments of the pull request that the run applied or refused (schema 1.13), oldest first, at most 50: the check, the person, the comment, the head commit, the status and the reason code. Always present; an empty array when overrides are off or no comment held a command. The reason a person wrote stays in the comment.</summary>
     public IReadOnlyList<OverrideEntry> Overrides { get; init; } = [];
+    /// <summary>The security surface of the change (schema 1.14): the rating Low, Medium or High and every signal that fired, with its level, count and fixed sentence. Null when <c>report.securitySurface.enabled</c> is false.</summary>
+    public SecuritySurfaceSummary? SecuritySurface { get; init; }
 }
 
 /// <summary>
