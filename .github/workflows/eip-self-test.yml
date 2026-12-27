@@ -564,7 +564,7 @@ jobs:
           assert int(os.environ["ACTIVE_FINDINGS"]) == summary["ActiveFindings"]
           assert os.environ["MERGE_RISK"] == summary["MergeRisk"]["Level"], os.environ["MERGE_RISK"]
           assert os.environ["MERGE_RISK_SHA"] == summary["MergeRisk"]["Sha"] == os.environ["EXPECTED_COMMIT"], os.environ["MERGE_RISK_SHA"]
-          assert "**Merge risk: " + summary["MergeRisk"]["Level"] + "**" in open(os.environ["COMMENT_PATH"]).read()
+          assert "**Merge risk: " + summary["MergeRisk"]["Level"] + " (level " in open(os.environ["COMMENT_PATH"]).read()
           assert os.environ["RISK_LABEL"] in ("eip-risk-low", "eip-risk-medium", "eip-risk-high"), os.environ["RISK_LABEL"]
           assert "<!-- REVIEW_HOST_REPORT -->" in open(os.environ["COMMENT_PATH"]).read()
           print("action outputs match findings.json and run-summary.json; comment body built")
