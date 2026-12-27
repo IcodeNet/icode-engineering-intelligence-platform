@@ -1,4 +1,5 @@
 using ReviewHost.Contracts;
+using ReviewHost.Skills.Dimensions;
 
 namespace ReviewHost.Skills.AstMetrics;
 
@@ -53,18 +54,34 @@ internal static class AstMetricsCache
     /// <summary>All function metrics from the current run.</summary>
     public static IReadOnlyList<FunctionMetrics> Metrics => _metrics ?? Array.Empty<FunctionMetrics>();
 
-    /// <summary>Total cyclomatic complexity across all touched functions.</summary>
-    public static int TotalCyclomaticComplexity => Metrics.Sum(f => f.CyclomaticComplexity);
+    /// <summary>
+    /// The metrics of the touched functions in source files: functions in test files (<see cref="ReviewEffortEstimator.IsTest"/>) are left out.
+    /// The PR totals and the PR maximum read these, so a pull request that is mostly tests does not score as complex code.
+    /// The per-function findings and the dimension summaries' lists of functions over their limits still read <see cref="Metrics"/>, tests included.
+    /// </summary>
+    public static IReadOnlyList<FunctionMetrics> SourceMetrics => Metrics.Where(f => !ReviewEffortEstimator.IsTest(f.File)).ToList();
 
-    /// <summary>Total cognitive complexity across all touched functions.</summary>
-    public static int TotalCognitiveComplexity => Metrics.Sum(f => f.CognitiveComplexity);
+    /// <summary>How many touched functions are in test files and so left out of the PR totals.</summary>
+    public static int TestFunctionsLeftOut => Metrics.Count(f => ReviewEffortEstimator.IsTest(f.File));
 
-    /// <summary>Maximum nesting depth across all touched functions.</summary>
-    public static int MaxNestingDepth => Metrics.Count > 0 ? Metrics.Max(f => f.MaxNestingDepth) : 0;
+    /// <summary>
+    /// The words of a dimension summary that say the total leaves the tests out: <c>tests left out</c>, or
+    /// <c>3 test function(s) left out</c> when the change touches functions in test files.
+    /// </summary>
+    public static string TestsLeftOutNote => TestFunctionsLeftOut is var n && n > 0 ? $"{n} test function(s) left out" : "tests left out";
 
-    /// <summary>Total conditional count across all touched functions.</summary>
-    public static int TotalConditionals => Metrics.Sum(f => f.ConditionalCount);
+    /// <summary>Total cyclomatic complexity across the touched functions in source files (tests left out).</summary>
+    public static int TotalCyclomaticComplexity => SourceMetrics.Sum(f => f.CyclomaticComplexity);
 
-    /// <summary>Total branching count across all touched functions.</summary>
-    public static int TotalBranching => Metrics.Sum(f => f.BranchingCount);
+    /// <summary>Total cognitive complexity across the touched functions in source files (tests left out).</summary>
+    public static int TotalCognitiveComplexity => SourceMetrics.Sum(f => f.CognitiveComplexity);
+
+    /// <summary>Maximum nesting depth across the touched functions in source files (tests left out); 0 when there are none.</summary>
+    public static int MaxNestingDepth => SourceMetrics is { Count: > 0 } source ? source.Max(f => f.MaxNestingDepth) : 0;
+
+    /// <summary>Total conditional count across the touched functions in source files (tests left out).</summary>
+    public static int TotalConditionals => SourceMetrics.Sum(f => f.ConditionalCount);
+
+    /// <summary>Total branching count across the touched functions in source files (tests left out).</summary>
+    public static int TotalBranching => SourceMetrics.Sum(f => f.BranchingCount);
 }
