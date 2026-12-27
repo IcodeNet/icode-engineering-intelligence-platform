@@ -38,6 +38,17 @@ public static partial class SarifIngest
         && string.Equals(ReadBackForm(key), file, StringComparison.OrdinalIgnoreCase)
         && !string.Equals(PercentEncodedLossyKey(file), key, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>The finding a gating source reports when its results were not fully read, for a cap applied after <see cref="Collect"/>.</summary>
+    public static ReviewHost.Contracts.Finding IncompleteSourceFinding(IngestSource source, IReadOnlyList<string> problems) => IncompleteFinding(source, problems);
+
+    /// <summary>
+    /// Every changed name whose location, as EIP writes it, reads back as <paramref name="file"/> (<see cref="ReadBackForm"/>), each once.
+    /// </summary>
+    public static IReadOnlyList<string> NamesReadBackAs(IReadOnlyList<string> changedFiles, string file) =>
+        string.IsNullOrEmpty(file)
+            ? []
+            : changedFiles.Where(f => string.Equals(ReadBackForm(f), file, StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.Ordinal).ToList();
+
     /// <summary>
     /// The one changed name that is not valid UTF-8 whose location, as EIP writes it, reads back as <paramref name="file"/> and that
     /// <see cref="PercentEncodedLossyKey"/> does not give (<see cref="IsReadBackFormOf"/>), or null when there is none or more than one.

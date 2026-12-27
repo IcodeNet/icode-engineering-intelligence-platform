@@ -1030,4 +1030,110 @@ public class SarifIngestSkillTests : IDisposable
         var finding = Assert.Single(Ingested(findings));
         Assert.Equal((key, (int?)2), (finding.File, finding.Line));
     }
+
+    // The lossy "src/a%41\377.js" (written src/a%2541%FF.js) and a file literally named src/a%41%FF.js (written src/a%2541%25FF.js) both read back
+    // as src/a%41%FF.js, so a result cannot tell them apart. It is reported under both names, in changed and in line scope, and never only under
+    // the literal file.
+    [Theory]
+    [InlineData("changed")]
+    [InlineData("lines")]
+    public void ALocationThatTwoChangedNamesReadBackAs_IsReportedUnderBoth(string scope)
+    {
+        const string lossy = "\"src/a%41\\377.js\"";
+        const string literal = "src/a%41%FF.js";
+        _ws.WriteIngest("secrets.sarif", Sarif(Result("aws-access-key", "error", SarifWriter.ArtifactUri(lossy), 2)));
+        var literalDiff = string.Join('\n', $"diff --git a/{literal} b/{literal}", "new file mode 100644", "--- /dev/null", $"+++ b/{literal}",
+            "@@ -0,0 +1,2 @@", "+const a = 1;", "+const key = process.env.KEY;") + "\n";
+
+        var findings = Run(SecretsPolicy(scope), [lossy, literal], QuotedNewFileDiff("src/a%41\\377.js") + literalDiff);
+
+        Assert.Equal(new[] { lossy, literal }, Ingested(findings).Select(f => f.File).OrderBy(f => f, StringComparer.Ordinal).ToArray());
+        Assert.All(Ingested(findings), f => Assert.Equal(2, f.Line));
+    }
+
+    // An eip-ignore marker in the literal file does not hide the result, which may be about the lossy file: neither copy takes file markers.
+    [Fact]
+    public void AMarkerInTheLiteralFile_DoesNotCoverTheLossyFilesResult()
+    {
+        const string lossy = "\"src/a%41\\377.js\"";
+        const string literal = "src/a%41%FF.js";
+        _ws.WriteRepo(literal, "line\n// eip-ignore:scan.R1\n");
+        _ws.WriteIngest("scan.sarif", Sarif(Result("R1", "error", SarifWriter.ArtifactUri(lossy), 2)));
+        const string policy = "ingest:\n  - name: scan\n    path: scan.sarif\n    allowInlineSuppression: true\n";
+
+        var findings = Run(policy, [lossy, literal]);
+        var applied = SuppressionEngine.Apply(findings, _ws.Repo, [lossy, literal], new List<PolicySuppression>());
+
+        var underLossy = Assert.Single(applied, f => f.File == lossy);
+        Assert.False(underLossy.IsSuppressed);
+        Assert.All(applied.Where(f => f.Rule == "scan.R1"), f => Assert.False(f.IsSuppressed));
+    }
+
+    // The lossy name and two literal files that differ only in letter case all read back as one location. One result on each literal file
+    // expands to every name; the copies are deduplicated, so each name has one finding, not two.
+    [Fact]
+    public void CopiesUnderSeveralNames_AreDeduplicated_OnePerName()
+    {
+        const string lossy = "\"src/a%41\\377.js\"";
+        string[] changed = [lossy, "src/a%41%FF.js", "SRC/a%41%FF.js"];
+        _ws.WriteIngest("scan.sarif", Sarif(Result("R1", "error", SarifWriter.ArtifactUri(changed[1]), 2) + "," + Result("R1", "error", SarifWriter.ArtifactUri(changed[2]), 2)));
+
+        var findings = Run("ingest:\n  - name: scan\n    path: scan.sarif\n", changed);
+
+        Assert.Equal(new[] { lossy, "SRC/a%41%FF.js", "src/a%41%FF.js" }, Ingested(findings).Select(f => f.File).OrderBy(f => f, StringComparer.Ordinal).ToArray());
+    }
+
+    // Copies under several names count toward maxFindings. With maxFindings 1, one result on the lossy and the literal name is reported once,
+    // and the copy left out is not dropped without a word: a gating source gives its incomplete-read finding, an advisory source a note.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CopiesOverMaxFindings_AreCapped_AndTheCapIsReported(bool advisory)
+    {
+        const string lossy = "\"src/a%41\\377.js\"";
+        _ws.WriteIngest("scan.sarif", Sarif(Result("R1", "error", SarifWriter.ArtifactUri(lossy), 2)));
+        var policy = $"ingest:\n  - name: scan\n    path: scan.sarif\n    maxFindings: 1\n    advisory: {(advisory ? "true" : "false")}\n";
+
+        var findings = Run(policy, [lossy, "src/a%41%FF.js"]);
+
+        Assert.Single(findings, f => f.Rule == "scan.R1");
+        if (advisory)
+            Assert.Contains(Notes(findings), n => n.Contains("maxFindings", StringComparison.Ordinal) && n.Contains("every changed name", StringComparison.Ordinal));
+        else
+            Assert.Contains(findings, f => f.Rule == "scan.ingest-incomplete" && f.Message.Contains("maxFindings", StringComparison.Ordinal));
+    }
+
+    // A scanner rule literally named ingest-incomplete gives the rule scan.ingest-incomplete, the same as EIP's incomplete-read finding. Its copies
+    // still count toward maxFindings, so one is reported, and EIP's own incomplete-read finding (which always gates) says the cap left one out.
+    [Fact]
+    public void AScannerRuleNamedIngestIncomplete_CountsTowardTheCap()
+    {
+        const string lossy = "\"src/a%41\\377.js\"";
+        _ws.WriteIngest("scan.sarif", Sarif(Result("ingest-incomplete", "error", SarifWriter.ArtifactUri(lossy), 2)));
+
+        var findings = Run("ingest:\n  - name: scan\n    path: scan.sarif\n    maxFindings: 1\n    advisory: false\n", [lossy, "src/a%41%FF.js"]);
+
+        Assert.Single(findings, f => f.Rule == "scan.ingest-incomplete" && !f.AlwaysGates);
+        Assert.Single(findings, f => f.Rule == "scan.ingest-incomplete" && f.AlwaysGates && f.Message.Contains("maxFindings", StringComparison.Ordinal));
+    }
+
+    // A scanner result with no location, the rule id ingest-incomplete and the same message as EIP's incomplete-read finding must not take that
+    // finding's place when copies are deduplicated: with the scanner result in the baseline and newFindingsOnly, the gate still fails.
+    [Fact]
+    public void AScannerResultThatCopiesTheIncompleteReadFinding_DoesNotReplaceIt()
+    {
+        const string message = "Scanner results for source 'scan' were not fully read, so the gate cannot rely on them: 2 results are in scope; only the most severe 1 are reported (maxFindings)";
+        var crafted = "{\"ruleId\":\"ingest-incomplete\",\"level\":\"error\",\"message\":{\"text\":\"" + message + "\"}}";
+        _ws.WriteIngest("a.sarif", Sarif(crafted + "," + Result("B", "error", "z.cs", 1)));
+        var policy = "ingest:\n  - name: scan\n    path: a.sarif\n    advisory: false\n    scope: all\n    maxFindings: 1\n";
+        var findings = FingerprintHelper.PopulateFingerprintsV2(FingerprintHelper.PopulateFingerprints(Run(policy, [])));
+
+        Assert.Single(findings, f => f.Rule == "scan.ingest-incomplete" && !f.AlwaysGates && f.Message == message);
+        var incomplete = Assert.Single(findings, f => f.Rule == "scan.ingest-incomplete" && f.AlwaysGates);
+        Assert.Equal(message, incomplete.Message);
+        var baseline = findings.Where(f => f.Rule == "scan.ingest-incomplete").Select(f => f.FingerprintV2!).ToHashSet();
+        var (statused, _) = BaselineStore.Apply(findings, baseline);
+        var gate = new GateConfig { FailThreshold = Severity.Major, AdvisoryOnly = false, NewFindingsOnly = true };
+        Assert.False(GateLogic.Passes(statused, gate));
+    }
 }

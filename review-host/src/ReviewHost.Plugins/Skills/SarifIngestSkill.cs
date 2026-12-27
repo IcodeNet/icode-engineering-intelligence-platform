@@ -42,9 +42,25 @@ public sealed class SarifIngestSkill : IReviewSkill
             return [];
 
         var result = SarifIngest.Collect(config, _ingestDir(), context.RepoRoot, SarifIngest.WithNamesAsText(context.AllChangedFiles), context.FullUnifiedDiff, context.Limits);
-        var findings = new List<Finding>(ConfigFindings.FromWarnings(result.Notes));
-        findings.AddRange(result.Findings.Select(f => UnderChangedName(f, context.AllChangedFiles)));
+        var notes = new List<string>(result.Notes);
+        var reported = SarifIngestNameCopies.Reported(result.Findings, context.AllChangedFiles, config, context.Limits, notes);
+        var findings = new List<Finding>(ConfigFindings.FromWarnings(notes));
+        findings.AddRange(reported);
         return findings;
+    }
+
+    /// <summary>
+    /// A result under the changed name it is about (<see cref="UnderChangedName"/>), or under each of them when the location cannot tell them apart. EIP writes
+    /// a name that is not valid UTF-8 and holds a literal <c>%XX</c>, such as <c>"src/a%41\377.js"</c>, as <c>src/a%2541%FF.js</c>, and a file literally named
+    /// <c>src/a%41%FF.js</c> as <c>src/a%2541%25FF.js</c>: both decode to <c>src/a%41%FF.js</c>. The result is then reported under every such changed name, and
+    /// no <c>eip-ignore</c> marker applies to it, so a marker in one of the files cannot hide a result that may be about the other.
+    /// </summary>
+    internal static IEnumerable<Finding> UnderChangedNames(Finding finding, IReadOnlyList<string> changedFiles)
+    {
+        var names = SarifIngest.NamesReadBackAs(changedFiles, finding.File);
+        return names.Count > 1 && names.Any(GitQuotedPath.IsLossy)
+            ? names.Select(name => finding with { File = name, NoInlineSuppression = true })
+            : new[] { UnderChangedName(finding, changedFiles) };
     }
 
     /// <summary>
