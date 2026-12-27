@@ -57,6 +57,7 @@ public sealed class ChangedLinesBlamer
 
         var counts = new Dictionary<int, int>();
         var traced = 0;
+        var failed = false;
         var clock = Stopwatch.StartNew();
         foreach (var file in Take(removed, _maxLines))
         {
@@ -67,13 +68,16 @@ public sealed class ChangedLinesBlamer
                 limits.Record(RelatedPullRequestsMarkdown.LimitArea, AnalysisLimitKinds.Timeout, "The edited or removed lines were not all traced in time, so the pull requests that last changed them may be missing.");
                 break;
             }
+            // A file whose history cannot be read is passed over; the other files are still traced, and one limit says so after the loop.
             if (result.ExitCode != 0 || result.Truncated)
             {
-                limits.Record(RelatedPullRequestsMarkdown.LimitArea, AnalysisLimitKinds.Skip, "The history of the edited or removed lines could not be read, so the pull requests that last changed them may be missing.");
-                break;
+                failed = true;
+                continue;
             }
             traced += Count(result.StandardOutput, counts, thisPullRequest);
         }
+        if (failed)
+            limits.Record(RelatedPullRequestsMarkdown.LimitArea, AnalysisLimitKinds.Skip, "The history of some edited or removed lines could not be read, so the pull requests that last changed them may be missing.");
 
         var ordered = counts
             .Select(kv => new BlamedPullRequest(kv.Key, kv.Value))
@@ -162,38 +166,56 @@ public sealed class ChangedLinesBlamer
     /// </summary>
     internal static List<RemovedLines> Parse(string? unifiedDiff, IReadOnlySet<string> files)
     {
-        var result = new List<RemovedLines>();
-        if (string.IsNullOrEmpty(unifiedDiff))
-            return result;
-        var walker = new DiffLineWalker();
-        string? oldPath = null;
-        RemovedLines? current = null;
-        var oldLine = 0;
-        foreach (var line in unifiedDiff.Split('\n'))
+        var reader = new RemovedLineReader(files);
+        if (!string.IsNullOrEmpty(unifiedDiff))
         {
-            switch (walker.Read(line))
+            foreach (var line in unifiedDiff.Split('\n'))
+                reader.Read(line);
+        }
+        return reader.Result;
+    }
+
+    // Reads a unified diff one line at a time and collects the old-side numbers of the removed lines of each blamed file.
+    private sealed class RemovedLineReader(IReadOnlySet<string> files)
+    {
+        private readonly DiffLineWalker _walker = new();
+        private string? _oldPath;
+        private RemovedLines? _current;
+        private int _oldLine;
+
+        public List<RemovedLines> Result { get; } = [];
+
+        public void Read(string line)
+        {
+            switch (_walker.Read(line))
             {
                 case DiffLineKind.FileHeader:
-                    current = Start(result, oldPath, walker.File, files);
+                    _current = Start(Result, _oldPath, _walker.File, files);
                     break;
                 case DiffLineKind.HunkHeader:
-                    oldLine = walker.HunkOldStart ?? 0;
+                    _oldLine = _walker.HunkOldStart ?? 0;
                     break;
                 case DiffLineKind.NewSide:
-                    if (walker.AddedCode(line) == null)
-                        oldLine++;
+                    // A context line moves the old side on; an added line does not.
+                    if (_walker.AddedCode(line) == null)
+                        _oldLine++;
                     break;
                 default:
-                    if (walker.RemovedCode(line) != null)
-                        current?.Lines.Add(oldLine++);
-                    else if (line.StartsWith("--- ", StringComparison.Ordinal))
-                        oldPath = GitQuotedPath.HeaderPath(line[4..], "a/");
-                    else if (line.StartsWith("diff --git ", StringComparison.Ordinal))
-                        (oldPath, current) = (null, null);
+                    ReadOther(line);
                     break;
             }
         }
-        return result;
+
+        // A removed line, an old-side header or the start of a new file section.
+        private void ReadOther(string line)
+        {
+            if (_walker.RemovedCode(line) != null)
+                _current?.Lines.Add(_oldLine++);
+            else if (line.StartsWith("--- ", StringComparison.Ordinal))
+                _oldPath = GitQuotedPath.HeaderPath(line[4..], "a/");
+            else if (line.StartsWith("diff --git ", StringComparison.Ordinal))
+                (_oldPath, _current) = (null, null);
+        }
     }
 
     // The entry of a new file section, or null when its lines are not blamed.

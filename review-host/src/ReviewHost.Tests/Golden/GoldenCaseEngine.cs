@@ -309,12 +309,7 @@ public static class GoldenCaseEngine
             var date = ReferenceNow.AddDays(-commit.DaysAgo);
             if (commit.Merge)
                 Git(directory, date, "checkout", "-q", "-b", $"side-{serial}");
-            foreach (var file in commit.Files)
-            {
-                var full = Path.Combine(directory, file.Replace('/', Path.DirectorySeparatorChar));
-                Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-                File.WriteAllText(full, commit.Contents?.GetValueOrDefault(file) ?? $"change {serial}\n");
-            }
+            WriteFiles(directory, commit, serial);
             Git(directory, date, "add", "-A");
             var message = new List<string> { "commit", "-q", "--allow-empty", "-m", commit.Merge ? $"Side change {serial}" : commit.Subject };
             if (!commit.Merge && !string.IsNullOrEmpty(commit.Body))
@@ -331,6 +326,17 @@ public static class GoldenCaseEngine
             serial++;
         }
         return Git(directory, null, "rev-parse", "HEAD").Trim();
+    }
+
+    // Writes the files of one commit: the text that Contents gives for a file, or one line that names the commit.
+    private static void WriteFiles(string directory, GoldenHistoryCommit commit, int serial)
+    {
+        foreach (var file in commit.Files)
+        {
+            var full = Path.Combine(directory, file.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllText(full, commit.Contents?.GetValueOrDefault(file) ?? $"change {serial}\n");
+        }
     }
 
     private static string Git(string directory, DateTimeOffset? date, params string[] arguments)
