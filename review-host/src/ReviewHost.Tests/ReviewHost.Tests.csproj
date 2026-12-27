@@ -17,6 +17,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\ReviewHost\ReviewHost.csproj" />
+    <!-- Built first, not referenced: BootstrapGoldenTests run the built tool as a process. -->
+    <ProjectReference Include="..\..\tools\BootstrapGolden\BootstrapGolden.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <ItemGroup>
