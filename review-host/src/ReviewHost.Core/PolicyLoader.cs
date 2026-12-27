@@ -442,30 +442,42 @@ public static class PolicyLoader
         if (section == null)
             return new ArchitectureConfig();
         var warnings = new List<string>();
-        var mode = ArchitectureMatchMode.Substring;
-        var modeText = GetString(section, "matchMode");
-        if (!string.IsNullOrWhiteSpace(modeText))
-        {
-            if (string.Equals(modeText.Trim(), "imports", StringComparison.OrdinalIgnoreCase))
-                mode = ArchitectureMatchMode.Imports;
-            else if (!string.Equals(modeText.Trim(), "substring", StringComparison.OrdinalIgnoreCase))
-                warnings.Add($"architecture.matchMode: '{SanitiseForMessage(modeText)}' is not substring or imports; using substring");
-        }
+        var mode = ReadArchitectureMatchMode(section, warnings);
         var list = GetList(section, "forbiddenDependencies");
         if (list == null || list.Count == 0)
             return new ArchitectureConfig { MatchMode = mode, Warnings = warnings };
         var rules = new List<ArchitectureRule>();
         foreach (var item in list)
         {
-            if (item is Dictionary<object, object> d)
-            {
-                var from = GetString(d, "fromPathPrefix") ?? GetString(d, "fromPrefix") ?? GetString(d, "from") ?? "";
-                var to = GetString(d, "toPrefix") ?? GetString(d, "forbiddenTextPattern") ?? GetString(d, "to") ?? "";
-                if (!string.IsNullOrWhiteSpace(from) && !string.IsNullOrWhiteSpace(to))
-                    rules.Add(new ArchitectureRule(from, to));
-            }
+            if (ReadArchitectureRule(item) is { } rule)
+                rules.Add(rule);
         }
         return new ArchitectureConfig { ForbiddenDependencies = rules, MatchMode = mode, Warnings = warnings };
+    }
+
+    /// <summary>The <c>architecture.matchMode</c> key: substring when absent or blank, and when not recognised, with a warning.</summary>
+    private static ArchitectureMatchMode ReadArchitectureMatchMode(Dictionary<object, object> section, List<string> warnings)
+    {
+        var modeText = GetString(section, "matchMode");
+        if (string.IsNullOrWhiteSpace(modeText))
+            return ArchitectureMatchMode.Substring;
+        if (string.Equals(modeText.Trim(), "imports", StringComparison.OrdinalIgnoreCase))
+            return ArchitectureMatchMode.Imports;
+        if (!string.Equals(modeText.Trim(), "substring", StringComparison.OrdinalIgnoreCase))
+            warnings.Add($"architecture.matchMode: '{SanitiseForMessage(modeText)}' is not substring or imports; using substring");
+        return ArchitectureMatchMode.Substring;
+    }
+
+    /// <summary>One entry of <c>architecture.forbiddenDependencies</c>, or null when it is not a map or lacks either end.</summary>
+    private static ArchitectureRule? ReadArchitectureRule(object item)
+    {
+        if (item is not Dictionary<object, object> d)
+            return null;
+        var from = GetString(d, "fromPathPrefix") ?? GetString(d, "fromPrefix") ?? GetString(d, "from") ?? "";
+        var to = GetString(d, "toPrefix") ?? GetString(d, "forbiddenTextPattern") ?? GetString(d, "to") ?? "";
+        if (string.IsNullOrWhiteSpace(from) || string.IsNullOrWhiteSpace(to))
+            return null;
+        return new ArchitectureRule(from, to);
     }
 
     /// <summary>Load secretScan section (enabled, severity, patterns with an optional severity and description of their own, excludePaths).</summary>
@@ -478,32 +490,45 @@ public static class PolicyLoader
         if (section == null)
             return new SecretScanConfig();
         var enabled = GetBool(section, "enabled", true);
-        var severity = Severity.Blocker;
-        if (GetString(section, "severity") is { } sevStr && Enum.TryParse<Severity>(sevStr, ignoreCase: true, out var s))
-            severity = s;
+        var severity = ReadSecretScanSeverity(section);
         var warnings = new List<string>();
-        var patterns = new List<SecretPattern>();
-        var patternList = GetList(section, "patterns");
-        if (patternList != null)
-        {
-            for (var i = 0; i < patternList.Count; i++)
-            {
-                if (patternList[i] is Dictionary<object, object> d && GetString(d, "id") is { } id && GetString(d, "regex") is { } regex)
-                {
-                    Severity? patternSeverity = null;
-                    if (GetString(d, "severity") is { } patternSeverityText)
-                    {
-                        if (Enum.TryParse<Severity>(patternSeverityText, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed))
-                            patternSeverity = parsed;
-                        else
-                            warnings.Add($"secretScan.patterns[{i}].severity: '{SanitiseForMessage(patternSeverityText)}' is not Info, Minor, Major or Blocker; the pattern uses secretScan.severity");
-                    }
-                    patterns.Add(new SecretPattern(id, regex, patternSeverity, GetString(d, "description")));
-                }
-            }
-        }
+        var patterns = ReadSecretPatterns(section, warnings);
         var excludePaths = PathExclusion.CleanGlobs(GetStringList(section, "excludePaths"), "secretScan.excludePaths", warnings);
         return new SecretScanConfig { Enabled = enabled, Severity = severity, Patterns = patterns, ExcludePaths = excludePaths, Warnings = warnings };
+    }
+
+    /// <summary><c>secretScan.severity</c>, parsed as an enum name or number, ignoring letter case; Blocker when absent or not parsed.</summary>
+    private static Severity ReadSecretScanSeverity(Dictionary<object, object> section)
+    {
+        if (GetString(section, "severity") is { } sevStr && Enum.TryParse<Severity>(sevStr, ignoreCase: true, out var s))
+            return s;
+        return Severity.Blocker;
+    }
+
+    /// <summary>The entries of <c>secretScan.patterns</c>, in order: each map with an <c>id</c> and a <c>regex</c> is kept; any other entry is dropped.</summary>
+    private static List<SecretPattern> ReadSecretPatterns(Dictionary<object, object> section, List<string> warnings)
+    {
+        var patterns = new List<SecretPattern>();
+        var patternList = GetList(section, "patterns");
+        if (patternList == null)
+            return patterns;
+        for (var i = 0; i < patternList.Count; i++)
+        {
+            if (patternList[i] is Dictionary<object, object> d && GetString(d, "id") is { } id && GetString(d, "regex") is { } regex)
+                patterns.Add(new SecretPattern(id, regex, ReadSecretPatternSeverity(d, i, warnings), GetString(d, "description")));
+        }
+        return patterns;
+    }
+
+    /// <summary>The <c>severity</c> of pattern <paramref name="i"/>: null when absent, and when it is not a defined severity, with a warning, so the pattern uses <c>secretScan.severity</c>.</summary>
+    private static Severity? ReadSecretPatternSeverity(Dictionary<object, object> d, int i, List<string> warnings)
+    {
+        if (GetString(d, "severity") is not { } patternSeverityText)
+            return null;
+        if (Enum.TryParse<Severity>(patternSeverityText, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed))
+            return parsed;
+        warnings.Add($"secretScan.patterns[{i}].severity: '{SanitiseForMessage(patternSeverityText)}' is not Info, Minor, Major or Blocker; the pattern uses secretScan.severity");
+        return null;
     }
 
     /// <summary>
@@ -856,24 +881,19 @@ public static class PolicyLoader
             var name = kv.Key?.ToString();
             if (string.IsNullOrWhiteSpace(name))
                 continue;
-            if (kv.Value is Dictionary<object, object> pluginEntry)
-            {
-                var aoRecognised = false;
-                var aoValue = ParseBool(GetString(pluginEntry, "advisoryOnly"), false, out aoRecognised);
-                var isExplicitFalse = aoRecognised && !aoValue;
-                var isExplicitTrue = aoRecognised && aoValue;
-                if (AIPluginNames.IsAIPlugin(name))
-                {
-                    result.Add(name);
-                    continue;
-                }
-                if (isExplicitFalse)
-                    continue;
-                if (isExplicitTrue)
-                    result.Add(name);
-            }
+            if (kv.Value is Dictionary<object, object> pluginEntry && IsAdvisoryOnlyEntry(name, pluginEntry))
+                result.Add(name);
         }
         return result;
+    }
+
+    /// <summary>True for an AI plugin whatever its <c>advisoryOnly</c> value, and otherwise only for a recognised true spelling of <c>advisoryOnly</c>.</summary>
+    private static bool IsAdvisoryOnlyEntry(string name, Dictionary<object, object> pluginEntry)
+    {
+        var aoValue = ParseBool(GetString(pluginEntry, "advisoryOnly"), false, out var aoRecognised);
+        if (AIPluginNames.IsAIPlugin(name))
+            return true;
+        return aoRecognised && aoValue;
     }
 
     /// <summary>Returns AI plugin names whose policy entry sets advisoryOnly: false. The setting is ignored because AI findings never gate.</summary>
@@ -1307,21 +1327,28 @@ public static class PolicyLoader
         {
             foreach (var item in crossingList)
             {
-                if (item is not Dictionary<object, object> d)
-                    continue;
-                var fromLayer = GetString(d, "fromLayer");
-                var toLayer = GetString(d, "toLayer");
-                var fromPrefix = GetString(d, "fromPrefix");
-                var toPrefix = GetString(d, "toPrefix");
-                if (string.IsNullOrWhiteSpace(fromLayer) && string.IsNullOrWhiteSpace(fromPrefix))
-                    continue;
-                if (string.IsNullOrWhiteSpace(toLayer) && string.IsNullOrWhiteSpace(toPrefix))
-                    continue;
-                crossings.Add(new CrossRepoForbiddenCrossing(fromLayer, toLayer, fromPrefix, toPrefix));
+                if (ReadForbiddenCrossing(item) is { } crossing)
+                    crossings.Add(crossing);
             }
         }
 
         return new CrossRepoConfig { Enabled = enabled, ForbiddenCrossings = crossings };
+    }
+
+    /// <summary>One entry of <c>crossRepo.forbiddenCrossings</c>, or null when it is not a map or lacks a layer or prefix at either end.</summary>
+    private static CrossRepoForbiddenCrossing? ReadForbiddenCrossing(object item)
+    {
+        if (item is not Dictionary<object, object> d)
+            return null;
+        var fromLayer = GetString(d, "fromLayer");
+        var toLayer = GetString(d, "toLayer");
+        var fromPrefix = GetString(d, "fromPrefix");
+        var toPrefix = GetString(d, "toPrefix");
+        if (string.IsNullOrWhiteSpace(fromLayer) && string.IsNullOrWhiteSpace(fromPrefix))
+            return null;
+        if (string.IsNullOrWhiteSpace(toLayer) && string.IsNullOrWhiteSpace(toPrefix))
+            return null;
+        return new CrossRepoForbiddenCrossing(fromLayer, toLayer, fromPrefix, toPrefix);
     }
 
     /// <summary>Load business context configuration (work-item linkage).</summary>
@@ -1551,6 +1578,14 @@ public static class PolicyLoader
     /// </summary>
     private static PrOverridesRule ReadOverridesRule(Dictionary<object, object> map, List<string> warnings)
     {
+        var checks = ReadOverrideChecks(map, warnings);
+        var users = ReadOverrideAllowedUsers(map, warnings);
+        return new PrOverridesRule { Enabled = GetBool(map, "enabled", false), Checks = checks, AllowedUsers = users };
+    }
+
+    /// <summary><c>prHygiene.overrides.checks</c>: each known check id once, in its canonical form; any other entry is a note and is skipped.</summary>
+    private static List<string> ReadOverrideChecks(Dictionary<object, object> map, List<string> warnings)
+    {
         var checks = new List<string>();
         var rawChecks = GetList(map, "checks") ?? new List<object>();
         for (var i = 0; i < rawChecks.Count; i++)
@@ -1562,7 +1597,12 @@ public static class PolicyLoader
             else if (!checks.Contains(canonical, StringComparer.Ordinal))
                 checks.Add(canonical);
         }
+        return checks;
+    }
 
+    /// <summary><c>prHygiene.overrides.allowedUsers</c>: the GitHub logins, at most <see cref="PrHygieneLimits.MaxOverrideAllowedUsers"/>; any other entry is a note and is skipped.</summary>
+    private static List<string> ReadOverrideAllowedUsers(Dictionary<object, object> map, List<string> warnings)
+    {
         var users = new List<string>();
         var rawUsers = GetList(map, "allowedUsers") ?? new List<object>();
         for (var i = 0; i < rawUsers.Count; i++)
@@ -1578,8 +1618,7 @@ public static class PolicyLoader
             else
                 warnings.Add($"prHygiene.overrides.allowedUsers[{i}]: '{SanitiseForMessage(login)}' is not a GitHub login; ignored");
         }
-
-        return new PrOverridesRule { Enabled = GetBool(map, "enabled", false), Checks = checks, AllowedUsers = users };
+        return users;
     }
 
     /// <summary>
@@ -1589,52 +1628,10 @@ public static class PolicyLoader
     /// </summary>
     private static PrScopeRule ReadScopeRule(Dictionary<object, object> map, PrCheckMode mode, List<string> warnings)
     {
-        var heading = PrHygieneLimits.DefaultScopeHeading;
-        if (map.ContainsKey("heading"))
-        {
-            var text = TextNormaliser.StripUnsafeCharacters(GetString(map, "heading")).Trim();
-            if (text.Length > 0 && text.Length <= PrHygieneLimits.MaxScopeHeadingLength)
-                heading = text;
-            else
-                warnings.Add($"prHygiene.scope.heading: not a heading of 1 to {PrHygieneLimits.MaxScopeHeadingLength} characters; using '{PrHygieneLimits.DefaultScopeHeading}'");
-        }
-
-        bool useDescription = true, useLinkedIssue = true;
-        if (map.ContainsKey("sources"))
-        {
-            bool description = false, linkedIssue = false;
-            foreach (var item in GetList(map, "sources") ?? new List<object>())
-            {
-                var name = TextNormaliser.StripUnsafeCharacters(item?.ToString()).Trim();
-                if (string.Equals(name, "description", StringComparison.OrdinalIgnoreCase))
-                    description = true;
-                else if (string.Equals(name, "linkedIssue", StringComparison.OrdinalIgnoreCase))
-                    linkedIssue = true;
-                else
-                    warnings.Add($"prHygiene.scope.sources: '{SanitiseForMessage(name)}' is not description or linkedIssue; ignored");
-            }
-            if (description || linkedIssue)
-                (useDescription, useLinkedIssue) = (description, linkedIssue);
-            else
-                warnings.Add("prHygiene.scope.sources: no usable source; using description and linkedIssue");
-        }
-
-        var alwaysInScope = PrHygieneLimits.DefaultAlwaysInScope;
-        if (map.ContainsKey("alwaysInScope"))
-        {
-            var raw = (GetList(map, "alwaysInScope") ?? new List<object>()).Select(v => TextNormaliser.StripUnsafeCharacters(v?.ToString()));
-            alwaysInScope = PathExclusion.CleanGlobs(raw, "prHygiene.scope.alwaysInScope", warnings);
-        }
-
-        var maxFiles = PrHygieneLimits.DefaultScopeMaxFiles;
-        if (map.TryGetValue("maxFiles", out var maxFilesValue) && maxFilesValue != null)
-        {
-            var parsed = GetInt(map, "maxFiles");
-            if (parsed is >= 1 and <= PrHygieneLimits.MaxScopeMaxFiles)
-                maxFiles = parsed.Value;
-            else
-                warnings.Add($"prHygiene.scope.maxFiles: '{SanitiseForMessage(maxFilesValue.ToString())}' is not a whole number from 1 to {PrHygieneLimits.MaxScopeMaxFiles}; using {PrHygieneLimits.DefaultScopeMaxFiles}");
-        }
+        var heading = ReadScopeHeading(map, warnings);
+        var (useDescription, useLinkedIssue) = ReadScopeSources(map, warnings);
+        var alwaysInScope = ReadScopeAlwaysInScope(map, warnings);
+        var maxFiles = ReadScopeMaxFiles(map, warnings);
 
         return new PrScopeRule
         {
@@ -1648,6 +1645,67 @@ public static class PolicyLoader
             MaxFiles = maxFiles,
             Severity = ReadHygieneSeverity(map, "prHygiene.scope", warnings)
         };
+    }
+
+    /// <summary><c>prHygiene.scope.heading</c>: 1 to <see cref="PrHygieneLimits.MaxScopeHeadingLength"/> characters after unsafe characters are removed, or the default.</summary>
+    private static string ReadScopeHeading(Dictionary<object, object> map, List<string> warnings)
+    {
+        var heading = PrHygieneLimits.DefaultScopeHeading;
+        if (map.ContainsKey("heading"))
+        {
+            var text = TextNormaliser.StripUnsafeCharacters(GetString(map, "heading")).Trim();
+            if (text.Length > 0 && text.Length <= PrHygieneLimits.MaxScopeHeadingLength)
+                heading = text;
+            else
+                warnings.Add($"prHygiene.scope.heading: not a heading of 1 to {PrHygieneLimits.MaxScopeHeadingLength} characters; using '{PrHygieneLimits.DefaultScopeHeading}'");
+        }
+        return heading;
+    }
+
+    /// <summary><c>prHygiene.scope.sources</c>: whether to read the description and the linked issue; both when the key is absent or names no usable source.</summary>
+    private static (bool UseDescription, bool UseLinkedIssue) ReadScopeSources(Dictionary<object, object> map, List<string> warnings)
+    {
+        if (!map.ContainsKey("sources"))
+            return (true, true);
+        bool description = false, linkedIssue = false;
+        foreach (var item in GetList(map, "sources") ?? new List<object>())
+        {
+            var name = TextNormaliser.StripUnsafeCharacters(item?.ToString()).Trim();
+            if (string.Equals(name, "description", StringComparison.OrdinalIgnoreCase))
+                description = true;
+            else if (string.Equals(name, "linkedIssue", StringComparison.OrdinalIgnoreCase))
+                linkedIssue = true;
+            else
+                warnings.Add($"prHygiene.scope.sources: '{SanitiseForMessage(name)}' is not description or linkedIssue; ignored");
+        }
+        if (description || linkedIssue)
+            return (description, linkedIssue);
+        warnings.Add("prHygiene.scope.sources: no usable source; using description and linkedIssue");
+        return (true, true);
+    }
+
+    /// <summary><c>prHygiene.scope.alwaysInScope</c>: the built-in list when the key is absent; otherwise its usable globs, none for an empty list or a value that is not a list.</summary>
+    private static IReadOnlyList<string> ReadScopeAlwaysInScope(Dictionary<object, object> map, List<string> warnings)
+    {
+        if (!map.ContainsKey("alwaysInScope"))
+            return PrHygieneLimits.DefaultAlwaysInScope;
+        var raw = (GetList(map, "alwaysInScope") ?? new List<object>()).Select(v => TextNormaliser.StripUnsafeCharacters(v?.ToString()));
+        return PathExclusion.CleanGlobs(raw, "prHygiene.scope.alwaysInScope", warnings);
+    }
+
+    /// <summary><c>prHygiene.scope.maxFiles</c>: a whole number from 1 to <see cref="PrHygieneLimits.MaxScopeMaxFiles"/>, or the default.</summary>
+    private static int ReadScopeMaxFiles(Dictionary<object, object> map, List<string> warnings)
+    {
+        var maxFiles = PrHygieneLimits.DefaultScopeMaxFiles;
+        if (map.TryGetValue("maxFiles", out var maxFilesValue) && maxFilesValue != null)
+        {
+            var parsed = GetInt(map, "maxFiles");
+            if (parsed is >= 1 and <= PrHygieneLimits.MaxScopeMaxFiles)
+                maxFiles = parsed.Value;
+            else
+                warnings.Add($"prHygiene.scope.maxFiles: '{SanitiseForMessage(maxFilesValue.ToString())}' is not a whole number from 1 to {PrHygieneLimits.MaxScopeMaxFiles}; using {PrHygieneLimits.DefaultScopeMaxFiles}");
+        }
+        return maxFiles;
     }
 
     // A repository name as GitHub writes it: <org>/<repo>, with letters, digits and hyphens in the organisation and also '.' and '_' in the repository.
@@ -2458,25 +2516,33 @@ public static class PolicyLoader
             return new Dictionary<string, string>();
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (v is Dictionary<object, object> nested)
-        {
-            foreach (var kv in nested)
-            {
-                var k = kv.Key?.ToString()?.Trim();
-                var val = kv.Value?.ToString() ?? "";
-                if (!string.IsNullOrEmpty(k))
-                    result[k] = val;
-            }
-        }
+            AddObjectKeyedEntries(result, nested);
         else if (v is Dictionary<string, object> stringNested)
-        {
-            foreach (var kv in stringNested)
-            {
-                var k = kv.Key?.Trim();
-                if (!string.IsNullOrEmpty(k))
-                    result[k] = kv.Value?.ToString() ?? "";
-            }
-        }
+            AddStringKeyedEntries(result, stringNested);
         return result;
+    }
+
+    /// <summary>The entries of a map read from YAML, with trimmed keys; an entry with no key or an empty one is skipped, and a later key wins.</summary>
+    private static void AddObjectKeyedEntries(Dictionary<string, string> result, Dictionary<object, object> nested)
+    {
+        foreach (var kv in nested)
+        {
+            var k = kv.Key?.ToString()?.Trim();
+            var val = kv.Value?.ToString() ?? "";
+            if (!string.IsNullOrEmpty(k))
+                result[k] = val;
+        }
+    }
+
+    /// <summary>The entries of a string-keyed map (a merged policy), with trimmed keys; an empty key is skipped, and a later key wins.</summary>
+    private static void AddStringKeyedEntries(Dictionary<string, string> result, Dictionary<string, object> nested)
+    {
+        foreach (var kv in nested)
+        {
+            var k = kv.Key?.Trim();
+            if (!string.IsNullOrEmpty(k))
+                result[k] = kv.Value?.ToString() ?? "";
+        }
     }
 }
 
