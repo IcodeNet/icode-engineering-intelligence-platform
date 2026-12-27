@@ -214,6 +214,7 @@ The owner asked on 27 December 2026 that EIP be at least as useful as CodeRabbit
 
 - **What it is.** The pull requests and issues that touched the same functions recently, including the one that most likely brought in the code this pull request fixes (from `git blame` on the changed lines).
 - **How it fits.** Git history and the GitHub API in the workflow, capped and offline-safe (git only when the API is not available).
+- **Scope.** Only what git history finds. Issues that the description or the branch name names are feature 33.
 
 ### 17. Walkthrough in prose (M)
 
@@ -278,14 +279,14 @@ The owner asked on 27 December 2026 that EIP be at least as useful as CodeRabbit
 - **How it fits.** Needs the buyer's own test environment and AI. It comes after features 24 and 25, which it builds on.
 - **Design note.** [Generated tests run in a sandbox](design/generated-tests-sandbox.md).
 
-### More gaps from a side-by-side review
+**More gaps from a side-by-side review.**
 
-On 27 December 2026 the owner compared one CodeRabbit review with EIP's comment on the same pull request: a test-heavy refactor of `review-host/src/ReviewHost.Core/SarifIngest.cs`, with about 300 changed source lines and about 570 changed test lines [R8]. EIP's comment came from the released version 1.10.0. The comparison was read from the code of that release and of `master`, not from this page. Most of what CodeRabbit showed is already on `master` or already in features 13 to 27. The features below are the parts that were in neither.
+On 27 December 2026 the owner compared one CodeRabbit review with EIP's comment on the same pull request: a test-heavy refactor of `review-host/src/ReviewHost.Core/SarifIngest.cs`, with about 300 changed source lines and about 570 changed test lines [R8]. EIP's comment came from the released version 1.10.0. Each item was checked against the code of that release and of `master`, not against what this page or other EIP documents say. Most of what CodeRabbit showed is already on `master` or already in features 13 to 27. The features below are the parts that were in neither.
 
 ### 28. Merge risk as "level N of 5", with one risk headline (S)
 
 - **What it is.** The merge risk line names its place on the scale, for example "Merge risk: Moderate (level 3 of 5)", so a reader knows how far it is from the top without reading the legend. The top of the comment shows one risk, the merge risk, instead of the PR risk tier badge ("Risk: Low") beside a merge risk with another name ("Minimal").
-- **Who has it.** CodeRabbit's comment opens with one merge risk level and a short paragraph of why [R6, R8]; the owner also saw it as a level out of 5.
+- **Who has it.** CodeRabbit's comment opens with one merge risk level and a short paragraph of why [R6, R8].
 - **How it fits.** EIP's merge risk already has five levels, Minimal to Critical, so this is a change to the text of the line and to golden tests. The PR risk tier stays in the Dimensions block, where it is one input to the merge risk.
 
 ### 29. Impact on callers and operators (M)
@@ -294,15 +295,16 @@ On 27 December 2026 the owner compared one CodeRabbit review with EIP's comment 
 - **Who has it.** CodeRabbit's security architecture review ends with whether callers and operators need to change how they use or deploy the code [R7, R8].
 - **How it fits.** Deterministic, from signals EIP already reads (the interface change count of PR risk, the changed file list and the diff), with a fixed sentence per signal and no file content in the text. An AI reading, behind the AI switch, may add one sentence; with AI off the line says "AI reading: not checked".
 
-### 30. Review effort that weighs test, moved and generated lines less (S)
+### 30. Review effort that weighs test and moved lines less (S)
 
 - **What it is.** The review effort estimate counts a changed test line as a quarter of a source line, and a line that the change only moved (removed in one place and added unchanged in another) as a fifth. Documentation, lock and generated files stay out, as they are today. The estimate shows the weights it used.
-- **Who has it.** CodeRabbit estimated 25 minutes for the refactor above; EIP 1.10.0 estimated 95 minutes, because every changed line counts the same (5 minutes, plus 0.1 minute per line, plus 1 minute per file) and most of the change was new tests [R8].
+- **Why these weights.** Most test lines are arrange and assert lines that repeat one pattern, so a reviewer reads them much faster than new logic; a quarter is a starting point that the evaluation of real reviews can tune. A moved line needs only a check that it arrived unchanged, not a fresh reading, so it weighs less again.
+- **Who has it.** CodeRabbit estimated 25 minutes for the refactor above; EIP 1.10.0 estimated 95 minutes, because every changed line counts the same (5 minutes, plus 0.1 minute per line, plus 1 minute per file) and most of the change was new tests [R8]. With the test weight alone, the same change gives 304 source lines plus 0.25 × 566 test lines = 445.5 weighted lines, so 5 + 0.1 × 445.5 + 3 files = 52.55 minutes, which the estimator rounds up to 55. The moved lines of the refactor bring it lower still.
 - **How it fits.** A change to the weights of `ReviewEffortEstimator`, which already tells test files from source files. The line bands of the score use the weighted lines too. Unit tests pin the minutes for a test-only change, a moved block and the mix above, and the weights go in `ReviewEffortWeights` with the others.
 
 ### 31. A fixed category and a fix effort per finding (S)
 
-- **What it is.** Each finding shows a category from a short fixed list (functional correctness, security, maintainability, performance, tests, documentation, configuration, governance) and a fix effort: "quick win" (a fix of a few lines, or one that EIP can propose), "moderate" or "larger change". Both appear in the findings list, in the prompt for AI agents and, later, in line comments (feature 20).
+- **What it is.** Each finding shows a category from a short fixed list (functional correctness, security, maintainability, performance, tests, documentation, configuration, governance) and a fix effort: "quick win" (a fix of a few lines, or one that EIP can propose), "moderate" or "larger change". Both appear in the findings list, in the prompt for AI agents and in line comments (feature 20) once both are built.
 - **Who has it.** Every CodeRabbit line comment carries a severity, a category and an effort tag such as "Quick win" [R8].
 - **How it fits.** Findings already carry a `Category` field, but its values are free text that each plugin chooses, and the report does not show it. A table from rule to category and effort, with a test that every rule has an entry, keeps it deterministic. An AI finding takes the category its rule names, or "not checked".
 
@@ -316,7 +318,7 @@ On 27 December 2026 the owner compared one CodeRabbit review with EIP's comment 
 
 - **What it is.** A "Possibly related issues" list from the issue references in the description that do not close an issue ("Part of #12", "see #12", "refs #12") and from an issue number in the branch name (`fix/12-…`). The same reading lets the change type line use a branch prefix such as `refactor/` or `fix/` and the words "no behaviour change" in the description.
 - **Who has it.** CodeRabbit listed the issue that the refactor was part of, and labelled the change "Refactor" [R8]. EIP reads only closing references ("Closes #12") for the linked issue check, so it found no related issue. Its change type line on `master` reads the title prefix, the linked issue labels and the files, so it would have said "not sure" for this pull request, whose title has no prefix.
-- **How it fits.** Deterministic: the existing reference parser with a second list of words, and a branch name read as untrusted text with a length cap. Issue titles come from the GitHub API when the token can read them, and only numbers otherwise. A match by meaning, an issue that the text does not name, needs AI and says "not checked" when AI is off. Feature 16 lists the pull requests found from git history; this feature adds the issues.
+- **How it fits.** Deterministic: the existing reference parser with a second list of words, and a branch name read as untrusted text with a length cap. Issue titles come from the GitHub API when the token can read them, and only numbers otherwise. A match by meaning, an issue that the text does not name, needs AI and says "not checked" when AI is off. The split with feature 16: feature 16 covers the pull requests and issues found from git history (who last changed the lines), and this feature covers the issues that the description and the branch name name.
 
 ### 34. Walkthrough grouped by the code under change (S)
 
@@ -348,9 +350,9 @@ On 27 December 2026 the owner compared one CodeRabbit review with EIP's comment 
 18. Learning from replies and more chat commands (features 22 and 23).
 19. Finishing touches, self-checking AI findings, the explain page and generated tests (features 24 to 27): each one starts with a short design note in the same pull request series, and is then built.
 20. Merge risk as "level N of 5" with one risk headline, and review effort that weighs test and moved lines less (features 28 and 30).
-21. A fixed category and a fix effort per finding (feature 31), before line comments use them (feature 20).
+21. A fixed category and a fix effort per finding (feature 31); line comments (feature 20) show them once both are built.
 22. Related issues and change type from the description and branch name, then the walkthrough grouped by the code under change (features 33 and 34).
-23. Impact on callers and operators (feature 29), with the security surface rating.
+23. Impact on callers and operators (feature 29), with the security surface rating. It is size M but sits among the S features because it extends the security surface block (feature 14), which is already on `master`, and reuses signals EIP already computes.
 24. Platform rule for tests that depend on one operating system, off by default (feature 32).
 
 When one of these is delivered, [the roadmap](roadmap.md) is updated in the same pull request.
