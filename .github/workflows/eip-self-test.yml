@@ -19,7 +19,7 @@ on:
 # A called workflow gets at most the permissions its caller grants.
 permissions:
   contents: read           # check out the PR merge ref
-  pull-requests: write     # sticky PR comment
+  pull-requests: write     # delete an earlier self-test comment (the reviews post none)
   issues: write            # EIP risk label (labels use the issues API)
   security-events: write   # SARIF upload to Code Scanning
 
@@ -95,9 +95,12 @@ jobs:
       policy-source: base
       advisory-only: true
       artifact-prefix: eip-self-test
-      # Its own sticky comment (marker <!-- REVIEW_HOST_REPORT:self-test -->), its own Code Scanning category and no risk label,
-      # so the review of this repository with the newest release (eip-review.yml) keeps its comment, annotations and label.
+      # No pull request comment: the report goes to the job summary and the eip-self-test-comment artefact, which the assert job
+      # checks, so a pull request gets one EIP comment, from the review with the newest release (eip-review.yml). The key names
+      # the comment body's marker and the earlier self-test comment that the run deletes. Its own Code Scanning category and no
+      # risk label, so that review also keeps its annotations and label.
       comment-key: self-test
+      post-comment: false
       sarif-category: eip-self-test
       risk-label: false
 
@@ -118,8 +121,7 @@ jobs:
       review-wrote-record: ${{ needs.review.outputs.gate-passed != '' && 'true' || 'false' }}
 
   # The same workflow with a one-commit checkout: the review needs only the base and head commits, which the
-  # workflow fetches one commit deep. It runs after the first review so that the two runs do not race to update
-  # the one sticky comment that both share (comment-key self-test).
+  # workflow fetches one commit deep. It runs after the first review, and like it posts no comment.
   review-shallow:
     name: Reusable review, shallow checkout (self-test)
     if: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
@@ -127,9 +129,7 @@ jobs:
     uses: ./.github/workflows/eip-pr-review.yml
     with:
       fetch-depth: 1
-      # The same scanner artefact and organisation policy as the first review. Both runs update the one sticky comment,
-      # so without them the shallow run, which finishes last, would replace the first review's comment with a report that
-      # read no scanner results ("EIP_INGEST_DIR is not set").
+      # The same scanner artefact and organisation policy as the first review, so both read the same scanner results.
       ingest-artifacts: selftest-scan
       org-policy-repo: ${{ github.repository }}
       org-policy-ref: ${{ github.event.pull_request.head.sha }}
@@ -140,6 +140,7 @@ jobs:
       advisory-only: true
       artifact-prefix: eip-shallow-selftest
       comment-key: self-test
+      post-comment: false
       sarif-category: eip-self-test-shallow
       risk-label: false
 
@@ -238,21 +239,15 @@ jobs:
           echo "caller-workflow-changed=${CALLER_CHANGED} expected=${expected}"
           test "${CALLER_CHANGED}" = "${expected}" || { echo "::error::expected caller-workflow-changed=${expected}, got '${CALLER_CHANGED}'"; exit 1; }
 
-      # The review sets comment-key self-test, so its sticky comment starts with the keyed marker: exactly one comment of
-      # github-actions[bot] does. A comment with the default marker belongs to another review and is not counted.
-      - name: Check the keyed sticky comment
+      # The review sets post-comment false: it posts no comment and keeps the comment body as the eip-self-test-comment artefact
+      # (pr-comment.md, the same text as the job summary). The body starts with the keyed marker and carries the report.
+      - name: Check the comment body artefact
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          count="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" \
-            --jq '[.[] | select(.user.login == "github-actions[bot]" and ((.body // "") | startswith("<!-- REVIEW_HOST_REPORT:self-test -->")))] | length' \
-            | awk '{ n += $1 } END { print n + 0 }')"
-          echo "sticky comments with the self-test marker: ${count}"
-          test "${count}" = 1 || { echo "::error::expected one sticky comment with the marker <!-- REVIEW_HOST_REPORT:self-test -->, found ${count}"; exit 1; }
+          test -f artefacts/pr-comment.md || { echo "::error::the eip-self-test-comment artefact has no pr-comment.md"; exit 1; }
+          head -n 1 artefacts/pr-comment.md | grep -Fqx '<!-- REVIEW_HOST_REPORT:self-test -->' || { echo "::error::pr-comment.md does not start with the self-test marker"; exit 1; }
+          grep -Fq 'What is EIP?' artefacts/pr-comment.md || { echo "::error::pr-comment.md has no 'What is EIP?' section"; exit 1; }
 
       - name: Check artefacts exist and parse
         shell: bash
