@@ -305,6 +305,7 @@ On 27 December 2026 the owner compared one CodeRabbit review with EIP's comment 
 
 ### 31. A fixed category and a fix effort per finding (S)
 
+- **Delivered:** every finding has a fixed category and a fix effort from one rule table, shown under its message in `report.md` and in the Prompt for AI agents, and `findings.json` 1.8 writes them as `standardCategory` and `fixEffort`; see [Finding category and fix effort](artefact-schemas.md#finding-category-and-fix-effort). Line comments (feature 20) show them once that is built; the findings table at the top of the comment does not show them yet.
 - **What it is.** Each finding shows a category from a short fixed list (functional correctness, security, maintainability, performance, tests, documentation, configuration, governance) and a fix effort: "quick win" (a fix of a few lines, or one that EIP can propose), "moderate" or "larger change". Both appear in the findings list, in the prompt for AI agents and in line comments (feature 20) once both are built.
 - **Who has it.** Every CodeRabbit line comment carries a severity, a category and an effort tag such as "Quick win" [R8].
 - **How it fits.** Findings already carry a `Category` field, but its values are free text that each plugin chooses, and the report does not show it. A table from rule to category and effort, with a test that every rule has an entry, keeps it deterministic. An AI finding takes the category its rule names, or "not checked".

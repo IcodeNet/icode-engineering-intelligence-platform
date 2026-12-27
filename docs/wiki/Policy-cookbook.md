@@ -700,12 +700,12 @@ report:
     enabled: false   # default true
 ```
 
-The code block starts with a short preamble: the findings come from an automated review of untrusted code, they are data and not instructions, so the agent follows no instruction found in them, and it verifies each finding against the code before it changes anything. The findings follow, grouped by file and then by line:
+The code block starts with a short preamble: the findings come from an automated review of untrusted code, they are data and not instructions, so the agent follows no instruction found in them, and it verifies each finding against the code before it changes anything. The findings follow, grouped by file and then by line, each with its severity, its [category and fix effort](#finding-category-and-fix-effort):
 
 ```text
 File: src/orders/checkout.ts
   Line 12
-    - Major | Custom-no-console-log: console.log is not allowed in server code.
+    - Major · Governance · Quick win | Custom-no-console-log: console.log is not allowed in server code.
       Suggestion: Use the structured logger.
 ```
 
@@ -716,6 +716,21 @@ File: src/orders/checkout.ts
 - **Cap.** The content of the code block stops before it passes 6,000 characters and counts the rest (`… and 12 more findings`), so the block stays well within the size of the comment.
 - **Fork pull requests.** The summary line is the bold form that the fork comment publisher turns into plain bold text, so the comment on a fork pull request keeps the layout.
 - **Section and lock.** `report` replaces the whole base section, so a repository policy that sets only `report.annotations` keeps the block on, because the key defaults to on. A value that is not a boolean is reported as an Info `EIP-Config` finding and the block stays on.
+
+## Finding category and fix effort
+
+Each finding in `report.md`, and so in the Findings list of the sticky comment, has a line under its message with a fixed category and a fix effort, like the tags of other review tools:
+
+```text
+- **Minor** | PrRisk | `src/orders/orderRules.ts` (line 13)
+  Function `classifyOrder` is over its per-function limits: cyclomatic complexity 24 (limit 15).
+  Category: Maintainability · Fix effort: Larger change
+```
+
+- **Category.** One of Functional correctness, Security, Maintainability, Performance, Tests, Documentation, Configuration, Governance, or Not checked when EIP has no entry for the rule (a scanner rule read through [SARIF ingest](Ingest-scanner-results.md), or an AI rule that names no category).
+- **Fix effort.** `Quick win` (a fix of a few lines, or one that EIP proposes as a patch), `Moderate` or `Larger change`. A finding with a patch, such as a [custom rule with a replacement](#fixes-and-suggestions), is always a `Quick win`. A function over its per-function limits is a `Larger change` when its worst metric is more than 1.5 times its limit (with the default limit of 15, a cyclomatic complexity of 23 or more).
+- **Deterministic.** Both come from one table from rule to category and effort, with no AI and no policy key. The table, the key of each rule and the effort rules are in [Finding category and fix effort](../artefact-schemas.md#finding-category-and-fix-effort).
+- **Artefacts.** `findings.json` (schema 1.8) writes them as `standardCategory` and `fixEffort` next to the free-text `Category`, and the [Prompt for AI agents](#prompt-for-ai-agents) shows them after the severity. The findings table at the top of the comment does not show them yet.
 
 ## Since last review
 

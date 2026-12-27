@@ -9,7 +9,7 @@ namespace ReviewHost.Core;
 /// </summary>
 public static class ArtifactWriter
 {
-    public const string SchemaVersion = "1.7";
+    public const string SchemaVersion = "1.8";
 
     /// <summary>The form of a finding id in report.md: a v2 fingerprint, 32 lower-case hexadecimal characters.</summary>
     private static readonly System.Text.RegularExpressions.Regex FindingIdPattern =
@@ -104,6 +104,9 @@ public static class ArtifactWriter
                 f.Message,
                 f.File,
                 f.Category,
+                // Schema 1.8: the fixed category and the fix effort (FindingTaxonomy), next to the free-text Category.
+                standardCategory = FindingTaxonomy.Classify(f).Category,
+                fixEffort = FindingTaxonomy.Classify(f).FixEffort,
                 f.Line,
                 f.Suggestion,
                 f.Confidence,
@@ -262,14 +265,22 @@ public static class ArtifactWriter
         lines.Add("</details>");
     }
 
-    /// <summary>One finding of the findings list: the severity, rule and place, the message, then its optional detail lines and a blank line.</summary>
+    /// <summary>One finding of the findings list: the severity, rule and place, the message, the category and fix effort, then its optional detail lines and a blank line.</summary>
     private static void AppendFinding(List<string> lines, Finding f, string? blobBase)
     {
         var fileRef = FormatFindingFileRef(f, blobBase);
         lines.Add($"- **{f.Severity}** | {MarkdownText.Escape(f.Rule)}{fileRef}");
         lines.Add($"  {MarkdownText.Escape(f.Message)}");
+        lines.Add(ClassLine(f));
         AppendFindingDetails(lines, f);
         lines.Add("");
+    }
+
+    /// <summary>The category line of one finding: its fixed category and its fix effort (<see cref="FindingTaxonomy"/>), both from fixed lists, so nothing is escaped.</summary>
+    internal static string ClassLine(Finding f)
+    {
+        var c = FindingTaxonomy.Classify(f);
+        return $"  Category: {c.Category} · Fix effort: {c.FixEffort}";
     }
 
     /// <summary>The optional lines of one finding: the suggestion, a recorded dismissal, the stable finding id and the rule documentation link.</summary>

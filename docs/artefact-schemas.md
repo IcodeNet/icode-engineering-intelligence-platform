@@ -4,9 +4,9 @@ EIP's runs and reports write JSON artefacts that dashboards, follow-on workflows
 
 | Artefact | What it is | Schema file | Schema version |
 |----------|------------|-------------|----------------|
-| `findings.json` | Run metadata and every finding of the run, suppressed ones included | [`schemas/findings.schema.json`](../schemas/findings.schema.json) | 1.7 |
+| `findings.json` | Run metadata and every finding of the run, suppressed ones included | [`schemas/findings.schema.json`](../schemas/findings.schema.json) | 1.8 |
 | `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy, analysis limits, run cost, review effort, pre-merge checks, merge risk, template drift, overrides, security surface | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.16 |
-| `routing.json` | Reviewers suggested from CODEOWNERS; written on every run, with an empty `suggestedReviewers` when CODEOWNERS yields no match | [`schemas/routing.schema.json`](../schemas/routing.schema.json) | 1.7 |
+| `routing.json` | Reviewers suggested from CODEOWNERS; written on every run, with an empty `suggestedReviewers` when CODEOWNERS yields no match | [`schemas/routing.schema.json`](../schemas/routing.schema.json) | 1.8 |
 | `baseline.json` | The v2 fingerprints of the active findings, published from the default branch and read as `EIP_BASELINE_PATH` | [`schemas/baseline.schema.json`](../schemas/baseline.schema.json) | 1.0 |
 | `dashboard-record.json` | One compact record of the run for a dashboard: counts, gate, risk, AI usage and, unless `dashboard.details` is false, one entry per finding ([Dashboard record](dashboard-record.md)) | [`schemas/dashboard-record.schema.json`](../schemas/dashboard-record.schema.json) | 1.2 |
 | `repo-health-week.json` | The numbers of one weekly repo health report (scores, recommended actions, delivery flow, blockages, quality and stability, repeated issues and hotspots, file checks, and the earlier weeks the trends were read from), uploaded as the `repo-health-week` artefact of the repo health workflow and kept in the issue as a hidden block ([The repo health week document](repo-health-week.md)) | [`schemas/repo-health-week.schema.json`](../schemas/repo-health-week.schema.json) | 1.5 |
@@ -25,7 +25,7 @@ The sets of values that the descriptions list (severities, statuses, reason code
 
 The schemas describe the files exactly as the Review Host writes them, so the casing differs between files and, inside `findings.json`, between properties.
 
-- `findings.json`: the run metadata is lower camel case (`schemaVersion`, `runId`, `pullRequest`, `prRiskMetrics`). A finding mixes both: `Id`, `Rule`, `Message`, `File`, `Category`, `Line`, `Suggestion`, `Confidence`, `Fingerprint`, `RuleDocUrl`, `IsSuppressed`, `SuppressionReason` and `SuppressionSource` are PascalCase; `severity`, `fingerprintV2`, `status`, `sourcePlugin`, `advisoryOnly`, `fix`, `decidedBy`, `secret` and `blocksAtAnySeverity` are lower camel case. The nested blocks `pluginOutcomes` and `prRiskMetrics` use PascalCase property names; `policy`, `eip` and `suggestions` use lower camel case.
+- `findings.json`: the run metadata is lower camel case (`schemaVersion`, `runId`, `pullRequest`, `prRiskMetrics`). A finding mixes both: `Id`, `Rule`, `Message`, `File`, `Category`, `Line`, `Suggestion`, `Confidence`, `Fingerprint`, `RuleDocUrl`, `IsSuppressed`, `SuppressionReason` and `SuppressionSource` are PascalCase; `severity`, `fingerprintV2`, `status`, `sourcePlugin`, `advisoryOnly`, `fix`, `decidedBy`, `secret`, `blocksAtAnySeverity`, `standardCategory` and `fixEffort` are lower camel case. The nested blocks `pluginOutcomes` and `prRiskMetrics` use PascalCase property names; `policy`, `eip` and `suggestions` use lower camel case.
 - `run-summary.json`: every property is PascalCase, at every level.
 - `routing.json`, `baseline.json` and `dashboard-record.json`: lower camel case.
 
@@ -76,6 +76,75 @@ A finding of a pull request rule in `error` mode has `blocksAtAnySeverity` true 
 Such a finding fails a gating run whatever its severity: the severity test against `gate.failThreshold` (the lowest severity that fails the run) and the `gate.newFindingsOnly` exemption (which lets a finding already in the baseline pass) do not apply to it. It still does not block when the gate is advisory, when the finding is suppressed, or when `advisoryOnly` is true (for example `plugins.PrHygiene.advisoryOnly: true`). A finding of a rule in `warning` mode has `advisoryOnly` true instead and never blocks.
 
 A reader of 1.6 or earlier does not see `blocksAtAnySeverity`. To tell whether a finding blocked the run, read `run-summary.json` (the gate result) rather than comparing `severity` with the threshold.
+
+## Finding category and fix effort
+
+Every finding in `findings.json` (since 1.8) has a `standardCategory`, what kind of problem it is, and a `fixEffort`, how much work the fix is. Both come from fixed lists and fixed rules in `FindingTaxonomy` (`review-host/src/ReviewHost.Core/FindingTaxonomy.cs`), never from AI. The free-text `Category` that each check sets stays as it is, next to them. `report.md` shows both on a line under the message of each finding, for example `Category: Maintainability · Fix effort: Moderate`, and the [Prompt for AI agents](wiki/Policy-cookbook.md#prompt-for-ai-agents) shows them after the severity, for example `Minor · Maintainability · Moderate | PrRisk: ...`. The findings table at the top of the pull request comment does not show them yet; the Findings list of the comment, which is the list of `report.md`, does.
+
+The categories are:
+
+| Category | What it covers |
+|----------|----------------|
+| Functional correctness | The code may not do what it should: a changed contract, its callers, a deleted path, a likely bug |
+| Security | A secret, a dependency, an unpinned action or another way into the system |
+| Maintainability | Code that is harder to read, change or own: complexity, size, layering |
+| Performance | Code that may be slow or use too much |
+| Tests | A missing test or missing test coverage for the change |
+| Documentation | Missing documentation, such as doc comments |
+| Configuration | The EIP policy, the scanner set-up or a run of EIP itself |
+| Governance | A team or organisation rule: pull request text, work items, ownership, templates, custom rules, the AI use inventory |
+| Not checked | EIP has no entry for the rule: a scanner rule read through SARIF ingest, or an AI rule that names no category |
+
+The fix efforts are `Quick win` (a fix of a few lines, or one that EIP proposes as a patch), `Moderate` (a focused change, such as a test to write or a function to split) and `Larger change` (a change across a design or a large function, such as splitting a pull request).
+
+### The rule table
+
+A finding is looked up by its key: the rule id, except for these cases. A `PrRisk` finding is looked up by its finding id, such as `PrRisk-BlastRadius`, because one rule holds many dimensions. A custom rule (`Custom-<id>`) uses the key `Custom-*`. An AI review finding (id `AICodeReview-<n>`) uses its rule when the rule starts with `AI-` and is in the table, else `AI-*`. An ingested scanner result (id `SarifIngest-...`) uses `SarifIngest:incomplete` when it says the results were not fully read, `SarifIngest:secret` for a secret, else `SarifIngest:other`. A key that is not in the table gives `Not checked` and `Moderate`.
+
+| Key | Category | Fix effort in the table |
+|-----|----------|-------------------------|
+| `SecretScan` | Security | Moderate (remove the value and rotate it) |
+| `ActionPinning` | Security | Quick win |
+| `DependencyReview` | Security | Moderate |
+| `ArchitectureBoundary`, `CrossRepo-BoundaryViolation` | Maintainability | Moderate |
+| `TestExpectation`, `ChangedLineCoverage` | Tests | Moderate |
+| `WorkItemLinkage`, `WorkItemContext` | Governance | Quick win |
+| `PrHygiene-Title`, `PrHygiene-Description`, `PrHygiene-WorkItem`, `PrHygiene-LinkedIssue` | Governance | Quick win |
+| `PrHygiene-Scope` | Governance | Moderate |
+| `PrHygiene-Docstrings` | Documentation | Moderate |
+| `AiInventory`, `Templates`, `EIP-Policy-Lock` | Governance | Quick win |
+| `EIP-Config` | Configuration | Quick win |
+| `PluginFailure` | Configuration | Moderate |
+| `Custom-*` | Governance | Quick win |
+| `PrRisk-FunctionComplexity` | Maintainability | Moderate, or Larger change by the effort rules below |
+| `PrRisk-CyclomaticComplexity`, `PrRisk-CognitiveComplexity`, `PrRisk-ConditionalLogic`, `PrRisk-BranchingLogic`, `PrRisk-NestingDepth`, `PrRisk-ComponentComplexity`, `PrRisk-HotspotChurn` | Maintainability | Moderate |
+| `PrRisk-ChangedFilesOver`, `PrRisk-DiffLinesOver` | Maintainability | Larger change (split the pull request) |
+| `PrRisk-BlastRadius`, `PrRisk-InterfaceChangeRisk`, `PrRisk-DataApiDependency`, `PrRisk-DeletesUnderPath`, `PrRisk-RiskUnknowns`, `PrRisk-RiskScore` | Functional correctness | Moderate |
+| `PrRisk-TestImpactGap` | Tests | Moderate |
+| `PrRisk-OwnershipDispersion` | Governance | Moderate |
+| `PrRisk-DimensionSkipped` | Configuration | Quick win |
+| `AI-Security` | Security | Moderate |
+| `AI-BugRisk` | Functional correctness | Moderate |
+| `AI-Performance` | Performance | Moderate |
+| `AI-Maintainability` | Maintainability | Moderate |
+| `AI-Style` | Maintainability | Quick win |
+| `AI-*` | Not checked | Moderate |
+| `SarifIngest:incomplete` | Configuration | Moderate |
+| `SarifIngest:secret` | Security | Moderate |
+| `SarifIngest:other` | Not checked | Moderate |
+
+The `AI-` rule ids are the ones the built-in AI review prompt asks the model to use. AI review stays advisory whatever its category.
+
+### The effort rules
+
+The fix effort in the table then gives way to two rules, in this order:
+
+1. A finding with a deterministic patch (`fix` in `findings.json`, such as a custom rule with a `replacement`) is a `Quick win`, whatever the table says.
+2. A function over its per-function limits (`PrRisk-FunctionComplexity`) is a `Larger change` when its worst metric is more than 1.5 times its limit, and `Moderate` otherwise. The worst metric is the one with the highest value divided by its limit, among cyclomatic complexity, cognitive complexity, conditionals, branches and nesting depth. With the default limit of 15, a cyclomatic complexity of 22 is `Moderate` and 23 is a `Larger change`; with the nesting limit of 5, a depth of 7 is `Moderate` and 8 is a `Larger change`.
+
+A test (`FindingTaxonomyTests.EveryRuleInTheSource_HasATableEntry`) reads every rule id and `PrRisk` finding id in the Review Host source and fails when one has no entry, so a new rule cannot ship without a category.
+
+A reader of 1.7 or earlier does not see `standardCategory` or `fixEffort`.
 
 ## Code Scanning annotations
 

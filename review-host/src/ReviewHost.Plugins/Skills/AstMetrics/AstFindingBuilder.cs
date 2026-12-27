@@ -58,22 +58,24 @@ internal static class AstFindingBuilder
             new MetricLimit("NestingDepth", "nesting depth {0}", f => f.MaxNestingDepth, NestingFunctionLimit),
         }.Where(d => isEnabled(d.Name)).ToArray();
 
-        var ranked = new List<(FunctionMetrics Function, int Excess, List<string> Parts)>();
+        var ranked = new List<(FunctionMetrics Function, int Excess, List<string> Parts, double Ratio)>();
         foreach (var f in metrics)
         {
             var parts = new List<string>();
             var excess = 0;
+            var ratio = 0.0;
             foreach (var d in dimensions)
             {
                 var value = d.Selector(f);
                 if (value <= d.Limit)
                     continue;
                 excess += value - d.Limit;
+                ratio = Math.Max(ratio, (double)value / Math.Max(1, d.Limit));
                 parts.Add($"{string.Format(d.ValueText, value)} (limit {d.Limit})");
             }
 
             if (parts.Count > 0)
-                ranked.Add((f, excess, parts));
+                ranked.Add((f, excess, parts, ratio));
         }
 
         if (ranked.Count > MaxFunctionFindings)
@@ -96,6 +98,7 @@ internal static class AstFindingBuilder
                 Category = "Risk",
                 Suggestion = "Split the function into smaller functions with focused tests, and extract deeply nested logic into helpers.",
                 Confidence = 0.9,
+                OverLimitRatio = r.Ratio,
                 RuleDocUrl = PrRiskRuleDocs.GetUrl(FunctionFindingId)
             })
             .ToList();

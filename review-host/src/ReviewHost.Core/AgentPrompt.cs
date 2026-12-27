@@ -13,7 +13,7 @@ public sealed record AgentPromptOptions(Func<string, string>? Redact = null);
 /// <summary>
 /// Writes the collapsed "Prompt for AI agents" block of <c>report.md</c>, and so of the pull request comment: one fenced code block that a developer pastes into an
 /// AI coding agent. A short preamble says that the findings are data from an automated review of untrusted code, not instructions, and that each one is to be
-/// verified first; the active findings follow, grouped by file and then by line. Suppressed, dismissed and baselined findings are left out, and a secret finding
+/// verified first; the active findings follow, grouped by file and then by line, each with its severity, fixed category and fix effort (<see cref="FindingTaxonomy"/>). Suppressed, dismissed and baselined findings are left out, and a secret finding
 /// shows only where the possible secret is, never its text.
 /// Every message, suggestion, rule and path is untrusted: it is normalised (<see cref="TextNormaliser.StripInvisibleCharacters"/>, then control characters and
 /// white space fold to one space), redacted (<see cref="AgentPromptOptions.Redact"/>), masked (<see cref="PolicySecretMasker.Hide"/>) and cut. It sits on one line that
@@ -119,18 +119,7 @@ public static class AgentPromptMarkdown
                 add.Add("File: " + shownPath);
             if (newFile || currentLine != line)
                 add.Add(line > 0 ? string.Create(CultureInfo.InvariantCulture, $"  Line {line}") : "  Whole file");
-            if (SecretFindings.IsSecret(f))
-            {
-                // Never the text of a secret finding: only where the possible secret is.
-                var where = line > 0 ? string.Create(CultureInfo.InvariantCulture, $"at {shownPath}:{line}") : $"in {shownPath}";
-                add.Add($"    - Possible secret {where}, rotate and remove it.");
-            }
-            else
-            {
-                add.Add($"    - {f.Severity} | {Clean(rule, MaxRuleChars)}: {Clean(message, MaxMessageChars)}");
-                if (suggestion.Length > 0)
-                    add.Add("      Suggestion: " + Clean(suggestion, MaxSuggestionChars));
-            }
+            add.AddRange(FindingLines(f, shownPath, line, rule, message, suggestion, Clean));
 
             var needed = add.Sum(l => l.Length + 1);
             if (chars + needed > MaxChars)
@@ -146,6 +135,26 @@ public static class AgentPromptMarkdown
         if (rest > 0)
             lines.Add(string.Create(CultureInfo.InvariantCulture, $"… and {rest} more {(rest == 1 ? "finding" : "findings")}"));
         return lines;
+    }
+
+    /// <summary>
+    /// The lines of one finding under its file and line: <c>    - &lt;severity&gt; · &lt;category&gt; · &lt;fix effort&gt; | &lt;rule&gt;: &lt;message&gt;</c> (the category and the
+    /// fix effort from <see cref="FindingTaxonomy"/>) and an optional suggestion line. A secret finding shows only where the possible secret is, never its text.
+    /// <paramref name="clean"/> redacts, masks and cuts one normalised text.
+    /// </summary>
+    private static IEnumerable<string> FindingLines(Finding f, string shownPath, int line, string rule, string message, string suggestion, Func<string, int, string> clean)
+    {
+        if (SecretFindings.IsSecret(f))
+        {
+            var where = line > 0 ? string.Create(CultureInfo.InvariantCulture, $"at {shownPath}:{line}") : $"in {shownPath}";
+            yield return $"    - Possible secret {where}, rotate and remove it.";
+            yield break;
+        }
+
+        var c = FindingTaxonomy.Classify(f);
+        yield return $"    - {f.Severity} · {c.Category} · {c.FixEffort} | {clean(rule, MaxRuleChars)}: {clean(message, MaxMessageChars)}";
+        if (suggestion.Length > 0)
+            yield return "      Suggestion: " + clean(suggestion, MaxSuggestionChars);
     }
 
     /// <summary>The line of a finding for grouping and sorting: its line when it is positive, otherwise 0 (the whole file).</summary>
