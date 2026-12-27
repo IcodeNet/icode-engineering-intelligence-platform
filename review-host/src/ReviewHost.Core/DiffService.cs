@@ -76,10 +76,13 @@ public static class DiffService
     /// </summary>
     public static GitChange ReadChange(string repoRoot, string baseSha, string headSha)
     {
+        // A failed read gives no partial view: when either call fails, the change has no files and no diff. When the file list fails, the diff
+        // is not run, so a git that hangs costs one deadline, not two.
         var names = RunNameList(repoRoot, baseSha, headSha);
+        if (names.Failure is { } listFailure)
+            return new GitChange([], null, listFailure);
         var diff = RunDiff(repoRoot, baseSha, headSha);
-        // A failed read gives no partial view: when either call fails, the change has no files and no diff.
-        if ((names.Failure ?? diff.Failure) is { } failure)
+        if (diff.Failure is { } failure)
             return new GitChange([], null, failure);
         var text = GitOutputText.Diff(diff.Output);
         return new GitChange(GitOutputText.NameList(names.Output), string.IsNullOrWhiteSpace(text) ? null : text, null);
@@ -236,11 +239,22 @@ public static class DiffService
     {
         if (GitTimeoutForTests.Value is { } forTests)
             return forTests;
-        var env = Environment.GetEnvironmentVariable("EIP_GIT_TIMEOUT_SECONDS");
-        return int.TryParse(env?.Trim(), out var seconds) && seconds is >= 1 and <= MaxGitTimeoutSeconds
-            ? TimeSpan.FromSeconds(seconds)
-            : TimeSpan.FromSeconds(DefaultGitTimeoutSeconds);
+        return TimeSpan.FromSeconds(TimeoutSeconds(Environment.GetEnvironmentVariable("EIP_GIT_TIMEOUT_SECONDS")) ?? DefaultGitTimeoutSeconds);
     }
+
+    // The seconds that a value of EIP_GIT_TIMEOUT_SECONDS sets: a whole number from 1 to 3600, spaces around it ignored; null for any other value.
+    private static int? TimeoutSeconds(string? value) =>
+        int.TryParse(value?.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var seconds)
+        && seconds is >= 1 and <= MaxGitTimeoutSeconds ? seconds : null;
+
+    /// <summary>
+    /// The <c>EIP-Config</c> note for a value of <c>EIP_GIT_TIMEOUT_SECONDS</c> that is set but cannot be used (not a whole number, or outside 1 to 3600
+    /// seconds), saying that the default of <see cref="DefaultGitTimeoutSeconds"/> seconds is used; null when the variable is unset, blank or usable.
+    /// </summary>
+    public static string? GitTimeoutWarning(string? value) =>
+        string.IsNullOrWhiteSpace(value) || TimeoutSeconds(value) != null
+            ? null
+            : $"EIP_GIT_TIMEOUT_SECONDS: '{PolicyLoader.SanitiseForMessage(value.Trim())}' is not a whole number of seconds from 1 to {MaxGitTimeoutSeconds}; each git call is limited to {DefaultGitTimeoutSeconds} seconds.";
 
     // Reads standard output and standard error at the same time, so a git that writes much to either never waits on the other, and waits for the
     // reads and the exit together under one deadline. A git that is still running at the deadline, even with its pipes open, is stopped with every

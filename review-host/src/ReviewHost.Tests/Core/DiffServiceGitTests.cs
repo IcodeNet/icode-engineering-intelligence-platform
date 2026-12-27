@@ -514,4 +514,108 @@ public class DiffServiceGitTests : IDisposable
         Assert.Equal(gatePassed, summary.RootElement.GetProperty("GatePassed").GetBoolean());
         Assert.Contains("git could not read the change between the base and head commits", File.ReadAllText(Path.Combine(output, "report.md")));
     }
+
+    // When the file list fails, the diff is not run: a git that hangs on every call costs one deadline. The fake git counts its calls.
+    [UnixShellFact]
+    public void ReadChange_AFailedFileList_DoesNotRunTheDiff()
+    {
+        FakeGit("echo call >> calls.txt\nsleep 60", TimeSpan.FromSeconds(1));
+        try
+        {
+            var clock = Stopwatch.StartNew();
+            var change = DiffService.ReadChange(_root, "base", "head");
+
+            Assert.Equal("git did not finish within 1 second(s)", change.Failure);
+            Assert.Single(File.ReadAllLines(Path.Combine(_root, "calls.txt")));
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"took {clock.Elapsed}");
+        }
+        finally
+        {
+            RealGit();
+        }
+    }
+
+    // A git that starts a child process, which keeps the pipes open, is stopped with the child: the whole process tree, not git alone.
+    [ProcFsFact]
+    public void ReadChange_AtTheDeadline_StopsTheProcessesThatGitStarted()
+    {
+        FakeGit("sleep 60 &\necho $! > child.pid\nwait", TimeSpan.FromSeconds(1));
+        var child = 0;
+        try
+        {
+            var change = DiffService.ReadChange(_root, "base", "head");
+            child = int.Parse(File.ReadAllText(Path.Combine(_root, "child.pid")).Trim());
+
+            Assert.Equal("git did not finish within 1 second(s)", change.Failure);
+            var clock = Stopwatch.StartNew();
+            while (IsRunning(child) && clock.Elapsed < TimeSpan.FromSeconds(5))
+                Thread.Sleep(50);
+            Assert.False(IsRunning(child), $"the child process {child} of the fake git still runs");
+        }
+        finally
+        {
+            RealGit();
+            if (child > 0 && IsRunning(child))
+                Process.GetProcessById(child).Kill();
+        }
+    }
+
+    // True while the process runs: /proc holds it and it is not a zombie (a process that has ended and waits to be reaped).
+    private static bool IsRunning(int pid)
+    {
+        var stat = $"/proc/{pid}/stat";
+        if (!File.Exists(stat))
+            return false;
+        try
+        {
+            var text = File.ReadAllText(stat);
+            var state = text[(text.LastIndexOf(')') + 2)..].TrimStart();
+            return state.Length > 0 && state[0] != 'Z' && state[0] != 'X';
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
+
+    // A value of EIP_GIT_TIMEOUT_SECONDS that is set but cannot be used gives a note that names it and says the default is used; a usable or
+    // unset value gives none.
+    [Theory]
+    [InlineData("0", true)]
+    [InlineData("3601", true)]
+    [InlineData("1.5", true)]
+    [InlineData("two minutes", true)]
+    [InlineData("-5", true)]
+    [InlineData(" 30 ", false)]
+    [InlineData("3600", false)]
+    [InlineData("1", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void GitTimeoutWarning_NamesAnUnusableValue(string? value, bool warns)
+    {
+        var note = DiffService.GitTimeoutWarning(value);
+
+        Assert.Equal(warns, note != null);
+        if (warns)
+            Assert.Equal($"EIP_GIT_TIMEOUT_SECONDS: '{value!.Trim()}' is not a whole number of seconds from 1 to 3600; each git call is limited to 120 seconds.", note);
+    }
+
+    // A git that cannot be started (not installed, or not on PATH) is a failure with no exit code.
+    [Fact]
+    public void ReadChange_AGitThatCannotBeRun_IsAFailureWithoutAnExitCode()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, ".git"));
+        DiffService.GitExecutableForTests.Value = Path.Combine(_root, "no-such-git");
+        try
+        {
+            var change = DiffService.ReadChange(_root, "base", "head");
+
+            Assert.StartsWith("git could not be run (", change.Failure);
+            Assert.Empty(change.Files);
+        }
+        finally
+        {
+            RealGit();
+        }
+    }
 }
