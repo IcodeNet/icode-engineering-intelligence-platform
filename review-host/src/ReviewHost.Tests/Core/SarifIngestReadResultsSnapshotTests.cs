@@ -529,4 +529,61 @@ public sealed class SarifIngestReadResultsSnapshotTests
         Assert.Equal(SarifIngest.LocationKind.Repository, SarifIngest.NormalizeLocation("src/a.cs", root, out var rel));
         Assert.Equal("src/a.cs", rel);
     }
+
+    [Fact]
+    public void NormalizeLocation_ComparesTheRootCaseSensitively_WhereTheCodeDoes()
+    {
+        // NormalizeLocation compares the root ignoring case only on Windows (OperatingSystem.IsWindows()); everywhere else the case must match.
+        if (OperatingSystem.IsWindows())
+            return;
+        var upper = Root.ToUpperInvariant();
+        Assert.NotEqual(Root, upper);
+        Assert.Equal(SarifIngest.LocationKind.Refused, SarifIngest.NormalizeLocation(upper + "/src/a.cs", Root, out var file));
+        Assert.Equal("", file);
+        Assert.Equal(SarifIngest.LocationKind.Refused, SarifIngest.NormalizeLocation("file://" + upper + "/src/a.cs", Root, out var fromUri));
+        Assert.Equal("", fromUri);
+        Assert.Equal(SarifIngest.LocationKind.Refused, SarifIngest.NormalizeLocation(upper, Root, out var rootItself));
+        Assert.Equal("", rootItself);
+        Assert.Equal(SarifIngest.LocationKind.Repository, SarifIngest.NormalizeLocation(Root + "/SRC/A.cs", Root, out var below));
+        Assert.Equal("SRC/A.cs", below);
+    }
+
+    [Theory]
+    // A plus sign is not a space in a URI path: it is kept, and %2B is decoded to it.
+    [InlineData("src/a+b.cs", "Repository", "src/a+b.cs")]
+    [InlineData("src/a%2Bb.cs", "Repository", "src/a+b.cs")]
+    [InlineData("src/a%20b.cs", "Repository", "src/a b.cs")]
+    [InlineData("file:src/c++/a.cs", "Repository", "src/c++/a.cs")]
+    [InlineData("+", "Repository", "+")]
+    public void NormalizeLocation_KeepsAPlusSign(string uri, string kind, string expected)
+    {
+        var actual = SarifIngest.NormalizeLocation(uri, Root, out var file);
+        Assert.Equal(kind + " " + expected, actual + " " + file);
+    }
+
+    [Fact]
+    public void ARuleIndexOutOfRange_TakesNothingFromTheLastRule_EvenWhenThatRuleHasAnId()
+    {
+        // The last rule has an id, a level, a description and a secret tag: an index one past it, or further, must use none of them.
+        var json = J("{'runs':[{'tool':{'driver':{'name':'t','rules':["
+            + "{'id':'FIRST'},"
+            + "{'id':'LAST','defaultConfiguration':{'level':'error'},'shortDescription':{'text':'last rule'},'properties':{'tags':['secret']}}]}},'results':["
+            + "{'ruleIndex':2},"
+            + "{'ruleIndex':3,'message':{'text':'m'}},"
+            + "{'ruleIndex':2147483648},"
+            + "{'ruleIndex':-1},"
+            + "{'ruleIndex':1},"
+            + "{'ruleId':'LAST','ruleIndex':2}"
+            + "]}]}");
+        Pin("""
+            rule=[unknown] level=[warning] message=[unknown] uri=(null) line=(null) secret=0
+            rule=[unknown] level=[warning] message=[m] uri=(null) line=(null) secret=0
+            rule=[unknown] level=[warning] message=[unknown] uri=(null) line=(null) secret=0
+            rule=[unknown] level=[warning] message=[unknown] uri=(null) line=(null) secret=0
+            rule=[LAST] level=[error] message=[last rule] uri=(null) line=(null) secret=1
+            rule=[LAST] level=[error] message=[last rule] uri=(null) line=(null) secret=1
+            truncated=0
+
+            """, Read(json));
+    }
 }
