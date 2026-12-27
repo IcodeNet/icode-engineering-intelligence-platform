@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/run-summary.schema.json",
   "title": "EIP run-summary.json",
-  "description": "run-summary.json: a lightweight digest of one run for dashboards and follow-on workflows. Property names are PascalCase. A property that does not apply is written as null, not left out. Schema version note: this schema describes run-summary.json at schema version 1.15. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/artefact-schemas.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
-  "x-eip-schemaVersion": "1.15",
+  "description": "run-summary.json: a lightweight digest of one run for dashboards and follow-on workflows. Property names are PascalCase. A property that does not apply is written as null, not left out. Schema version note: this schema describes run-summary.json at schema version 1.16. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/artefact-schemas.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
+  "x-eip-schemaVersion": "1.16",
   "type": "object",
   "properties": {
     "SchemaVersion": {
@@ -820,7 +820,7 @@
       "additionalProperties": true
     },
     "reviewEffort": {
-      "description": "The review effort estimate (since 1.7). Deterministic: points from the changed lines, files and modules, a hotspot and a missing test change are summed and mapped to a score; docs/artefact-schemas.md gives the weights.",
+      "description": "The review effort estimate (since 1.7). Deterministic: points from the weighted changed lines, the files and modules, a hotspot and a missing test change are summed and mapped to a score; docs/artefact-schemas.md gives the weights. Since 1.16 a test line weighs a quarter and a moved line a fifth of a source line.",
       "type": [
         "object",
         "null"
@@ -831,7 +831,7 @@
           "type": "integer"
         },
         "Minutes": {
-          "description": "Estimated review time in minutes: 5 plus 0.1 per changed line plus 1 per counted file, rounded up to a multiple of 5, from 5 to 240.",
+          "description": "Estimated review time in minutes: 5 plus 0.1 per weighted changed line (WeightedLines) plus 1 per counted file, rounded up to a multiple of 5, from 5 to 240. Before 1.16 every changed line weighed 1.",
           "type": "integer"
         },
         "Points": {
@@ -845,6 +845,22 @@
         "LinesRemoved": {
           "description": "Lines removed in the counted files.",
           "type": "integer"
+        },
+        "SourceLines": {
+          "description": "Changed lines of the counted files that are neither test lines nor moved lines; each weighs 1 (since 1.16). SourceLines + TestLines + MovedLines equals LinesAdded + LinesRemoved. A reader of 1.15 or earlier finds no SourceLines and treats it as absent.",
+          "type": "integer"
+        },
+        "TestLines": {
+          "description": "Changed lines of counted test files that are not moved lines; each weighs 0.25 (since 1.16).",
+          "type": "integer"
+        },
+        "MovedLines": {
+          "description": "Changed lines that the change only moved: a removed line whose text, trimmed, is added again in a counted file of the same change, and that added copy; lines under 3 characters or with no letter or digit never count. Each weighs 0.2 (since 1.16).",
+          "type": "integer"
+        },
+        "WeightedLines": {
+          "description": "SourceLines + 0.25 x TestLines + 0.2 x MovedLines, with at most two decimals: the lines that Minutes and the Lines driver read (since 1.16).",
+          "type": "number"
         },
         "Files": {
           "description": "Changed files that count: the analysed files (after paths.exclude) less documentation, binary, config-only, lock and generated files. CI definitions and dependency manifests count.",
@@ -894,7 +910,7 @@
           "type": "integer"
         },
         "Detail": {
-          "description": "One sentence that names the value, for example \"420 changed lines (+300 -120).\"",
+          "description": "One sentence that names the value, for example \"420 changed lines (+300 -120).\", or, since 1.16, with test or moved lines, \"445.5 weighted lines from 870 changed lines (+767 -103): 304 source lines, 566 test lines at a quarter.\"",
           "type": "string"
         }
       },

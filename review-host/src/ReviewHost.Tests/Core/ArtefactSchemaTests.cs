@@ -358,6 +358,11 @@ public class ArtefactSchemaTests : IDisposable
         Assert.Equal(3, effort.GetProperty("Score").GetInt32());
         Assert.Equal(60, effort.GetProperty("Minutes").GetInt32());
         Assert.Equal("Lines", effort.GetProperty("Drivers")[0].GetProperty("Signal").GetString());
+        // Since 1.16: the line split and the weighted lines. The sample counts every line as a source line.
+        Assert.Equal(420, effort.GetProperty("SourceLines").GetInt32());
+        Assert.Equal(0, effort.GetProperty("TestLines").GetInt32());
+        Assert.Equal(0, effort.GetProperty("MovedLines").GetInt32());
+        Assert.Equal(420.0, effort.GetProperty("WeightedLines").GetDouble());
         Assert.Equal(JsonValueKind.Null, minimal.RootElement.GetProperty("ReviewEffort").ValueKind);
     }
 

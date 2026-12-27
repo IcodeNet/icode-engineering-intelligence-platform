@@ -15,6 +15,15 @@ public class ReviewEffortEstimatorTests
         return string.Join('\n', lines) + "\n";
     }
 
+    // A diff of one file with the given removed and added lines, written as they are (without the + or -), in one hunk.
+    private static string LinesDiff(string path, IReadOnlyList<string> removed, IReadOnlyList<string> added)
+    {
+        var lines = new List<string> { $"diff --git a/{path} b/{path}", $"--- a/{path}", $"+++ b/{path}", $"@@ -1,{removed.Count + 1} +1,{added.Count + 1} @@", " context" };
+        lines.AddRange(removed.Select(l => "-" + l));
+        lines.AddRange(added.Select(l => "+" + l));
+        return string.Join('\n', lines) + "\n";
+    }
+
     private static PrRiskMetricsSummary Hotspot(double rawScore) => new()
     {
         RiskTier = "Low",
@@ -75,6 +84,52 @@ public class ReviewEffortEstimatorTests
     public void Minutes_AreFivePlusLinesAndFiles_RoundedUpToFive_AndCapped(int lines, int files, int minutes) =>
         Assert.Equal(minutes, ReviewEffortWeights.MinutesFor(lines, files));
 
+    [Theory]
+    // The floor: no line and no file is the 5 base minutes, and a negative count reads as zero.
+    [InlineData(0.0, 0, 5)]
+    [InlineData(-10.0, -1, 5)]
+    // Exact multiples of 5 stay where they are; the smallest step past one rounds up to the next.
+    [InlineData(50.0, 0, 10)]
+    [InlineData(50.25, 0, 15)]
+    [InlineData(150.0, 0, 20)]
+    [InlineData(140.0, 6, 25)]
+    [InlineData(140.25, 6, 30)]
+    // The pull request #422 mix: 5 + 0.1 x 445.5 + 3 files = 52.55, rounded up to 55.
+    [InlineData(445.5, 3, 55)]
+    // The cap: 5 + 0.1 x 2350 = 240 exactly, and anything above it says 240 too.
+    [InlineData(2350.0, 0, 240)]
+    [InlineData(2350.25, 0, 240)]
+    [InlineData(100000.0, 500, 240)]
+    public void Minutes_OfWeightedLines_RoundUpToFive_AtTheBoundaries(double lines, int files, int minutes) =>
+        Assert.Equal(minutes, ReviewEffortWeights.MinutesFor(lines, files));
+
+    [Theory]
+    [InlineData(304, 566, 0, 445.5)]
+    [InlineData(0, 200, 0, 50.0)]
+    [InlineData(0, 1, 0, 0.25)]
+    [InlineData(0, 0, 3, 0.6)]
+    [InlineData(0, 0, 750, 150.0)]
+    [InlineData(10, 3, 7, 12.15)]
+    [InlineData(-5, -5, -5, 0.0)]
+    public void WeightedLines_AreSourcePlusAQuarterPerTestLinePlusAFifthPerMovedLine(int source, int test, int moved, double weighted) =>
+        Assert.Equal(weighted, ReviewEffortWeights.WeightedLines(source, test, moved));
+
+    [Fact]
+    public void FiveMinutesPerFiftyMovedLines_HasNoBinaryErrorAtAnExactMultiple()
+    {
+        // 750 moved lines weigh 150 lines; 0.2 x 750 in binary is a hair over 150, which must not push 20 minutes to 25.
+        var weighted = ReviewEffortWeights.WeightedLines(0, 0, 750);
+        Assert.Equal(20, ReviewEffortWeights.MinutesFor(weighted, 0));
+    }
+
+    [Theory]
+    [InlineData(50.0, 0)]
+    [InlineData(50.25, 1)]
+    [InlineData(200.0, 1)]
+    [InlineData(445.5, 2)]
+    public void LinePoints_ReadFractionalWeightedLines(double lines, int points) =>
+        Assert.Equal(points, ReviewEffortWeights.PointsFor(lines, ReviewEffortWeights.LineBands));
+
     [Fact]
     public void TheWeightsAreTheDocumentedOnes()
     {
@@ -85,6 +140,12 @@ public class ReviewEffortEstimatorTests
         Assert.Equal(1, ReviewEffortWeights.HotspotPoints);
         Assert.Equal(1, ReviewEffortWeights.NoTestsPoints);
         Assert.Equal(240, ReviewEffortWeights.MaxMinutes);
+        Assert.Equal(5, ReviewEffortWeights.BaseMinutes);
+        Assert.Equal(0.1, ReviewEffortWeights.MinutesPerLine);
+        Assert.Equal(1, ReviewEffortWeights.MinutesPerFile);
+        Assert.Equal(0.25, ReviewEffortWeights.TestLineWeight);
+        Assert.Equal(0.2, ReviewEffortWeights.MovedLineWeight);
+        Assert.Equal(3, ReviewEffortWeights.MinMovedLineLength);
     }
 
     [Fact]
@@ -113,9 +174,111 @@ public class ReviewEffortEstimatorTests
         Assert.True(effort.TestsChanged);
         Assert.False(effort.Hotspot);
         Assert.Equal(2, effort.Score);
-        Assert.Equal(40, effort.Minutes);
+        // 220 source lines + 0.25 x 90 test lines = 242.5 weighted lines; 5 + 24.25 + 2 files = 31.25, rounded up to 35 (40 when test lines weighed 1).
+        Assert.Equal((220, 90, 0, 242.5), (effort.SourceLines, effort.TestLines, effort.MovedLines, effort.WeightedLines));
+        Assert.Equal(35, effort.Minutes);
         var driver = Assert.Single(effort.Drivers);
-        Assert.Equal(new ReviewEffortDriver("Lines", 2, "310 changed lines (+270 -40)."), driver);
+        Assert.Equal(new ReviewEffortDriver("Lines", 2, "242.5 weighted lines from 310 changed lines (+270 -40): 220 source lines, 90 test lines at a quarter."), driver);
+    }
+
+    [Fact]
+    public void ThePullRequest422Mix_Is55Minutes_NotThe95OfEqualWeights()
+    {
+        // Pull request #422: SarifIngest.cs +201 -103 and two test files +532 and +34; 304 source lines and 566 test lines in 3 files.
+        const string source = "review-host/src/ReviewHost.Core/SarifIngest.cs";
+        const string tests = "review-host/src/ReviewHost.Tests/Core/SarifIngestTests.cs";
+        const string moreTests = "review-host/src/ReviewHost.Tests/Core/SarifIngestLimitsTests.cs";
+        var diff = FileDiff(source, 201, 103) + FileDiff(tests, 532, 0) + FileDiff(moreTests, 34, 0);
+        var effort = ReviewEffortEstimator.Estimate(new[] { source, tests, moreTests }, diff, null)!;
+
+        Assert.Equal((201 + 532 + 34, 103), (effort.LinesAdded, effort.LinesRemoved));
+        Assert.Equal((304, 566, 0), (effort.SourceLines, effort.TestLines, effort.MovedLines));
+        Assert.Equal(445.5, effort.WeightedLines);
+        Assert.Equal(3, effort.Files);
+        // 5 + 0.1 x 445.5 + 3 = 52.55, rounded up to 55. With every line at 1 it was 5 + 87 + 3 = 95.
+        Assert.Equal(55, effort.Minutes);
+        Assert.Equal(95, ReviewEffortWeights.MinutesFor(870, 3));
+        // 445.5 weighted lines are over 200, so 2 line points and score 2 (870 lines were 3 points and score 3).
+        var driver = Assert.Single(effort.Drivers);
+        Assert.Equal(new ReviewEffortDriver("Lines", 2, "445.5 weighted lines from 870 changed lines (+767 -103): 304 source lines, 566 test lines at a quarter."), driver);
+        Assert.Equal(2, effort.Score);
+    }
+
+    [Fact]
+    public void ATestOnlyChange_WeighsAQuarter()
+    {
+        var diff = FileDiff("tests/test_orders.py", 200, 0);
+        var effort = ReviewEffortEstimator.Estimate(new[] { "tests/test_orders.py" }, diff, null)!;
+
+        Assert.Equal((0, 200, 0, 50.0), (effort.SourceLines, effort.TestLines, effort.MovedLines, effort.WeightedLines));
+        // 5 + 0.1 x 50 + 1 file = 11, rounded up to 15 (30 at equal weights); 50 weighted lines are not over the first band, so no driver and score 1.
+        Assert.Equal(15, effort.Minutes);
+        Assert.Empty(effort.Drivers);
+        Assert.Equal(1, effort.Score);
+        Assert.True(effort.TestsChanged);
+    }
+
+    [Fact]
+    public void AMovedBlock_WeighsAFifth_OnBothSides()
+    {
+        var block = Enumerable.Range(0, 40).Select(i => $"    var value{i} = Compute(input, {i});").ToList();
+        var diff = LinesDiff("src/orders/Export.cs", block, []) + LinesDiff("src/orders/ExportHelpers.cs", [], block.Select(l => l.Trim()).ToList());
+        var effort = ReviewEffortEstimator.Estimate(new[] { "src/orders/Export.cs", "src/orders/ExportHelpers.cs" }, diff, null)!;
+
+        // 40 removed and 40 added copies, so 80 moved lines at 0.2: 16 weighted lines, and 5 + 1.6 + 2 files = 8.6, rounded up to 10 (15 at equal weights).
+        Assert.Equal((0, 0, 80, 16.0), (effort.SourceLines, effort.TestLines, effort.MovedLines, effort.WeightedLines));
+        Assert.Equal(10, effort.Minutes);
+        Assert.DoesNotContain(effort.Drivers, d => d.Signal == "Lines");
+        Assert.Equal("16 weighted lines from 80 changed lines (+40 -40): 0 source lines, 80 moved lines at a fifth.",
+            ReviewEffortEstimator.LinesDetail(new ReviewEffortLineSplit(40, 40, 0, 0, 80), 16));
+    }
+
+    [Fact]
+    public void MovedLines_MatchWithinOneFile_AndInTestFiles()
+    {
+        var diff = "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,1 @@\n-const total = sum(items);\n x\n@@ -10,1 +9,2 @@\n y\n+const total = sum(items);\n"
+                 + LinesDiff("src/a.test.ts", ["expect(total).toBe(3);"], ["  expect(total).toBe(3);", "expect(other).toBe(4);"]);
+        var split = ReviewEffortEstimator.SplitLines(new[] { "src/a.ts", "src/a.test.ts" }, diff);
+
+        // The source line moved between two hunks of one file; the test line only changed its indentation; one new test line remains.
+        Assert.Equal(new ReviewEffortLineSplit(3, 2, 0, 1, 4), split);
+    }
+
+    [Fact]
+    public void ShortAndPunctuationOnlyLines_NeverCountAsMoved()
+    {
+        string[] lines = ["}", "{", "", "  ", "});", "]);", "ok"];
+        var diff = LinesDiff("src/a.cs", lines, []) + LinesDiff("src/b.cs", [], lines);
+        var split = ReviewEffortEstimator.SplitLines(new[] { "src/a.cs", "src/b.cs" }, diff);
+        Assert.Equal(new ReviewEffortLineSplit(7, 7, 14, 0, 0), split);
+    }
+
+    [Fact]
+    public void ATextAddedMoreOftenThanRemoved_MovesOnlyAsManyCopiesAsWereRemoved()
+    {
+        var diff = LinesDiff("src/a.cs", ["return result;"], []) + LinesDiff("src/b.cs", [], ["return result;", "return result;", "return result;"]);
+        var split = ReviewEffortEstimator.SplitLines(new[] { "src/a.cs", "src/b.cs" }, diff);
+        // One removed and one added copy are moved; the two other added copies are source lines.
+        Assert.Equal(new ReviewEffortLineSplit(3, 1, 2, 0, 2), split);
+        Assert.Equal(split.Added + split.Removed, split.Source + split.Test + split.Moved);
+    }
+
+    [Fact]
+    public void MovedLines_OnlyMatchInCountedFiles()
+    {
+        // A line removed from documentation or from a file that was not analysed is not a source of moved lines.
+        var diff = LinesDiff("docs/guide.md", ["Compute the order total first."], []) + LinesDiff("src/huge.cs", ["var total = Sum(items);"], [])
+                 + LinesDiff("src/a.cs", [], ["Compute the order total first.", "var total = Sum(items);"]);
+        var split = ReviewEffortEstimator.SplitLines(new[] { "src/a.cs" }, diff);
+        Assert.Equal(new ReviewEffortLineSplit(2, 0, 2, 0, 0), split);
+    }
+
+    [Fact]
+    public void Build_WithOnlyCounts_TreatsEveryLineAsASourceLine()
+    {
+        var effort = ReviewEffortEstimator.Build(added: 300, removed: 120, files: 9, skippedFiles: 0, modules: 2, testsChanged: true, sourceChanged: true, hotspot: false);
+        Assert.Equal((420, 0, 0, 420.0), (effort.SourceLines, effort.TestLines, effort.MovedLines, effort.WeightedLines));
+        Assert.Equal("420 changed lines (+300 -120).", effort.Drivers.Single(d => d.Signal == "Lines").Detail);
     }
 
     [Fact]

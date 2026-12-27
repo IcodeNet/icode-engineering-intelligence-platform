@@ -595,7 +595,7 @@ sequenceDiagram
 
 ## Review effort
 
-The run estimates how much effort the review of the pull request takes: a score from 1 to 5 and a time in minutes, from the changed lines, files and modules, a hotspot file and whether tests changed. It is written to `run-summary.json` (`ReviewEffort`) and shown in the header line of the sticky comment after the risk, for example `**Effort:** 2/5 (~35 min)`. It is on by default and never gates a merge.
+The run estimates how much effort the review of the pull request takes: a score from 1 to 5 and a time in minutes, from the changed lines (test and moved lines weighted less), files and modules, a hotspot file and whether tests changed. It is written to `run-summary.json` (`ReviewEffort`) and shown in the header line of the sticky comment after the risk, for example `**Effort:** 2/5 (~35 min)`. It is on by default and never gates a merge.
 
 ```yaml
 report:
@@ -604,7 +604,8 @@ report:
 ```
 
 - **What counts.** The analysed files (after `paths.exclude`) less documentation, binary, config-only, lock and generated files, whose lines count as zero. A pull request that changes only documentation or config scores 1, however large it is.
-- **Minutes and score.** The minutes follow the lines and files, the score follows every signal, so a high score can come with few minutes (many modules, a hotspot, no test change) and a long change with tests can score 3 with a long estimate.
+- **Test and moved lines weigh less.** A changed test line counts as a quarter of a source line, and a line the change only moved (removed in one place and added unchanged in another) as a fifth, because a reviewer reads repeated arrange and assert lines and moved code much faster than new logic. For example, 304 source lines and 566 test lines in 3 files give 304 + 0.25 × 566 = 445.5 weighted lines and about 55 minutes, not the 95 of equal weights. Braces and other short lines never count as moved. The weights are fixed in EIP, not policy keys; `run-summary.json` shows the split (`SourceLines`, `TestLines`, `MovedLines`, `WeightedLines`).
+- **Minutes and score.** The minutes follow the weighted lines and files, the score follows every signal, so a high score can come with few minutes (many modules, a hotspot, no test change) and a long change with tests can score 3 with a long estimate.
 - **How it is scored.** Each signal adds points by band and the sum gives the score. The bands, the minutes formula and every property are in [Artefact schemas](../artefact-schemas.md#review-effort).
 - **Off.** `enabled: false` writes `ReviewEffort` as `null`, and the comment has no Effort part. A value that is not a boolean is reported as an Info `EIP-Config` finding and the estimate stays on.
 - **Section and lock.** `report` replaces the whole base section, so a repository policy that sets only `report.annotations` keeps the estimate on, because the key defaults to on.
