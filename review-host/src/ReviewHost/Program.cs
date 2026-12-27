@@ -98,6 +98,8 @@ IReadOnlyList<ReviewSkippedFile> skippedFiles = Array.Empty<ReviewSkippedFile>()
 string? unifiedDiff = null;
 // Every path the pull request changes, before the file filter and paths.exclude (deleted, binary and oversized files included): the scope check compares all of them.
 IReadOnlyList<string>? pullRequestPaths = null;
+// The commit the diff starts from (the merge base when the checkout holds it), where the related pull requests section blames the edited or removed lines.
+string? diffFrom = null;
 // Where the analysis is limited (a cap, a skip, a time limit, a cut input, excluded files); every check records into it through the context.
 var analysisLimits = new AnalysisLimits();
 // A git failure (a broken .git file, a missing commit, an untrusted checkout) is recorded, and fails a gating run: an empty change is never a passing review.
@@ -113,6 +115,7 @@ if (!string.IsNullOrWhiteSpace(baseSha) && !string.IsNullOrWhiteSpace(headSha))
     changedFiles = filtered.Kept;
     skippedFiles = filtered.Skipped;
     unifiedDiff = change.Diff;
+    diffFrom = change.From;
     if (change.RangeNote is { } rangeNote)
         analysisLimits.Record("Diff", AnalysisLimitKinds.Skip, rangeNote);
     if (change.Failure is { } gitFailure)
@@ -510,10 +513,12 @@ if (PolicyLoader.LoadReportSequenceDiagram(effectivePolicyPath).Enabled)
         context.Limits.Record(CallViewMermaid.LimitArea, AnalysisLimitKinds.Skip, "No call view is drawn: the changed source could not be read for it.");
     }
 }
-// report.relatedPullRequests.enabled (default on): merged pull requests of the last 90 days that touched the same files or modules, read from the local
-// git history of the base commit only (no API call, no token, no fetch). Display-only; a shallow checkout or an unreadable history records one limit.
+// report.relatedPullRequests.enabled (default on): the pull requests that last changed the lines this change edits or removes (git blame at the merge
+// base), then merged pull requests of the last 90 days that touched the same files or modules, read from the local git history only (no API call, no
+// token, no fetch). Display-only; a shallow checkout or an unreadable history records one limit.
 var relatedPullRequests = PolicyLoader.LoadReportRelatedPullRequests(effectivePolicyPath).Enabled
-    ? new ReviewHost.Skills.Dimensions.RelatedPullRequestsFinder().Find(repoRoot, baseSha, context.ChangedFiles, metadata.PullRequestNumber, metadata.Repository, DateTimeOffset.UtcNow, context.Limits)
+    ? new ReviewHost.Skills.Dimensions.RelatedPullRequestsFinder().Find(repoRoot, baseSha, context.ChangedFiles, metadata.PullRequestNumber, metadata.Repository, DateTimeOffset.UtcNow, context.Limits,
+        new ReviewHost.Skills.Dimensions.ChangedLinesInput(context.UnifiedDiff, diffFrom))
     : null;
 // The links point at the GitHub server of the run (GITHUB_SERVER_URL, validated; https://github.com when it is missing or not a plain https server address).
 if (relatedPullRequests != null)

@@ -255,7 +255,8 @@ public static class GoldenCaseEngine
 
     /// <summary>
     /// The related pull requests section as <c>report.md</c> carries it (report.relatedPullRequests.enabled), followed by its analysis limit lines, if any.
-    /// The history of the case is built into a new git repository and read at <see cref="ReferenceNow"/> with its tip as the base commit. A case without
+    /// The history of the case is built into a new git repository and read at <see cref="ReferenceNow"/> with its tip as the base commit, where the
+    /// removed lines of the case's diff are also blamed (the tip stands for the merge base). A case without
     /// a history reads none and gives an empty result. Compared with <c>expected_related_prs.md</c> when a case has that file.
     /// </summary>
     public static string RelatedPullRequests(GoldenCaseInput input, ReviewContext ctx, string policyPath, List<string> tempPaths)
@@ -267,7 +268,8 @@ public static class GoldenCaseEngine
         var tip = BuildHistory(repo, input.GitHistory);
         var limits = new AnalysisLimits();
         var related = new ReviewHost.Skills.Dimensions.RelatedPullRequestsFinder()
-            .Find(repo, tip, ctx.ChangedFiles, input.PullRequestNumber, input.Repository, ReferenceNow, limits);
+            .Find(repo, tip, ctx.ChangedFiles, input.PullRequestNumber, input.Repository, ReferenceNow, limits,
+                new ReviewHost.Skills.Dimensions.ChangedLinesInput(ctx.UnifiedDiff, tip));
         var lines = new List<string>();
         RelatedPullRequestsMarkdown.AppendSection(lines, related);
         foreach (var limit in limits.Snapshot())
@@ -296,7 +298,7 @@ public static class GoldenCaseEngine
             {
                 var full = Path.Combine(directory, file.Replace('/', Path.DirectorySeparatorChar));
                 Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-                File.WriteAllText(full, $"change {serial}\n");
+                File.WriteAllText(full, commit.Contents?.GetValueOrDefault(file) ?? $"change {serial}\n");
             }
             Git(directory, date, "add", "-A");
             var message = new List<string> { "commit", "-q", "--allow-empty", "-m", commit.Merge ? $"Side change {serial}" : commit.Subject };
