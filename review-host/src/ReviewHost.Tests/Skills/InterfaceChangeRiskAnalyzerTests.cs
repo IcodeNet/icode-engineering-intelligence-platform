@@ -246,4 +246,94 @@ public class InterfaceChangeRiskAnalyzerTests
 
         Assert.Equal("b/dir/x.ts", Assert.Single(Changes(diff)).File);
     }
+    // A new test file is no public interface: nothing outside the tests calls it.
+    [Theory]
+    [InlineData(".github/scripts/tests/test_delete_sticky_comment.py")]
+    [InlineData("reporting/test_report.py")]
+    [InlineData("reporting/report_test.py")]
+    [InlineData("src/Acme.Orders.Tests/OrderApi.cs")]
+    [InlineData("web/src/orders.spec.ts")]
+    public void ATestFile_IsNotCounted(string path)
+    {
+        var lines = path.EndsWith(".py") ? Enumerable.Range(0, 7).Select(i => $"def check_{i}():").ToArray()
+            : path.EndsWith(".cs") ? Enumerable.Range(0, 7).Select(i => $"public class Thing{i} {{ }}").ToArray()
+            : Exports(7);
+
+        var (result, _) = Run(FileDiff(path, 1, lines));
+
+        Assert.Empty(result.Findings);
+        Assert.Equal("0 public interface/API change(s) detected.", result.Summary);
+    }
+
+    // Python: private helpers (a leading _), methods and nested functions (indented) are not counted; public module-level def, async def and class are.
+    [Fact]
+    public void Python_CountsOnlyPublicModuleLevelNames()
+    {
+        var diff = FileDiff("src/acme_orders/api.py", 1,
+            "def _helper():", "def __private():", "class _Hidden:", "    def method(self):", "    def public_inside(self):",
+            "def create_order(order):", "async def fetch_order(order_id):", "class OrderClient:");
+
+        var changes = Changes(diff);
+
+        Assert.Equal(new[] { "create_order", "fetch_order", "OrderClient" }, changes.Select(c => c.Name));
+    }
+
+    // Seven private helpers in a Python file: no finding, however many.
+    [Fact]
+    public void Python_PrivateHelpers_RaiseNoFinding()
+    {
+        var (result, _) = Run(FileDiff("src/acme_orders/util.py", 1, Enumerable.Range(0, 7).Select(i => $"def _helper_{i}():").ToArray()));
+
+        Assert.Empty(result.Findings);
+    }
+
+    // Seven public functions in a Python file are counted, and the threshold of 5 raises a finding.
+    [Fact]
+    public void Python_PublicFunctions_AreCounted()
+    {
+        var (result, _) = Run(FileDiff("src/acme_orders/api.py", 1, Enumerable.Range(0, 7).Select(i => $"def create_{i}():").ToArray()));
+
+        var finding = Assert.Single(result.Findings);
+        Assert.Contains("Changes 7 public interface/API surface(s) here", finding.Message);
+    }
+
+    // When the file at head lists __all__, only the names it lists count.
+    [Fact]
+    public void Python_RespectsAll()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"eip-pyall-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(root, "src"));
+        try
+        {
+            var names = Enumerable.Range(0, 7).Select(i => $"create_{i}").ToArray();
+            File.WriteAllText(Path.Combine(root, "src", "api.py"),
+                "__all__ = [\n    \"create_0\",  # the one export\n]\n" + string.Concat(names.Select(n => $"def {n}():\n    pass\n")));
+            var limits = new AnalysisLimits();
+            var context = new ReviewContext { RepoRoot = root, UnifiedDiff = FileDiff("src/api.py", 4, names.Select(n => $"def {n}():").ToArray()), Limits = limits };
+
+            var result = new InterfaceChangeRiskAnalyzer().Analyze(context);
+
+            Assert.Empty(result.Findings);
+            Assert.Equal("1 public interface/API change(s) detected.", result.Summary);
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Theory]
+    [InlineData("__all__ = ['a', \"b\"]\n", "a,b")]
+    [InlineData("__all__: list[str] = (\n  'a',\n  'b',  # note\n)\n__all__ += ['c']\n", "a,b,c")]
+    [InlineData("__all__ = []\n__all__.extend(['d'])\n", "d")]
+    [InlineData("__all__ = [name for name in dir()]\n", null)]
+    [InlineData("__all__ = BASE + ['a']\n", null)]
+    [InlineData("def f():\n    __all__ = ['a']\n", null)]
+    [InlineData("x = 1\n", null)]
+    public void PythonAll_ReadsOnlyLiteralLists(string source, string? expected)
+    {
+        var names = PythonAllNames.Parse(source);
+
+        Assert.Equal(expected, names == null ? null : string.Join(',', names.Order(StringComparer.Ordinal)));
+    }
 }

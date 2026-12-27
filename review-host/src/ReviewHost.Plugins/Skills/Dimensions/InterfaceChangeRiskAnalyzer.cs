@@ -8,6 +8,9 @@ namespace ReviewHost.Skills.Dimensions;
 /// <summary>
 /// Detects modifications to public API surfaces, exported interfaces, and type contracts.
 /// Interface changes carry backward-compatibility risk for downstream consumers.
+/// Test files (<see cref="ReviewEffortEstimator.IsTest"/>, the test-expectation stacks and the common test folders and names) are no interface and
+/// are not counted. In a Python file only a public module-level <c>def</c>, <c>async def</c> or <c>class</c> counts: one at the start of its line,
+/// whose name has no leading <c>_</c>, and, when the file at head lists its names in <c>__all__</c>, one of those names.
 /// </summary>
 public sealed class InterfaceChangeRiskAnalyzer : IDimensionAnalyzer
 {
@@ -22,17 +25,25 @@ public sealed class InterfaceChangeRiskAnalyzer : IDimensionAnalyzer
         @"|\b(public|protected)\s+(virtual|abstract|override)\s+" +
         @"|\bdef\s+\w+\s*\(";
 
+    // A Python definition at module level: at the very start of the line, so a method or a nested function (indented) is not one.
+    private static readonly Regex PythonDefinition = new(
+        @"^(?:async[ \t]+def|def|class)[ \t]+([A-Za-z_][A-Za-z0-9_]*)",
+        RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
     /// <summary>Most files that get a finding in one run. A summary says how many more files have interface changes, and the run records a cap limit.</summary>
     public const int MaxFileFindings = 5;
 
     private const string FindingId = "PrRisk-InterfaceChangeRisk";
 
-    /// <summary>One added line that matches the interface pattern: the file it is in (empty when the diff names none) and its line in the new file (null when no hunk header gave it).</summary>
-    internal readonly record struct InterfaceChange(string File, int? Line);
+    /// <summary>
+    /// One added line that matches the interface pattern: the file it is in (empty when the diff names none), its line in the new file (null when no
+    /// hunk header gave it) and, in a Python file, the name it defines.
+    /// </summary>
+    internal readonly record struct InterfaceChange(string File, int? Line, string? Name = null);
 
     public DimensionResult Analyze(ReviewContext context)
     {
-        var changes = FindInterfaceChanges(context.UnifiedDiff);
+        var changes = RespectAll(context.RepoRoot, FindInterfaceChanges(context.UnifiedDiff));
         var changeCount = changes.Count;
         var rawScore = NormalizeToUnit(changeCount, DefaultThreshold);
         var level = DeriveLevel(rawScore);
@@ -125,8 +136,8 @@ public sealed class InterfaceChangeRiskAnalyzer : IDimensionAnalyzer
                     continue;
                 if (line.StartsWith('+'))
                 {
-                    if (!line.StartsWith("+++", StringComparison.Ordinal) && Regex.IsMatch(line[1..], InterfacePattern, RegexOptions.IgnoreCase))
-                        result.Add(new InterfaceChange(file, newLine));
+                    if (!line.StartsWith("+++", StringComparison.Ordinal) && Match(file, line[1..]) is { } name)
+                        result.Add(new InterfaceChange(file, newLine, name.Length == 0 ? null : name));
                     newLine++;
                     newRemaining--;
                 }
@@ -171,12 +182,40 @@ public sealed class InterfaceChangeRiskAnalyzer : IDimensionAnalyzer
             else if (line.StartsWith('+') && !line.StartsWith("+++", StringComparison.Ordinal))
             {
                 // An added line outside any hunk (a diff without hunk headers) still counts, with the line it has when known.
-                if (Regex.IsMatch(line[1..], InterfacePattern, RegexOptions.IgnoreCase))
-                    result.Add(new InterfaceChange(file, newLine));
+                if (Match(file, line[1..]) is { } name)
+                    result.Add(new InterfaceChange(file, newLine, name.Length == 0 ? null : name));
                 newLine++;
             }
         }
         return result;
+    }
+
+    // Null when the added line is no interface change; otherwise the Python name it defines, or "" in any other file. A test file has none.
+    private static string? Match(string file, string text)
+    {
+        if (file.Length > 0 && ReviewEffortEstimator.IsTest(file))
+            return null;
+        if (!IsPython(file))
+            return Regex.IsMatch(text, InterfacePattern, RegexOptions.IgnoreCase) ? "" : null;
+        var definition = PythonDefinition.Match(text);
+        return definition.Success && !definition.Groups[1].Value.StartsWith('_') ? definition.Groups[1].Value : null;
+    }
+
+    private static bool IsPython(string file) =>
+        file.EndsWith(".py", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".pyi", StringComparison.OrdinalIgnoreCase);
+
+    // Drops the Python definitions whose name the file's __all__ (read at head) does not list. A file without a readable, literal __all__ keeps them all.
+    private static List<InterfaceChange> RespectAll(string repoRoot, List<InterfaceChange> changes)
+    {
+        var lists = new Dictionary<string, HashSet<string>?>(StringComparer.Ordinal);
+        return changes.Where(change =>
+        {
+            if (change.Name == null)
+                return true;
+            if (!lists.TryGetValue(change.File, out var names))
+                lists[change.File] = names = PythonAllNames.Read(repoRoot, change.File);
+            return names == null || names.Contains(change.Name);
+        }).ToList();
     }
 
     private static readonly Regex HunkHeader = new(
