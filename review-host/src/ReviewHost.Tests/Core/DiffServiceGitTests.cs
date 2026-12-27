@@ -295,4 +295,101 @@ public class DiffServiceGitTests : IDisposable
             try { Directory.Delete(worktree, true); } catch { }
         }
     }
+
+    // A checkout that git reads gives the change and no failure.
+    [Fact]
+    public void ReadChange_GivesTheFilesAndTheDiff_AndNoFailure()
+    {
+        Git("init", "-q");
+        Write("README.md", "acme-orders-web\n");
+        Git("add", "README.md");
+        Git("commit", "-q", "-m", "base");
+        var baseSha = Git("rev-parse", "HEAD");
+        Write("src/acme.cs", "class Acme { }\n");
+        Git("add", "-A");
+        Git("commit", "-q", "-m", "head");
+
+        var change = DiffService.ReadChange(_root, baseSha, Git("rev-parse", "HEAD"));
+
+        Assert.Null(change.Failure);
+        Assert.Equal(new[] { "src/acme.cs" }, change.Files);
+        Assert.NotNull(change.Diff);
+    }
+
+    // A .git file that points to a folder that does not exist: git cannot read the checkout, and the failure says so with git's own message.
+    [Fact]
+    public void ReadChange_ABrokenGitFile_IsAFailure()
+    {
+        File.WriteAllText(Path.Combine(_root, ".git"), "gitdir: " + Path.Combine(_root, "missing-repository") + "\n");
+
+        var change = DiffService.ReadChange(_root, "HEAD~1", "HEAD");
+
+        Assert.Empty(change.Files);
+        Assert.Null(change.Diff);
+        Assert.StartsWith("git exited with code 128: fatal: not a git repository", change.Failure);
+    }
+
+    // A base commit that is not in the checkout (a shallow clone, for example) is a failure, not an empty change.
+    [Fact]
+    public void ReadChange_AMissingBaseCommit_IsAFailure()
+    {
+        Git("init", "-q");
+        Write("README.md", "acme-orders-web\n");
+        Git("add", "README.md");
+        Git("commit", "-q", "-m", "base");
+
+        var change = DiffService.ReadChange(_root, new string('1', 40), Git("rev-parse", "HEAD"));
+
+        Assert.Empty(change.Files);
+        Assert.Equal($"git exited with code 128: fatal: bad object {new string('1', 40)}", change.Failure);
+    }
+
+    // A checkout that git does not trust, because another user owns it ("dubious ownership"), is a failure. GIT_TEST_ASSUME_DIFFERENT_OWNER makes
+    // git treat the checkout as owned by another user, for this test's git calls only.
+    [Fact]
+    public void ReadChange_AnUntrustedCheckout_IsAFailure()
+    {
+        Git("init", "-q");
+        Write("README.md", "acme-orders-web\n");
+        Git("add", "README.md");
+        Git("commit", "-q", "-m", "base");
+        var head = Git("rev-parse", "HEAD");
+        DiffService.GitEnvironmentForTests.Value = new Dictionary<string, string> { ["GIT_TEST_ASSUME_DIFFERENT_OWNER"] = "1" };
+        try
+        {
+            var change = DiffService.ReadChange(_root, head, head);
+
+            Assert.Empty(change.Files);
+            Assert.StartsWith("git exited with code 128: fatal: detected dubious ownership in repository", change.Failure);
+        }
+        finally
+        {
+            DiffService.GitEnvironmentForTests.Value = null;
+        }
+    }
+
+    // No .git folder or file at all.
+    [Fact]
+    public void ReadChange_NoCheckout_IsAFailure()
+    {
+        Assert.Equal("the checkout has no .git folder or file", DiffService.ReadChange(_root, "HEAD~1", "HEAD").Failure);
+    }
+
+    // The failure is an Analysis limits entry in every run; the note says whether the gate fails, and only a gating run fails.
+    [Theory]
+    [InlineData(true, "so the gate fails")]
+    [InlineData(false, "This run is advisory, so it does not fail")]
+    public void RecordFailure_RecordsALimit_AndFailsOnlyAGatingRun(bool gating, string noteEnds)
+    {
+        var limits = new AnalysisLimits();
+        var warnings = new List<string>();
+
+        var fails = DiffService.RecordFailure("git exited with code 128: fatal: bad object acme", limits, warnings, gating);
+
+        Assert.Equal(gating, fails);
+        var limit = Assert.Single(limits.Snapshot());
+        Assert.Equal(("Diff", "skip"), (limit.Area, limit.Kind));
+        Assert.Contains("fatal: bad object acme", limit.Detail);
+        Assert.Contains(noteEnds, Assert.Single(warnings));
+    }
 }

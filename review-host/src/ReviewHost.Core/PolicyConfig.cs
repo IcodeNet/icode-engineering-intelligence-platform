@@ -194,8 +194,8 @@ public sealed record TestExpectationConfig
         }
     }
 
-    public IReadOnlyList<string> WatchPathPrefixes { get; init; } = Array.Empty<string>();
-    public IReadOnlyList<string> TestPathPrefixes { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<string> WatchPathPrefixes { get; init => field = PathPrefixes.Trimmed(value); } = Array.Empty<string>();
+    public IReadOnlyList<string> TestPathPrefixes { get; init => field = PathPrefixes.Trimmed(value); } = Array.Empty<string>();
     /// <summary>The <c>testFileNameRegexes</c> of the policy. Empty means <see cref="DefaultTestFileNameRegexes"/>; read <see cref="EffectiveTestFileNameRegexes"/>.</summary>
     public IReadOnlyList<string> TestFileNameRegexes { get; init; } = Array.Empty<string>();
 
@@ -211,7 +211,7 @@ public sealed record PrRiskConfig
     public bool Enabled { get; init; } = true;
     public int WarnIfChangedFilesOver { get; init; } = 50;
     public int WarnIfDiffLinesOver { get; init; } = 1500;
-    public IReadOnlyList<string> WarnIfDeletesUnderPaths { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<string> WarnIfDeletesUnderPaths { get; init => field = PathPrefixes.Trimmed(value); } = Array.Empty<string>();
     public int WarnIfComponentComplexityOver { get; init; } = 20;
     public int WarnIfConditionalLogicOver { get; init; } = 20;
     public int WarnIfBranchingLogicOver { get; init; } = 10;
@@ -231,7 +231,7 @@ public sealed record PrRiskConfig
     public IReadOnlyList<string> ComponentPathIndicators { get; init; } = new[] { "component", "components", ".tsx", ".jsx" };
     public IReadOnlyList<string> TestPathIndicators { get; init; } = new[] { "test", "tests", "spec", "__tests__" };
     public IReadOnlyList<string> ApiPathIndicators { get; init; } = new[] { "api", "client", "controller", "endpoint", "contract", "swagger", "openapi" };
-    public IReadOnlyList<string> CriticalPathPrefixes { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<string> CriticalPathPrefixes { get; init => field = PathPrefixes.Trimmed(value); } = Array.Empty<string>();
     /// <summary>Per-dimension enable. Key = analyzer Name (e.g. FilesTouched). Missing or true = enabled.</summary>
     public IReadOnlyDictionary<string, bool> DimensionAnalyzersEnabled { get; init; } = new Dictionary<string, bool>();
     public PrRiskDimensionWeights Weights { get; init; } = new();
@@ -531,4 +531,16 @@ public sealed record IncidentFeedbackConfig
     public bool Enabled { get; init; }
     /// <summary>Optional path or URL to incident/hotspot data. When empty, plugin emits no findings.</summary>
     public string? IncidentDataPath { get; init; }
+}
+
+/// <summary>
+/// The path prefix lists of the policy (<c>testExpectation.watchPathPrefixes</c> and <c>testPathPrefixes</c>, <c>prRisk.criticalPathPrefixes</c> and
+/// <c>warnIfDeletesUnderPaths</c>) as every check reads them: each prefix with the spaces at its ends trimmed, and blank entries left out, so
+/// <c>"  src/security  "</c> is <c>src/security</c>. A prefix is a policy value, not a file name, so its spaces are not part of it.
+/// </summary>
+public static class PathPrefixes
+{
+    /// <summary>The prefixes, trimmed, without blank entries; null gives none.</summary>
+    public static IReadOnlyList<string> Trimmed(IReadOnlyList<string>? prefixes) =>
+        prefixes == null ? Array.Empty<string>() : prefixes.Select(p => (p ?? "").Trim()).Where(p => p.Length > 0).ToList();
 }

@@ -89,6 +89,8 @@ public static class MergeRiskBuilder
             why.Add("the organisation policy could not be used");
         if (state.LockViolationBlocks)
             why.Add("the repository policy changes a setting that the organisation policy locks, and the organisation policy sets lockViolation: block");
+        if (state.GitFailed)
+            why.Add("git could not read the change, so no check saw the pull request");
         if (why.Count > 0)
             Add(reasons, MergeRiskLevel.Critical, -1, MergeRiskCodes.GateFailedPolicy, $"The merge gate fails because {string.Join(", and ", why)}.");
     }

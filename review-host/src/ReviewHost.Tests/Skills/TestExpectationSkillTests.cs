@@ -222,4 +222,30 @@ public class TestExpectationSkillTests : IDisposable
             File.Delete(policy);
         }
     }
+
+    // A watch or test path prefix written in quotes with spaces at its ends is trimmed when the policy is loaded, so the check reads src/security.
+    [Fact]
+    public void APaddedPathPrefix_IsTrimmedAtLoad()
+    {
+        var policy = Path.Combine(Path.GetTempPath(), $"eip-testexp-pad-{Guid.NewGuid():N}.yml");
+        File.WriteAllText(policy, "testExpectation:\n  enabled: true\n  watchPathPrefixes: [\"  src/security  \"]\n  testPathPrefixes: [\"  tests  \"]\n  testFileNameRegexes: [\"\\\\.test\\\\.cs$\"]\nprRisk:\n  criticalPathPrefixes: [\"  src/security  \"]\n  warnIfDeletesUnderPaths: [\"  src/security  \", \"   \"]\n");
+        try
+        {
+            var missing = new TestExpectationSkill().Evaluate(new ReviewContext { RepoRoot = "/tmp", PolicyPath = policy, ChangedFiles = ["src/security/x.cs"] });
+            var covered = new TestExpectationSkill().Evaluate(new ReviewContext { RepoRoot = "/tmp", PolicyPath = policy, ChangedFiles = ["src/security/x.cs", "tests/x.test.cs"] });
+
+            Assert.Contains(missing, f => f.Id == "TestExpectation-MissingTest");
+            Assert.Empty(covered);
+            var config = PolicyLoader.LoadTestExpectation(policy);
+            Assert.Equal(new[] { "src/security" }, config.WatchPathPrefixes);
+            Assert.Equal(new[] { "tests" }, config.TestPathPrefixes);
+            var risk = PolicyLoader.LoadPrRisk(policy);
+            Assert.Equal(new[] { "src/security" }, risk.CriticalPathPrefixes);
+            Assert.Equal(new[] { "src/security" }, risk.WarnIfDeletesUnderPaths);
+        }
+        finally
+        {
+            File.Delete(policy);
+        }
+    }
 }

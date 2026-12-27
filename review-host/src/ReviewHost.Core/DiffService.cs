@@ -20,6 +20,12 @@ public enum ReviewSkipReason
     Unreadable
 }
 
+/// <summary>
+/// The changed files and the diff of a pull request, read by <see cref="DiffService.ReadChange"/>. <see cref="Failure"/> is null when git read them,
+/// and otherwise says why it could not, in words fit for a report; the files and the diff are then empty.
+/// </summary>
+public sealed record GitChange(IReadOnlyList<string> Files, string? Diff, string? Failure);
+
 /// <summary>A changed path that <see cref="DiffService.FilterForReview"/> leaves out, and why.</summary>
 public sealed record ReviewSkippedFile(string Path, ReviewSkipReason Reason);
 
@@ -52,7 +58,29 @@ public static class DiffService
     /// A name that is not valid UTF-8 is written in git's quoted form (<see cref="GitOutputText.NameList"/>), the same text as its key in the diff.
     /// </summary>
     public static IReadOnlyList<string> GetChangedFiles(string repoRoot, string baseSha, string headSha) =>
-        GitOutputText.NameList(RunGit(repoRoot, "-c", "core.quotepath=false", "diff", "--name-only", "-z", baseSha, headSha));
+        GitOutputText.NameList(RunNameList(repoRoot, baseSha, headSha).Output);
+
+    private static GitRun RunNameList(string repoRoot, string baseSha, string headSha) =>
+        RunGit(repoRoot, "-c", "core.quotepath=false", "diff", "--name-only", "-z", baseSha, headSha);
+
+    private static GitRun RunDiff(string repoRoot, string baseSha, string headSha) =>
+        RunGit(repoRoot, "-c", "core.quotepath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv",
+            "--src-prefix=a/", "--dst-prefix=b/", baseSha, headSha);
+
+    /// <summary>
+    /// The changed files (<see cref="GetChangedFiles"/>) and the diff (<see cref="GetUnifiedDiff"/>) of <paramref name="baseSha"/>..<paramref name="headSha"/>,
+    /// with <see cref="GitChange.Failure"/> set when git could not read them: the checkout has no <c>.git</c> folder or file, git could not be run,
+    /// did not finish, or exited with an error (a broken <c>.git</c> file, a base or head commit that is not in the checkout, a checkout that git does
+    /// not trust because another user owns it). The failure names the exit code and the first line of git's error output. The files and the diff are
+    /// then empty, so the caller must say that the review saw no change rather than show an empty review as passed.
+    /// </summary>
+    public static GitChange ReadChange(string repoRoot, string baseSha, string headSha)
+    {
+        var names = RunNameList(repoRoot, baseSha, headSha);
+        var diff = RunDiff(repoRoot, baseSha, headSha);
+        var text = GitOutputText.Diff(diff.Output);
+        return new GitChange(GitOutputText.NameList(names.Output), string.IsNullOrWhiteSpace(text) ? null : text, names.Failure ?? diff.Failure);
+    }
 
     /// <summary>
     /// Filter paths to those under size limit and not binary (by extension). A file over the size limit is recorded in <paramref name="limits"/>
@@ -118,8 +146,7 @@ public static class DiffService
     /// </summary>
     public static string? GetUnifiedDiff(string repoRoot, string baseSha, string headSha)
     {
-        var output = GitOutputText.Diff(RunGit(repoRoot, "-c", "core.quotepath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv",
-            "--src-prefix=a/", "--dst-prefix=b/", baseSha, headSha));
+        var output = GitOutputText.Diff(RunDiff(repoRoot, baseSha, headSha).Output);
         return string.IsNullOrWhiteSpace(output) ? null : output;
     }
 
@@ -130,41 +157,95 @@ public static class DiffService
         return Directory.Exists(git) || File.Exists(git);
     }
 
-    // The bytes git writes to standard output, or none when git fails. They are not decoded here: a file name in them may not be valid UTF-8.
-    private static byte[] RunGit(string repoRoot, params string[] args)
+    /// <summary>
+    /// Records that git could not read the change: an Analysis limits entry (area <c>Diff</c>) in every run, and an <c>EIP-Config</c> note in
+    /// <paramref name="warnings"/> that says whether the gate fails. Returns <paramref name="gating"/>: a gating run fails, so a checkout that git cannot
+    /// read never shows as an empty, passing review; an advisory run reports the failure and does not fail.
+    /// </summary>
+    public static bool RecordFailure(string failure, AnalysisLimits limits, ICollection<string> warnings, bool gating)
+    {
+        limits.Record("Diff", AnalysisLimitKinds.Skip,
+            $"git could not read the change between the base and head commits ({failure}), so the review has no changed files and no diff, and no check saw the pull request.");
+        warnings.Add(gating
+            ? $"git could not read the change between the base and head commits ({failure}); no check saw the pull request, so the gate fails."
+            : $"git could not read the change between the base and head commits ({failure}); no check saw the pull request. This run is advisory, so it does not fail.");
+        return gating;
+    }
+
+    /// <summary>
+    /// Extra environment variables for the git calls of the current flow of work, for tests only (for example <c>GIT_TEST_ASSUME_DIFFERENT_OWNER</c>,
+    /// which makes git treat the checkout as owned by another user). Per flow with <see cref="AsyncLocal{T}"/>, so tests that run in parallel do not see it.
+    /// </summary>
+    internal static readonly AsyncLocal<IReadOnlyDictionary<string, string>?> GitEnvironmentForTests = new();
+
+    // The bytes git writes to standard output, or none with the reason when git fails. They are not decoded here: a file name in them may not be valid UTF-8.
+    private static GitRun RunGit(string repoRoot, params string[] args)
     {
         if (!IsGitCheckout(repoRoot))
-            return [];
-
+            return GitRun.Failed("the checkout has no .git folder or file");
         try
         {
-            var psi = new ProcessStartInfo
-            {
-                FileName = "git",
-                WorkingDirectory = repoRoot,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                StandardErrorEncoding = Encoding.UTF8,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            foreach (var arg in args)
-                psi.ArgumentList.Add(arg);
-
-            using var process = Process.Start(psi);
-            if (process == null)
-                return [];
-
-            using var stdout = new MemoryStream();
-            process.StandardOutput.BaseStream.CopyTo(stdout);
-            var stderr = process.StandardError.ReadToEnd();
-            process.WaitForExit(TimeSpan.FromSeconds(30));
-
-            return process.ExitCode == 0 ? stdout.ToArray() : [];
+            using var process = Process.Start(StartInfo(repoRoot, args));
+            return process == null ? GitRun.Failed("git could not be started") : Finish(process);
         }
-        catch
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
         {
-            return [];
+            return GitRun.Failed($"git could not be run ({ex.Message})");
         }
+    }
+
+    private static ProcessStartInfo StartInfo(string repoRoot, string[] args)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = "git",
+            WorkingDirectory = repoRoot,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardErrorEncoding = Encoding.UTF8,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        foreach (var arg in args)
+            psi.ArgumentList.Add(arg);
+        foreach (var (name, value) in GitEnvironmentForTests.Value ?? new Dictionary<string, string>())
+            psi.Environment[name] = value;
+        return psi;
+    }
+
+    // Reads the output to its end, then waits at most 30 seconds for git to exit.
+    private static GitRun Finish(Process process)
+    {
+        using var stdout = new MemoryStream();
+        process.StandardOutput.BaseStream.CopyTo(stdout);
+        var stderr = process.StandardError.ReadToEnd();
+        if (!process.WaitForExit(TimeSpan.FromSeconds(30)))
+        {
+            process.Kill(entireProcessTree: true);
+            return GitRun.Failed("git did not finish within 30 seconds");
+        }
+        return process.ExitCode == 0
+            ? new GitRun(stdout.ToArray(), null)
+            : GitRun.Failed($"git exited with code {process.ExitCode}: {FirstLine(stderr)}");
+    }
+
+    // The longest first line of git's error output that a failure quotes.
+    private const int MaxErrorLength = 300;
+
+    // The first line of git's error output that holds text, at most MaxErrorLength characters, each character that is unsafe in a message (a control
+    // or format character) shown as '?'; or a note that there is none.
+    private static string FirstLine(string stderr)
+    {
+        var line = stderr.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0);
+        if (line == null)
+            return "no error message";
+        var safe = new string(line.Select(c => TextNormaliser.IsUnsafeForMessage(c) ? '?' : c).ToArray());
+        return safe.Length <= MaxErrorLength ? safe : safe[..MaxErrorLength] + "...";
+    }
+
+    /// <summary>What one git call gave: its standard output, or the reason it failed.</summary>
+    private sealed record GitRun(byte[] Output, string? Failure)
+    {
+        public static GitRun Failed(string reason) => new([], reason);
     }
 }
