@@ -121,7 +121,7 @@ Deeper signal and the data to act on it.
 
 These are not scheduled. They are ordered by theme, not priority; each organisation adopting EIP can weigh them against its own needs.
 
-A ranked list of further candidates, from a review of comparable tools at the end of December 2026, is in [Competitor review, December 2026](competitor-review-2026-12.md).
+A ranked list of further candidates, from a review of comparable tools at the end of December 2026, is in [Competitor review, December 2026](competitor-review-2026-12.md). Its section "CodeRabbit parity, ranked" (features 13 to 27) covers the areas of CodeRabbit's pull request comment that the owner listed.
 
 ### Context and AI
 
