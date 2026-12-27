@@ -164,4 +164,26 @@ public class PathPrefixCallSiteTests : IDisposable
         var message = string.Join("\n", result.Findings.Select(f => f.Message));
         Assert.Equal(expectDeleteSignal, message.Contains("Sensitive deletes under", StringComparison.Ordinal));
     }
+
+    // A policy prefix written in quotes with spaces at its ends still matches: the spaces are trimmed from a prefix, though a file name keeps its own.
+    [Fact]
+    public void APaddedPrefixInQuotes_StillMatches()
+    {
+        var policy = WriteTempPolicy("""
+            prRisk:
+              enabled: true
+              criticalPathPrefixes: ["  src/security  "]
+              warnIfDeletesUnderPaths: ["  src/security  "]
+            testExpectation:
+              enabled: true
+              watchPathPrefixes: ["  src/security  "]
+              testPathPrefixes: [tests/security]
+            """);
+        var changed = new ReviewContext { RepoRoot = "/tmp", PolicyPath = policy, ChangedFiles = ["src/security/x.cs"] };
+        var deleted = new ReviewContext { RepoRoot = "/tmp", PolicyPath = policy, UnifiedDiff = DeleteDiff("src/security/old.cs"), ChangedFiles = ["src/security/old.cs"] };
+
+        Assert.Contains(new RiskUnknownsAnalyzer().Analyze(changed).Findings, f => f.Message.Contains("Critical path(s) touched", StringComparison.Ordinal));
+        Assert.Contains(new TestImpactAnalyzer().Analyze(changed).Findings, f => f.Id == "PrRisk-TestImpactGap");
+        Assert.Contains(new FilesTouchedAnalyzer().Analyze(deleted).Findings, f => f.Id == "PrRisk-DeletesUnderPath");
+    }
 }

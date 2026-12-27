@@ -13,6 +13,10 @@ internal static class DiffAnalysisHelpers
     // as in the diff readers and the changed-file list.
     internal static string NormalizePath(string path) => path.Replace('\\', '/');
 
+    // A path prefix from the policy (criticalPathPrefixes, watchPathPrefixes, warnIfDeletesUnderPaths), with backslashes as slashes and the spaces
+    // at its ends trimmed, so a prefix written in quotes with spaces around it still matches. A prefix is a policy value, not a file name.
+    internal static string NormalizePrefix(string prefix) => prefix.Replace('\\', '/').Trim();
+
     internal static bool MatchesAnyIndicator(string path, IReadOnlyList<string> indicators)
     {
         var n = NormalizePath(path).ToLowerInvariant();
@@ -31,7 +35,7 @@ internal static class DiffAnalysisHelpers
     {
         foreach (var prefix in prefixes)
         {
-            if (PathPrefix.Matches(path, NormalizePath(prefix)))
+            if (PathPrefix.Matches(path, NormalizePrefix(prefix)))
                 return true;
         }
         return false;
@@ -45,7 +49,7 @@ internal static class DiffAnalysisHelpers
     /// </summary>
     internal static bool HasDeletesUnderPath(ChangeWalkthroughBuilder.DiffHeaders headers, string pathPrefix)
     {
-        var prefix = NormalizePath(pathPrefix).TrimEnd('/');
+        var prefix = NormalizePrefix(pathPrefix).TrimEnd('/');
         if (prefix.Length == 0)
             return false;
         if (headers.Deleted.Any(p => PathPrefix.Matches(p, prefix)))
