@@ -18,17 +18,22 @@ internal static class Program
 
     private static readonly JsonSerializerOptions WriteOptions = new() { WriteIndented = true };
 
+    /// <summary>What <see cref="RunCase"/> gives for one case folder.</summary>
+    private enum CaseResult
+    {
+        /// <summary>The case matches its expectations, or its files were written.</summary>
+        Ok,
+
+        /// <summary>A section snapshot or the findings, gate or suppressed count differ from the expectations.</summary>
+        Mismatch,
+
+        /// <summary>The folder has no <c>case.json</c>, or its <c>case.json</c> reads as nothing.</summary>
+        Skipped,
+    }
+
     static int Main(string[] args)
     {
-        string? casesDir = null;
-        var check = false;
-        for (int i = 0; i < args.Length; i++)
-        {
-            if ((args[i] == "--cases" || args[i] == "-c") && i + 1 < args.Length)
-                casesDir = args[++i];
-            else if (args[i] == "--check")
-                check = true;
-        }
+        var (casesDir, check) = ParseArguments(args);
 
         if (string.IsNullOrWhiteSpace(casesDir) || !Directory.Exists(casesDir))
         {
@@ -40,102 +45,153 @@ internal static class Program
         var tempPaths = new List<string>();
         try
         {
-            var caseDirs = Directory.EnumerateDirectories(casesDir)
-                .OrderBy(Path.GetFileName, StringComparer.Ordinal)
-                .ToList();
-
-            if (caseDirs.Count == 0)
-            {
-                Console.WriteLine("No case directories found under " + casesDir);
-                return 0;
-            }
-
-            Console.WriteLine("{0} {1} case(s)...", check ? "Checking" : "Bootstrapping expected_findings.json for", caseDirs.Count);
-            var mismatches = 0;
-            foreach (var caseDir in caseDirs)
-            {
-                var name = Path.GetFileName(caseDir);
-                var casePath = Path.Combine(caseDir, "case.json");
-                var expectedPath = Path.Combine(caseDir, "expected_findings.json");
-                if (!File.Exists(casePath))
-                    continue;
-
-                var input = JsonSerializer.Deserialize<GoldenCaseInput>(File.ReadAllText(casePath), ReadOptions);
-                if (input == null)
-                {
-                    Console.WriteLine("  [{0}] Skip: invalid case.json", name);
-                    continue;
-                }
-
-                var output = GoldenCaseEngine.Run(input, tempPaths);
-                var actual = output.Findings
-                    .Select(f => new ExpectedFinding
-                    {
-                        Id = f.Id,
-                        File = string.IsNullOrEmpty(f.File) ? null : f.File,
-                        Line = f.Line,
-                        Fix = f.Fix == null ? null : new ExpectedFix { StartLine = f.Fix.StartLine, EndLine = f.Fix.EndLine, ReplacementText = f.Fix.ReplacementText }
-                    })
-                    .ToList();
-                var actualJson = JsonSerializer.Serialize(actual, WriteOptions);
-
-                // A case with an expected_<section>.md file also pins that section of report.md; a case without one does not.
-                var snapshotsOk = true;
-                foreach (var (file, actualText, label) in new[]
-                {
-                    ("expected_walkthrough.md", output.Walkthrough, "WALKTHROUGH"),
-                    ("expected_call_view.md", output.CallView, "CALL VIEW"),
-                    ("expected_related_prs.md", output.RelatedPullRequests, "RELATED PULL REQUESTS"),
-                    ("expected_pre_merge_checks.md", output.PreMergeChecks, "PRE-MERGE CHECKS"),
-                    ("expected_review_details.md", output.ReviewDetails, "REVIEW DETAILS"),
-                    ("expected_agent_prompt.md", output.AgentPrompt, "AGENT PROMPT"),
-                    ("expected_security_surface.md", output.SecuritySurface, "SECURITY SURFACE"),
-                    ("expected_change_type.md", output.ChangeType, "CHANGE TYPE")
-                })
-                {
-                    snapshotsOk &= CheckSnapshot(Path.Combine(caseDir, file), actualText, check, name, label);
-                }
-
-                if (!check)
-                {
-                    File.WriteAllText(expectedPath, actualJson);
-                    Console.WriteLine("  [{0}] Wrote {1} expected finding(s); gate passed={2}", name, actual.Count, output.GatePassed);
-                    continue;
-                }
-
-                ExpectedFinding[] expected = File.Exists(expectedPath)
-                    ? JsonSerializer.Deserialize<ExpectedFinding[]>(File.ReadAllText(expectedPath), ReadOptions) ?? []
-                    : [];
-                var result = Compare(name, expected, output, input.ExpectGatePass, input.ExpectSuppressed);
-                if (!snapshotsOk)
-                {
-                    mismatches++;
-                }
-                else if (result)
-                {
-                    Console.WriteLine("  [{0}] OK ({1} finding(s); gate passed={2})", name, actual.Count, output.GatePassed);
-                }
-                else
-                {
-                    mismatches++;
-                    Console.WriteLine("  [{0}] MISMATCH; gate passed={1} (expected {2}); suppressed={3} (expected {4}). Actual findings:", name, output.GatePassed, input.ExpectGatePass?.ToString() ?? "any", output.SuppressedCount, input.ExpectSuppressed?.ToString() ?? "any");
-                    Console.WriteLine(actualJson);
-                }
-            }
-
-            if (check)
-            {
-                Console.WriteLine(mismatches == 0 ? "All golden cases match." : $"{mismatches} golden case(s) differ from expected_findings.json.");
-                return mismatches == 0 ? 0 : 2;
-            }
-
-            Console.WriteLine("Done. Run: dotnet test --filter GoldenSetTests");
-            return 0;
+            return RunCases(casesDir, check, tempPaths);
         }
         finally
         {
             GoldenCaseEngine.Cleanup(tempPaths);
         }
+    }
+
+    /// <summary>Reads <c>--cases</c> (or <c>-c</c>) with its value and <c>--check</c>; any other argument is ignored.</summary>
+    private static (string? CasesDir, bool Check) ParseArguments(string[] args)
+    {
+        string? casesDir = null;
+        var check = false;
+        for (int i = 0; i < args.Length; i++)
+        {
+            if ((args[i] == "--cases" || args[i] == "-c") && i + 1 < args.Length)
+                casesDir = args[++i];
+            else if (args[i] == "--check")
+                check = true;
+        }
+        return (casesDir, check);
+    }
+
+    /// <summary>Runs every case folder under <paramref name="casesDir"/> in ordinal order and returns the exit code: 0, or 2 when a case differs under <c>--check</c>.</summary>
+    private static int RunCases(string casesDir, bool check, List<string> tempPaths)
+    {
+        var caseDirs = Directory.EnumerateDirectories(casesDir)
+            .OrderBy(Path.GetFileName, StringComparer.Ordinal)
+            .ToList();
+
+        if (caseDirs.Count == 0)
+        {
+            Console.WriteLine("No case directories found under " + casesDir);
+            return 0;
+        }
+
+        Console.WriteLine("{0} {1} case(s)...", check ? "Checking" : "Bootstrapping expected_findings.json for", caseDirs.Count);
+        var mismatches = 0;
+        foreach (var caseDir in caseDirs)
+        {
+            if (RunCase(caseDir, check, tempPaths) == CaseResult.Mismatch)
+                mismatches++;
+        }
+
+        if (check)
+        {
+            Console.WriteLine(mismatches == 0 ? "All golden cases match." : $"{mismatches} golden case(s) differ from expected_findings.json.");
+            return mismatches == 0 ? 0 : 2;
+        }
+
+        Console.WriteLine("Done. Run: dotnet test --filter GoldenSetTests");
+        return 0;
+    }
+
+    /// <summary>
+    /// Runs one case folder: checks or writes its section snapshots, then writes its findings when bootstrapping, or compares them with
+    /// <c>expected_findings.json</c> when checking, and prints the line for the case.
+    /// </summary>
+    private static CaseResult RunCase(string caseDir, bool check, List<string> tempPaths)
+    {
+        var name = Path.GetFileName(caseDir);
+        var casePath = Path.Combine(caseDir, "case.json");
+        var expectedPath = Path.Combine(caseDir, "expected_findings.json");
+        if (!File.Exists(casePath))
+            return CaseResult.Skipped;
+
+        var input = JsonSerializer.Deserialize<GoldenCaseInput>(File.ReadAllText(casePath), ReadOptions);
+        if (input == null)
+        {
+            Console.WriteLine("  [{0}] Skip: invalid case.json", name);
+            return CaseResult.Skipped;
+        }
+
+        var output = GoldenCaseEngine.Run(input, tempPaths);
+        var actual = ToExpectedFindings(output);
+        var actualJson = JsonSerializer.Serialize(actual, WriteOptions);
+        var snapshotsOk = CheckSnapshots(caseDir, output, check, name);
+
+        if (!check)
+        {
+            File.WriteAllText(expectedPath, actualJson);
+            Console.WriteLine("  [{0}] Wrote {1} expected finding(s); gate passed={2}", name, actual.Count, output.GatePassed);
+            return CaseResult.Ok;
+        }
+
+        return CompareCase(name, expectedPath, input, output, actual.Count, actualJson, snapshotsOk);
+    }
+
+    /// <summary>The findings of a run in the form of <c>expected_findings.json</c>.</summary>
+    private static List<ExpectedFinding> ToExpectedFindings(GoldenRunOutput output) =>
+        output.Findings
+            .Select(f => new ExpectedFinding
+            {
+                Id = f.Id,
+                File = string.IsNullOrEmpty(f.File) ? null : f.File,
+                Line = f.Line,
+                Fix = f.Fix == null ? null : new ExpectedFix { StartLine = f.Fix.StartLine, EndLine = f.Fix.EndLine, ReplacementText = f.Fix.ReplacementText }
+            })
+            .ToList();
+
+    /// <summary>
+    /// Checks or writes every section snapshot of the case (<see cref="CheckSnapshot"/>); every section is visited, also after one differs.
+    /// True when none differs.
+    /// </summary>
+    private static bool CheckSnapshots(string caseDir, GoldenRunOutput output, bool check, string name)
+    {
+        // A case with an expected_<section>.md file also pins that section of report.md; a case without one does not.
+        var snapshotsOk = true;
+        foreach (var (file, actualText, label) in new[]
+        {
+            ("expected_walkthrough.md", output.Walkthrough, "WALKTHROUGH"),
+            ("expected_call_view.md", output.CallView, "CALL VIEW"),
+            ("expected_related_prs.md", output.RelatedPullRequests, "RELATED PULL REQUESTS"),
+            ("expected_pre_merge_checks.md", output.PreMergeChecks, "PRE-MERGE CHECKS"),
+            ("expected_review_details.md", output.ReviewDetails, "REVIEW DETAILS"),
+            ("expected_agent_prompt.md", output.AgentPrompt, "AGENT PROMPT"),
+            ("expected_security_surface.md", output.SecuritySurface, "SECURITY SURFACE"),
+            ("expected_change_type.md", output.ChangeType, "CHANGE TYPE")
+        })
+        {
+            snapshotsOk &= CheckSnapshot(Path.Combine(caseDir, file), actualText, check, name, label);
+        }
+        return snapshotsOk;
+    }
+
+    /// <summary>
+    /// Compares the findings, gate and suppressed count of a checked case with its expectations and prints its line. A case whose snapshots
+    /// differ is a mismatch without a further line, because <see cref="CheckSnapshot"/> has printed them.
+    /// </summary>
+    private static CaseResult CompareCase(string name, string expectedPath, GoldenCaseInput input, GoldenRunOutput output, int actualCount, string actualJson, bool snapshotsOk)
+    {
+        ExpectedFinding[] expected = File.Exists(expectedPath)
+            ? JsonSerializer.Deserialize<ExpectedFinding[]>(File.ReadAllText(expectedPath), ReadOptions) ?? []
+            : [];
+        var result = Compare(name, expected, output, input.ExpectGatePass, input.ExpectSuppressed);
+        if (!snapshotsOk)
+            return CaseResult.Mismatch;
+
+        if (result)
+        {
+            Console.WriteLine("  [{0}] OK ({1} finding(s); gate passed={2})", name, actualCount, output.GatePassed);
+            return CaseResult.Ok;
+        }
+
+        Console.WriteLine("  [{0}] MISMATCH; gate passed={1} (expected {2}); suppressed={3} (expected {4}). Actual findings:", name, output.GatePassed, input.ExpectGatePass?.ToString() ?? "any", output.SuppressedCount, input.ExpectSuppressed?.ToString() ?? "any");
+        Console.WriteLine(actualJson);
+        return CaseResult.Mismatch;
     }
 
     /// <summary>
