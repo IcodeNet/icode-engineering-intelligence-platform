@@ -50,12 +50,36 @@ public static class DocstringCoverageCheck
     /// <summary>The "Why" of the row when the check could not decide.</summary>
     public const string NotMeasuredWhy = "The changed source could not be parsed, or the run had no diff, so the docstring coverage was not measured.";
 
+    /// <summary>The Analysis limits sentence when the check failed before it could count, for example because the parser library could not be loaded.</summary>
+    public const string FailedDetail = "The docstring check could not parse the changed source (the parser could not be loaded or failed), so the coverage was not measured.";
+
     /// <summary>
     /// Measures the coverage. <paramref name="changedFiles"/> are the analysed files (after <c>paths.exclude</c>); a file that matches
     /// <see cref="PrDocstringsRule.ExcludePaths"/>, is not of a language the check reads or has no added line is not parsed. At most
     /// <see cref="PrHygieneLimits.MaxDocstringFiles"/> files are parsed, and a file that cannot be read or parsed is counted under Analysis limits.
+    /// It never throws: the host calls it outside the plugin isolation, so any failure, a parser that cannot load included, gives
+    /// <see cref="DocstringCoverage.NotMeasured"/> and one <see cref="LimitArea"/> skip entry.
     /// </summary>
-    public static DocstringCoverage Measure(PrDocstringsRule rule, string repoRoot, IReadOnlyList<string> changedFiles, string? unifiedDiff, SafeReadSkips? skips, AnalysisLimits? limits)
+    public static DocstringCoverage Measure(PrDocstringsRule rule, string repoRoot, IReadOnlyList<string> changedFiles, string? unifiedDiff, SafeReadSkips? skips, AnalysisLimits? limits) =>
+        Measure(rule, repoRoot, changedFiles, unifiedDiff, skips, limits, () => new AstMetricsService());
+
+    /// <summary><see cref="Measure(PrDocstringsRule, string, IReadOnlyList{string}, string?, SafeReadSkips?, AnalysisLimits?)"/> with the parser from <paramref name="serviceFactory"/> (tests).</summary>
+    internal static DocstringCoverage Measure(PrDocstringsRule rule, string repoRoot, IReadOnlyList<string> changedFiles, string? unifiedDiff, SafeReadSkips? skips, AnalysisLimits? limits,
+        Func<AstMetricsService> serviceFactory)
+    {
+        try
+        {
+            return MeasureFiles(rule, repoRoot, changedFiles, unifiedDiff, skips, limits, serviceFactory);
+        }
+        catch (Exception)
+        {
+            limits?.Record(LimitArea, AnalysisLimitKinds.Skip, FailedDetail);
+            return DocstringCoverage.NotMeasured;
+        }
+    }
+
+    private static DocstringCoverage MeasureFiles(PrDocstringsRule rule, string repoRoot, IReadOnlyList<string> changedFiles, string? unifiedDiff, SafeReadSkips? skips, AnalysisLimits? limits,
+        Func<AstMetricsService> serviceFactory)
     {
         if (string.IsNullOrEmpty(unifiedDiff))
             return DocstringCoverage.NotMeasured;
@@ -71,16 +95,8 @@ public static class DocstringCoverageCheck
             files = files.Take(PrHygieneLimits.MaxDocstringFiles).ToList();
         }
 
-        try
-        {
-            using var service = new AstMetricsService();
-            return Count(service, repoRoot, files, added, skips, limits);
-        }
-        catch (Exception)
-        {
-            // The parser library could not be loaded: nothing was read, so the check does not decide.
-            return DocstringCoverage.NotMeasured;
-        }
+        using var service = serviceFactory();
+        return Count(service, repoRoot, files, added, skips, limits);
     }
 
     private static DocstringCoverage Count(AstMetricsService service, string repoRoot, List<string> files, AddedLines added, SafeReadSkips? skips, AnalysisLimits? limits)

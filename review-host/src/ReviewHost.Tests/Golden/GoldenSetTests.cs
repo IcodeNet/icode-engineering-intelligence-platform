@@ -25,6 +25,20 @@ public class GoldenSetTests : IDisposable
     }
 
     [Fact]
+    public void NoTwoGoldenCaseFolders_ShareANumber()
+    {
+        // case-<number>-<name>: the number names the case in the docs, so two folders with one number would make a doc mention ambiguous.
+        var numbers = GoldenTestRunner.DiscoverCaseNames()
+            .Select(name => System.Text.RegularExpressions.Regex.Match(name, @"^case-(\d+)-"))
+            .Where(m => m.Success)
+            .GroupBy(m => int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture))
+            .Where(g => g.Count() > 1)
+            .Select(g => $"{g.Key}: {string.Join(", ", g.Select(m => m.Value))}")
+            .ToList();
+        Assert.True(numbers.Count == 0, "Golden case numbers used more than once:\n" + string.Join("\n", numbers));
+    }
+
+    [Fact]
     public void EachGoldenCase_MeetsMinimumPrecision()
     {
         const double minPrecision = 0.5; // Allow low at first; raise as set is curated (e.g. 0.8)

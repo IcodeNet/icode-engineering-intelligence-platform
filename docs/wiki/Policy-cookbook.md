@@ -1276,7 +1276,7 @@ prHygiene:
 | `docstrings.mode` | As `title.mode`; see [Modes](#modes). | Not set, so `docstrings.enabled` applies |
 | `docstrings.enabled` | Turns the check on when `mode` is not set; its finding then gates by `docstrings.severity`. | `false` |
 | `docstrings.minCoverage` | The share of changed functions, in per cent from 0 to 100, that must have a doc comment. A value outside that range is an Info `EIP-Config` note and the default is used. | `80` |
-| `docstrings.excludePaths` | Path globs of files whose functions are not counted, at most 100 of 200 characters (the glob syntax of [Custom rules](#custom-rules)). `[]` counts every file. | Test files and folders: `**/test/**`, `**/tests/**`, `**/__tests__/**`, `**/*.Tests/**`, `**/*.test.*`, `**/*.spec.*`, `**/test_*.py`, `**/*_test.py`, `**/*Tests.cs`, `**/*Test.java` |
+| `docstrings.excludePaths` | Path globs of files whose functions are not counted, at most 100 globs, each up to 200 characters (the glob syntax of [Custom rules](#custom-rules)). `[]` counts every file. | Test files and folders: `**/test/**`, `**/tests/**`, `**/__tests__/**`, `**/*.Tests/**`, `**/*.test.*`, `**/*.spec.*`, `**/test_*.py`, `**/*_test.py`, `**/*Tests.cs`, `**/*Test.java` |
 | `docstrings.severity` | As `title.severity`. | `Minor` |
 
 | Finding id | When | Message, for example |

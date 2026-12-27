@@ -216,6 +216,63 @@ public class DocstringCoverageTests : IDisposable
     }
 
     [Fact]
+    public void TheShownPercentage_IsRoundedDown()
+    {
+        var coverage = new DocstringCoverage(DocstringCoverageState.Measured, 3, 2, []);
+
+        Assert.Equal(66, coverage.Percent);
+        Assert.Equal("Doc comments on 2 of 3 changed functions (66%)", DocstringCoverageCheck.CoverageSentence(coverage));
+        Assert.Equal("Doc comments on 2 of 3 changed functions (66%), which meets the policy minimum of 66%.", DocstringCoverageCheck.PassWhy(coverage, 66));
+    }
+
+    [Fact]
+    public void AtMost200Files_AreParsed_AndTheRestAreCountedUnderAnalysisLimits()
+    {
+        var files = new List<string>();
+        var diff = new System.Text.StringBuilder();
+        for (var i = 0; i < PrHygieneLimits.MaxDocstringFiles + 3; i++)
+        {
+            var path = $"src/f{i:D3}.ts";
+            files.Add(path);
+            diff.Append(NewFile(path, $"/** Doc {i}. */\nexport function f{i}(): number {{\n  return {i};\n}}\n"));
+        }
+        var limits = new AnalysisLimits();
+
+        var coverage = DocstringCoverageCheck.Measure(new PrDocstringsRule { Enabled = true }, _root, files, diff.ToString(), null, limits);
+
+        Assert.Equal(PrHygieneLimits.MaxDocstringFiles, coverage.Total);
+        Assert.Equal(PrHygieneLimits.MaxDocstringFiles, coverage.Documented);
+        var limit = Assert.Single(limits.Snapshot());
+        Assert.Equal((DocstringCoverageCheck.LimitArea, "cap", 3), (limit.Area, limit.Kind, limit.Count));
+    }
+
+    [Fact]
+    public void AParserThatCannotLoad_GivesNotMeasured_AndALimit_AndNeverThrows()
+    {
+        var diff = NewFile("src/Totals.cs", "public class Totals\n{\n    public int Sum() => 0;\n}\n");
+        var limits = new AnalysisLimits();
+
+        var coverage = DocstringCoverageCheck.Measure(new PrDocstringsRule { Enabled = true }, _root, ["src/Totals.cs"], diff, null, limits,
+            () => throw new DllNotFoundException("tree-sitter"));
+
+        Assert.Equal(DocstringCoverageState.NotMeasured, coverage.State);
+        var limit = Assert.Single(limits.Snapshot());
+        Assert.Equal((DocstringCoverageCheck.LimitArea, "skip"), (limit.Area, limit.Kind));
+        Assert.Equal(DocstringCoverageCheck.FailedDetail, limit.Detail);
+        var row = Row(coverage);
+        Assert.Equal((PreMergeCheckResult.NotRun, DocstringCoverageCheck.NotMeasuredWhy), (row.Result, row.Why));
+        Assert.Empty(DocstringCoverageCheck.Evaluate(new PrDocstringsRule { Enabled = true }, coverage));
+    }
+
+    [Fact]
+    public void AGrammarThatCannotLoad_IsNotAnEmptyFile()
+    {
+        using var service = new AstMetricsService();
+        Assert.Null(service.TryParseFile("src/a.xyz", "x", "no-such-grammar"));
+        Assert.Empty(service.ParseFile("src/a.xyz", "x", "no-such-grammar"));
+    }
+
+    [Fact]
     public void TheFinding_GivesTheCounts_NamesTenFunctions_AndFollowsTheMode()
     {
         var undocumented = Enumerable.Range(1, 12).Select(i => new UndocumentedFunction("src/a.ts", $"f{i}<script>", i)).ToList();
