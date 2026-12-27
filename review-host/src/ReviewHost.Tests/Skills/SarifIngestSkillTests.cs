@@ -988,4 +988,29 @@ public class SarifIngestSkillTests : IDisposable
         var finding = Assert.Single(Ingested(findings));
         Assert.Equal(("/\"\\377\"", (int?)3), (finding.File, finding.Line));
     }
+
+    // What EIP writes as a SARIF location (SarifWriter.ArtifactUri, the same URI for a result and its fix) reads back as the same changed file:
+    // a space, a percent sign, # and ?, a backslash, a letter outside ASCII, a name that is not valid UTF-8, a key with a / in front, and a file
+    // literally named like that key's URI each come back under their own key.
+    [Theory]
+    [InlineData("src/app.ts")]
+    [InlineData("src/a b.cs")]
+    [InlineData("src/100%.txt")]
+    [InlineData("src/100%25FF.txt")]
+    [InlineData("src/a#b?.cs")]
+    [InlineData("src\\a.cs")]
+    [InlineData("src/caf\u00e9.cs")]
+    [InlineData("\"src/bad\\377.js\"")]
+    [InlineData("\"src/caf\\303\\251 \\377.js\"")]
+    [InlineData("/\"\\377\"")]
+    [InlineData("%22%5C377%22")]
+    public void ALocationThatEipWrites_ReadsBackAsTheSameKey(string key)
+    {
+        _ws.WriteIngest("secrets.sarif", Sarif(Result("aws-access-key", "error", SarifWriter.ArtifactUri(key), 2)));
+
+        var findings = Run(SecretsPolicy("changed"), [key]);
+
+        var finding = Assert.Single(Ingested(findings));
+        Assert.Equal(key, finding.File);
+    }
 }
