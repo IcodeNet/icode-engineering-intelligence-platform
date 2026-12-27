@@ -246,33 +246,41 @@ public static class ArtifactWriter
         if (findings.Count == 0)
         {
             lines.Add("No findings.");
+            return;
         }
-        else
-        {
-            lines.Add("<details>");
-            lines.Add($"<summary><strong>Findings ({activeCount})</strong></summary>");
-            lines.Add("");
-            var blobBase = BuildGitHubBlobBaseUrl(metadata);
-            foreach (var f in findings.OrderByDescending(x => x.Severity).ThenBy(x => x.File))
-            {
-                var fileRef = FormatFindingFileRef(f, blobBase);
-                lines.Add($"- **{f.Severity}** | {MarkdownText.Escape(f.Rule)}{fileRef}");
-                lines.Add($"  {MarkdownText.Escape(f.Message)}");
-                if (!string.IsNullOrEmpty(f.Suggestion))
-                    lines.Add($"  Suggestion: {MarkdownText.Escape(f.Suggestion)}");
-                // A recorded dismissal: who decided and why. The finding is suppressed, so the findings table of the comment leaves it out.
-                if (IsDismissed(f))
-                    lines.Add($"  Dismissed by {MarkdownText.CodeSpan(f.DecidedBy ?? "")}: {MarkdownText.Escape(f.SuppressionReason)}");
-                // The stable finding id (the v2 fingerprint) that a reviewer quotes in `/eip dismiss <id> <reason>` or `/eip accept <id>`.
-                if (f.FingerprintV2 != null && FindingIdPattern.IsMatch(f.FingerprintV2))
-                    lines.Add($"  Finding id: `{f.FingerprintV2}`");
-                var docUrl = MarkdownText.SafeUrl(f.RuleDocUrl);
-                if (docUrl != null)
-                    lines.Add($"  Docs: [Rule documentation]({docUrl})");
-                lines.Add("");
-            }
-            lines.Add("</details>");
-        }
+        lines.Add("<details>");
+        lines.Add($"<summary><strong>Findings ({activeCount})</strong></summary>");
+        lines.Add("");
+        var blobBase = BuildGitHubBlobBaseUrl(metadata);
+        foreach (var f in findings.OrderByDescending(x => x.Severity).ThenBy(x => x.File))
+            AppendFinding(lines, f, blobBase);
+        lines.Add("</details>");
+    }
+
+    /// <summary>One finding of the findings list: the severity, rule and place, the message, then its optional detail lines and a blank line.</summary>
+    private static void AppendFinding(List<string> lines, Finding f, string? blobBase)
+    {
+        var fileRef = FormatFindingFileRef(f, blobBase);
+        lines.Add($"- **{f.Severity}** | {MarkdownText.Escape(f.Rule)}{fileRef}");
+        lines.Add($"  {MarkdownText.Escape(f.Message)}");
+        AppendFindingDetails(lines, f);
+        lines.Add("");
+    }
+
+    /// <summary>The optional lines of one finding: the suggestion, a recorded dismissal, the stable finding id and the rule documentation link.</summary>
+    private static void AppendFindingDetails(List<string> lines, Finding f)
+    {
+        if (!string.IsNullOrEmpty(f.Suggestion))
+            lines.Add($"  Suggestion: {MarkdownText.Escape(f.Suggestion)}");
+        // A recorded dismissal: who decided and why. The finding is suppressed, so the findings table of the comment leaves it out.
+        if (IsDismissed(f))
+            lines.Add($"  Dismissed by {MarkdownText.CodeSpan(f.DecidedBy ?? "")}: {MarkdownText.Escape(f.SuppressionReason)}");
+        // The stable finding id (the v2 fingerprint) that a reviewer quotes in `/eip dismiss <id> <reason>` or `/eip accept <id>`.
+        if (f.FingerprintV2 != null && FindingIdPattern.IsMatch(f.FingerprintV2))
+            lines.Add($"  Finding id: `{f.FingerprintV2}`");
+        var docUrl = MarkdownText.SafeUrl(f.RuleDocUrl);
+        if (docUrl != null)
+            lines.Add($"  Docs: [Rule documentation]({docUrl})");
     }
 
     /// <summary>True for a finding that a recorded dismissal of the baseline decisions file suppresses.</summary>
