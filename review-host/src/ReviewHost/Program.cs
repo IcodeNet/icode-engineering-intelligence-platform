@@ -203,6 +203,12 @@ var templatesDrift = TemplateDrift.Check(templatesConfig, new GitBaseCommitReade
 TemplateDrift.RecordLimits(templatesDrift, analysisLimits);
 var templateFindings = TemplateDrift.Findings(templatesDrift, context.AllChangedFiles, DashboardRecordWriter.Event(runEventName) == "pull_request", defaultBranchRun);
 
+// prHygiene.docstrings: the docstring coverage of the changed functions is measured once here, from the analysed files and the diff, so the check (PrHygiene)
+// and the Pre-merge checks row count the same functions and each changed file is parsed once. Measured only when the check will run.
+ReviewHost.Skills.DocstringCoverage? docstringCoverage = hygieneConfig.Docstrings.Enabled && prHygienePluginOn && !string.IsNullOrWhiteSpace(prTitle)
+    ? ReviewHost.Skills.DocstringCoverageCheck.Measure(hygieneConfig.Docstrings, repoRoot, context.ChangedFiles, context.UnifiedDiff, context.ReadSkips, context.Limits)
+    : null;
+
 // V1 plugins. filter by policy plugins.enabled (missing = enabled). AICodeReviewPlugin replaces ReasoningStub.
 var prRiskPlugin = new ReviewHost.Plugins.PrRiskPlugin();
 var allPlugins = new IReviewPlugin[]
@@ -219,7 +225,7 @@ var allPlugins = new IReviewPlugin[]
     prRiskPlugin,
     new ReviewHost.Plugins.CrossRepoBoundaryPlugin(),
     new ReviewHost.Plugins.WorkItemLinkagePlugin(),
-    new ReviewHost.Plugins.PrHygienePlugin(resolvedPullRequestTemplate),
+    new ReviewHost.Plugins.PrHygienePlugin(resolvedPullRequestTemplate, docstringCoverage),
     new ReviewHost.Plugins.IncidentCorrelationPlugin(),
     new ReviewHost.Plugins.AICodeReviewPlugin(),
     new ReasoningStubPlugin()
@@ -453,13 +459,13 @@ if (PolicyLoader.LoadReportPreMergeChecks(effectivePolicyPath).Enabled)
 {
     metadata = metadata with
     {
-        PreMergeChecks = ReviewHost.Skills.PreMergeChecksBuilder.Build(prHygieneConfig, findings, prTitle, prHygieneStatus, gate, advisoryOnlyPlugins, context.LinkedIssues, descriptionTemplateChecked, scopeState, overrideEvaluation)
+        PreMergeChecks = ReviewHost.Skills.PreMergeChecksBuilder.Build(prHygieneConfig, findings, prTitle, prHygieneStatus, gate, advisoryOnlyPlugins, context.LinkedIssues, descriptionTemplateChecked, scopeState, overrideEvaluation, docstringCoverage)
     };
 }
 // PreMergeChecks of run-summary.json: every pre-merge check with its mode, result and reason, and report.checkRuns.enabled (default off), on every run
 // whatever report.preMergeChecks.enabled says. A follow-on workflow reads it to create one check run per check.
 var preMergeChecksSummary = ReviewHost.Skills.PreMergeChecksBuilder.BuildSummary(
-    prHygieneConfig, findings, prTitle, prHygieneStatus, gate, PolicyLoader.LoadReportCheckRuns(effectivePolicyPath).Enabled, advisoryOnlyPlugins, context.LinkedIssues, descriptionTemplateChecked, scopeState, overrideEvaluation);
+    prHygieneConfig, findings, prTitle, prHygieneStatus, gate, PolicyLoader.LoadReportCheckRuns(effectivePolicyPath).Enabled, advisoryOnlyPlugins, context.LinkedIssues, descriptionTemplateChecked, scopeState, overrideEvaluation, docstringCoverage);
 // report.mergeRisk.enabled (default on): one level from Minimal to Critical for the head commit, with its reasons, from the findings, the gate, the PR risk
 // tier and the pre-merge checks. Display and outputs only: it never changes a finding or the gate. AI findings never count. PR risk counts only when the
 // check is on and finished.

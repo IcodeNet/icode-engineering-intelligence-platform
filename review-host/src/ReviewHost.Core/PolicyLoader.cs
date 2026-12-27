@@ -269,7 +269,7 @@ public static class PolicyLoader
 
         if (GetSection(root, "prHygiene") is { } prHygiene)
         {
-            foreach (var rule in new[] { "title", "description", "linkedWorkItem", "linkedIssue", "scope" })
+            foreach (var rule in new[] { "title", "description", "linkedWorkItem", "linkedIssue", "scope", "docstrings" })
             {
                 if (AsMap(prHygiene, rule) is { } ruleMap)
                     Check(ruleMap, $"prHygiene.{rule}.", "enabled", false);
@@ -1370,9 +1370,50 @@ public static class PolicyLoader
         if (AsMap(section, "scope") is { } sc && ReadHygieneMode(sc, "prHygiene.scope", warnings) is (true, var scopeMode))
             scope = ReadScopeRule(sc, scopeMode, warnings);
 
+        var docstrings = ReadDocstrings(section, warnings);
+
         var overrides = AsMap(section, "overrides") is { } ov ? ReadOverridesRule(ov, warnings) : new PrOverridesRule();
 
-        return new PrHygieneConfig { Title = title, Description = description, LinkedWorkItem = linked, LinkedIssue = linkedIssue, Scope = scope, Overrides = overrides, Warnings = warnings };
+        return new PrHygieneConfig { Title = title, Description = description, LinkedWorkItem = linked, LinkedIssue = linkedIssue, Scope = scope, Docstrings = docstrings, Overrides = overrides, Warnings = warnings };
+    }
+
+    /// <summary>The <c>prHygiene.docstrings</c> rule of the section: off when the key is absent or its mode leaves it off.</summary>
+    private static PrDocstringsRule ReadDocstrings(Dictionary<object, object> section, List<string> warnings) =>
+        AsMap(section, "docstrings") is { } map && ReadHygieneMode(map, "prHygiene.docstrings", warnings) is (true, var mode)
+            ? ReadDocstringsRule(map, mode, warnings)
+            : new PrDocstringsRule();
+
+    /// <summary>
+    /// Reads the keys of <c>prHygiene.docstrings</c> after its mode: <c>minCoverage</c> (a whole number from 0 to 100; the default otherwise, with a note),
+    /// <c>excludePaths</c> (path globs; the built-in test globs when the key is absent, none for an empty list) and <c>severity</c>.
+    /// </summary>
+    private static PrDocstringsRule ReadDocstringsRule(Dictionary<object, object> map, PrCheckMode mode, List<string> warnings)
+    {
+        var minCoverage = PrHygieneLimits.DefaultDocstringMinCoverage;
+        if (map.TryGetValue("minCoverage", out var value) && value != null)
+        {
+            var parsed = GetInt(map, "minCoverage");
+            if (parsed is >= 0 and <= 100)
+                minCoverage = parsed.Value;
+            else
+                warnings.Add($"prHygiene.docstrings.minCoverage: '{SanitiseForMessage(value.ToString())}' is not a whole number from 0 to 100; using {PrHygieneLimits.DefaultDocstringMinCoverage}");
+        }
+
+        var excludePaths = PrHygieneLimits.DefaultDocstringExcludePaths;
+        if (map.ContainsKey("excludePaths"))
+        {
+            var raw = (GetList(map, "excludePaths") ?? new List<object>()).Select(v => TextNormaliser.StripUnsafeCharacters(v?.ToString()));
+            excludePaths = PathExclusion.CleanGlobs(raw, "prHygiene.docstrings.excludePaths", warnings);
+        }
+
+        return new PrDocstringsRule
+        {
+            Enabled = true,
+            Mode = mode,
+            MinCoverage = minCoverage,
+            ExcludePaths = excludePaths,
+            Severity = ReadHygieneSeverity(map, "prHygiene.docstrings", warnings)
+        };
     }
 
     /// <summary>

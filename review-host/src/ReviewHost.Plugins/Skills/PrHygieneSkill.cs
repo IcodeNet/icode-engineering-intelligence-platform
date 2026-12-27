@@ -1,4 +1,4 @@
-// PR hygiene: deterministic, opt-in rules about the pull request itself (title, description, linked work item, linked issue).
+// PR hygiene: deterministic, opt-in rules about the pull request itself (title, description, linked work item, linked issue, scope) and the docstring coverage of its changed functions.
 // Reads PrTitle and PrBody (EIP_PR_TITLE, EIP_PR_BODY) and the issues the host read (LinkedIssues); every rule is off unless the prHygiene policy section turns it on.
 
 using System.Collections.Generic;
@@ -31,6 +31,8 @@ public sealed class PrHygieneSkill : IReviewSkill
     public const string ScopeRule = PrHygieneScopeIds.Rule;
     /// <summary>The area of the Analysis limits entries of the scope check.</summary>
     public const string ScopeLimitArea = "PrHygiene.Scope";
+    /// <summary>Rule of the docstring coverage finding.</summary>
+    public const string DocstringsRule = "PrHygiene-Docstrings";
 
     /// <summary>The policy key of a PrHygiene rule id, for messages (<c>PrHygiene-Title</c> is <c>prHygiene.title</c>); null for any other rule.</summary>
     public static string? PolicyKeyOfRule(string rule) => rule switch
@@ -40,12 +42,14 @@ public sealed class PrHygieneSkill : IReviewSkill
         WorkItemRule => "prHygiene.linkedWorkItem",
         LinkedIssueRule => "prHygiene.linkedIssue",
         ScopeRule => "prHygiene.scope",
+        DocstringsRule => "prHygiene.docstrings",
         _ => null
     };
 
     /// <summary>
     /// The check id (<see cref="PreMergeCheckCodes"/>) of a finding that the PrHygiene check wrote, or null for every other finding: a finding of another plugin, a
     /// secret, an <c>EIP-Policy-Lock</c> finding or a configuration note belongs to no pre-merge check, so a one-pull-request override never touches it.
+    /// The docstring finding is null too: the docstrings check cannot be overridden (<see cref="PrOverrides.CheckIds"/>).
     /// </summary>
     public static string? CheckIdOfFinding(Finding finding) =>
         finding.SourcePlugin != null && finding.SourcePlugin != PluginName
@@ -112,6 +116,7 @@ public sealed class PrHygieneSkill : IReviewSkill
     private readonly Func<ReviewContext, IBaseCommitReader?> _readerFactory;
     private readonly bool _templateResolved;
     private readonly EffectivePullRequestTemplate? _resolvedTemplate;
+    private readonly DocstringCoverage? _docstrings;
 
     /// <summary>A skill that reads the repository's own pull request template at the base commit (<see cref="ReviewContext.BaseSha"/>) with git.</summary>
     public PrHygieneSkill() : this(null, false, null)
@@ -123,11 +128,12 @@ public sealed class PrHygieneSkill : IReviewSkill
     {
     }
 
-    private PrHygieneSkill(Func<ReviewContext, IBaseCommitReader?>? readerFactory, bool templateResolved, EffectivePullRequestTemplate? resolvedTemplate)
+    private PrHygieneSkill(Func<ReviewContext, IBaseCommitReader?>? readerFactory, bool templateResolved, EffectivePullRequestTemplate? resolvedTemplate, DocstringCoverage? docstrings = null)
     {
         _readerFactory = readerFactory ?? (context => new GitBaseCommitReader(context.RepoRoot, context.BaseSha));
         _templateResolved = templateResolved;
         _resolvedTemplate = resolvedTemplate;
+        _docstrings = docstrings;
     }
 
     /// <summary>
@@ -136,6 +142,12 @@ public sealed class PrHygieneSkill : IReviewSkill
     /// once. The skill reads no file itself.
     /// </summary>
     public static PrHygieneSkill WithResolvedTemplate(EffectivePullRequestTemplate? template) => new(null, true, template);
+
+    /// <summary>
+    /// A skill like <see cref="WithResolvedTemplate"/> that also judges the docstring coverage that the host measured once for the run (<paramref name="docstrings"/>),
+    /// so the check and the Pre-merge checks row count the same functions and the changed files are parsed once. Null measures it when the rule is on.
+    /// </summary>
+    public static PrHygieneSkill WithResolvedInputs(EffectivePullRequestTemplate? template, DocstringCoverage? docstrings) => new(null, true, template, docstrings);
 
     public bool IsApplicable(ReviewContext context) =>
         !string.IsNullOrEmpty(context.PolicyPath) && !string.IsNullOrWhiteSpace(context.PrTitle);
@@ -177,18 +189,30 @@ public sealed class PrHygieneSkill : IReviewSkill
                 Environment.GetEnvironmentVariable("GITHUB_REPOSITORY"), Environment.GetEnvironmentVariable("GITHUB_SERVER_URL")), findings, context.Limits);
 
         if (config.Scope.Enabled)
-        {
-            // The scope check reads the issues that the host read, for their Affected areas; without a host lookup the references count as not read.
-            var issues = context.LinkedIssues ?? (config.Scope.UseLinkedIssue
-                ? LinkedIssueLookupRunner.Unread(context.PrTitle, context.PrBody, Environment.GetEnvironmentVariable("GITHUB_REPOSITORY"), Environment.GetEnvironmentVariable("GITHUB_SERVER_URL"))
-                : null);
-            findings.AddRange(PrScopeCheck.Evaluate(config.Scope, PolicyLoader.LoadTemplates(context.PolicyPath), body, issues,
-                context.PullRequestPaths ?? context.ChangedFiles, PolicyLoader.LoadPaths(context.PolicyPath).Exclude, context.Limits, config.LinkedIssue.Enabled));
-        }
+            CheckScope(config, context, body, findings);
+        if (config.Docstrings.Enabled)
+            CheckDocstrings(config.Docstrings, context, findings);
 
         var result = new List<Finding>(ConfigFindings.FromWarnings(warnings));
         result.AddRange(findings);
         return result;
+    }
+
+    private static void CheckScope(PrHygieneConfig config, ReviewContext context, string body, List<Finding> findings)
+    {
+        // The scope check reads the issues that the host read, for their Affected areas; without a host lookup the references count as not read.
+        var issues = context.LinkedIssues ?? (config.Scope.UseLinkedIssue
+            ? LinkedIssueLookupRunner.Unread(context.PrTitle, context.PrBody, Environment.GetEnvironmentVariable("GITHUB_REPOSITORY"), Environment.GetEnvironmentVariable("GITHUB_SERVER_URL"))
+            : null);
+        findings.AddRange(PrScopeCheck.Evaluate(config.Scope, PolicyLoader.LoadTemplates(context.PolicyPath!), body, issues,
+            context.PullRequestPaths ?? context.ChangedFiles, PolicyLoader.LoadPaths(context.PolicyPath!).Exclude, context.Limits, config.LinkedIssue.Enabled));
+    }
+
+    // The docstring check judges the coverage the host measured for the run; without one (a test or a local run) it measures the coverage itself.
+    private void CheckDocstrings(PrDocstringsRule rule, ReviewContext context, List<Finding> findings)
+    {
+        var coverage = _docstrings ?? DocstringCoverageCheck.Measure(rule, context.RepoRoot, context.ChangedFiles, context.UnifiedDiff, context.ReadSkips, context.Limits);
+        findings.AddRange(DocstringCoverageCheck.Evaluate(rule, coverage));
     }
 
     /// <summary>The description as every rule reads it: invisible characters removed, HTML comments removed and the ends trimmed.</summary>

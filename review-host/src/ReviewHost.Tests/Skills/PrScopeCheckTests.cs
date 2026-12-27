@@ -635,7 +635,7 @@ public class PrScopeCheckTests : IDisposable
     {
         var offPath = Policy("prHygiene:\n  title: { mode: warning }\n");
         var off = PreMergeChecksBuilder.BuildSummary(PolicyLoader.LoadPrHygiene(offPath), [], "feat: x", "success", MinorGate, false);
-        var entry = off.Checks[^1];
+        var entry = off.Checks.Single(c => c.Id == "scope");
         Assert.Equal(("scope", "Changes in scope", "off", "off"), (entry.Id, entry.Title, entry.Mode, entry.Result));
         Assert.Equal(PreMergeCheckCodes.OffReason, entry.Reason);
 
@@ -643,7 +643,7 @@ public class PrScopeCheckTests : IDisposable
         var config = PolicyLoader.LoadPrHygiene(path);
         var (findings, _) = Run("prHygiene:\n  scope:\n    mode: error\n" + Areas, "## Scope\nweb\n", ["src/billing/invoice.ts"]);
         var summary = PreMergeChecksBuilder.BuildSummary(config, findings, "feat: x", "success", MinorGate, false, null, null, false, PrScopeState.Declared);
-        var on = summary.Checks[^1];
+        var on = summary.Checks.Single(c => c.Id == "scope");
         Assert.Equal(("scope", "error", "fail"), (on.Id, on.Mode, on.Result));
         Assert.Equal("1 changed file is outside the declared scope, so it blocks the merge.", on.Reason);
     }

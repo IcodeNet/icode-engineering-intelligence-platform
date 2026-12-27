@@ -17,6 +17,9 @@ public sealed class PrHygienePlugin : IReviewPlugin
     /// <summary>A plugin whose skill judges the description by <paramref name="template"/>, the template the host worked out once for the run.</summary>
     public PrHygienePlugin(EffectivePullRequestTemplate? template) => _skill = PrHygieneSkill.WithResolvedTemplate(template);
 
+    /// <summary>A plugin whose skill also judges <paramref name="docstrings"/>, the docstring coverage the host measured once for the run.</summary>
+    public PrHygienePlugin(EffectivePullRequestTemplate? template, DocstringCoverage? docstrings) => _skill = PrHygieneSkill.WithResolvedInputs(template, docstrings);
+
     public string Name => _skill.Name;
 
     public IReadOnlyList<Finding> Run(ReviewContext context) => _skill.Evaluate(context);

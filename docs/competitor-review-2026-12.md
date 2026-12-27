@@ -229,6 +229,7 @@ The owner asked on 27 December 2026 that EIP be at least as useful as CodeRabbit
 - **What it is.** A list of checks with pass, fail or "not checked" and one line of why: title, description against the template, docstring coverage on changed functions, and whether the pull request does what its linked issue asks. Custom checks in plain English are feature 10.
 - **Who has it.** CodeRabbit pre-merge checks [R2].
 - **How it fits.** Title, template and docstring coverage are deterministic; the issue check needs AI and says "not checked" without it.
+- **Delivered, deterministic part:** the title and template checks were already in place, and the opt-in docstring coverage check adds a `Docstring coverage` row to the Pre-merge checks table; see [Docstring coverage](wiki/Policy-cookbook.md#docstring-coverage). The linked issue check, which needs AI, is not built yet.
 
 ### 20. Line comments with a suggested fix (M)
 

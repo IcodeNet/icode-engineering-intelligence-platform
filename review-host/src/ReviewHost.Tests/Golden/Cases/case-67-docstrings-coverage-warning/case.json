@@ -1,0 +1,17 @@
+{
+  "description": "acme-orders-web: the docstring check in warning mode on a new C# service: Band has a /// doc comment and Price has none, so 1 of 2 changed functions (50%) is below the minimum of 80%. One advisory PrHygiene-DocstringCoverage finding names Price; the Pre-merge checks row is a warning (expected_pre_merge_checks.md) and the Minor gate passes.",
+  "skills": [
+    "PrHygiene"
+  ],
+  "changedFiles": [
+    "src/Acme.Orders/ShippingService.cs"
+  ],
+  "files": {
+    "src/Acme.Orders/ShippingService.cs": "namespace Acme.Orders;\n\npublic class ShippingService\n{\n    /// <summary>Picks the shipping band for a weight in grams.</summary>\n    public int Band(int grams) => grams > 1000 ? 2 : 1;\n\n    public decimal Price(int band) => band * 4.5m;\n}\n"
+  },
+  "prTitle": "feat(orders): add the order totals",
+  "prBody": "Adds the order totals for the export.",
+  "unifiedDiff": "diff --git a/src/Acme.Orders/ShippingService.cs b/src/Acme.Orders/ShippingService.cs\nnew file mode 100644\n--- /dev/null\n+++ b/src/Acme.Orders/ShippingService.cs\n@@ -0,0 +1,9 @@\n+namespace Acme.Orders;\n+\n+public class ShippingService\n+{\n+    /// <summary>Picks the shipping band for a weight in grams.</summary>\n+    public int Band(int grams) => grams > 1000 ? 2 : 1;\n+\n+    public decimal Price(int band) => band * 4.5m;\n+}\n",
+  "policyYaml": "gate:\n  failThreshold: Minor\n  advisoryOnly: false\nprHygiene:\n  docstrings:\n    mode: warning\n",
+  "expectGatePass": true
+}

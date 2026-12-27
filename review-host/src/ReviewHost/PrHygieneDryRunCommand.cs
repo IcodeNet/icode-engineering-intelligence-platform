@@ -16,7 +16,8 @@ namespace ReviewHost;
 /// </para>
 /// <para>
 /// What a dry run cannot decide is reported as "not run" with the reason, never guessed: the linked issue state (the GitHub API), the comparison of the changed files with the
-/// declared scope (git), the areas that only a linked issue declares (the GitHub API) and the sections of the repository's own pull request template (the base commit, read with git).
+/// declared scope (git), the areas that only a linked issue declares (the GitHub API), the sections of the repository's own pull request template (the base commit, read with git)
+/// and the docstring coverage of the changed functions (the diff, from git).
 /// </para>
 /// </summary>
 public static class PrHygieneDryRunCommand
@@ -38,6 +39,9 @@ public static class PrHygieneDryRunCommand
 
     /// <summary>The "Why" of the scope row when the description declares no area, but a linked issue may.</summary>
     public const string ScopeIssueNotRunWhy = "The areas may be declared in a linked issue, which a dry run cannot read because that needs the GitHub API.";
+
+    /// <summary>The "Why" of the docstrings row: the changed functions come from the diff, which needs git.</summary>
+    public const string DocstringsNotRunWhy = "A dry run has no diff, because that needs git, so it could not find the changed functions and their doc comments.";
 
     /// <summary>The sentence added to the description row when the repository's own pull request template was not read.</summary>
     public const string TemplateNotRunWhy = "The sections of the repository's own pull request template were not checked, because that file is read at the base commit with git.";
@@ -198,12 +202,24 @@ public static class PrHygieneDryRunCommand
             }
         }
 
+        MarkDocstringsNotRun(rows, notRun);
+
         // The limits that the check records for the parts above are explained in notRun; any other limit is shown as it is.
         var other = limits.Snapshot()
             .Where(l => l.Area is not (PrHygieneSkill.LinkedIssueLimitArea or PrHygieneSkill.ScopeLimitArea or PrHygieneSkill.DescriptionTemplateLimitArea))
             .Select(l => $"{l.Area}: {l.Detail}")
             .ToList();
         return new DryRunResult(config, gate, findings, new PreMergeCheckList(rows), notRun, other);
+    }
+
+    // The docstring check reads the changed functions from the diff, which a dry run does not have, so its row is not run whatever the check found.
+    private static void MarkDocstringsNotRun(List<PreMergeCheck> rows, List<string> notRun)
+    {
+        var index = rows.FindIndex(r => r.Name == PreMergeChecksBuilder.DocstringsCheck);
+        if (index < 0)
+            return;
+        rows[index] = rows[index] with { Result = PreMergeCheckResult.NotRun, Why = DocstringsNotRunWhy };
+        notRun.Add($"{rows[index].Name}: {DocstringsNotRunWhy}");
     }
 
     private static string ReferenceList(LinkedIssueLookup lookup)
@@ -278,6 +294,7 @@ public static class PrHygieneDryRunCommand
         if (!config.LinkedWorkItem.Enabled) off.Add("prHygiene.linkedWorkItem");
         if (!config.LinkedIssue.Enabled) off.Add("prHygiene.linkedIssue");
         if (!config.Scope.Enabled) off.Add("prHygiene.scope");
+        if (!config.Docstrings.Enabled) off.Add("prHygiene.docstrings");
         return off;
     }
 

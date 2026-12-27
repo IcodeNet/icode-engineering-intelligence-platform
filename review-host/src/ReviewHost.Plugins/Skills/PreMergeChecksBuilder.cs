@@ -1,5 +1,6 @@
 // Pre-merge checks: one row per enabled prHygiene rule for the "Pre-merge checks" block of report.md. Display-only: the rule findings decide the gate.
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using ReviewHost.Contracts;
@@ -24,6 +25,8 @@ public static class PreMergeChecksBuilder
     public const string LinkedIssueStateCheck = "Linked issue state";
     /// <summary>Check name of <c>prHygiene.scope</c>.</summary>
     public const string ScopeCheck = "Changes in scope";
+    /// <summary>Check name of <c>prHygiene.docstrings</c>.</summary>
+    public const string DocstringsCheck = "Docstring coverage";
     /// <summary>The "Why" of the linked issue row when no finding was raised but at least one linked issue could not be read.</summary>
     public const string LinkedIssueUndecidedWhy = "The issue could not be read, so the check did not decide.";
 
@@ -37,6 +40,7 @@ public static class PreMergeChecksBuilder
     /// <paramref name="descriptionTemplateChecked"/> is true when <c>prHygiene.description.template</c> is on and the effective pull request template was found with at least one required section, so the
     /// description row of a passing check says that the required sections were filled in; without a template the row keeps its other reasons.
     /// <paramref name="scopeState"/> is whether the scope check could decide (<see cref="PrScopeCheck.Declare"/>); null counts as <see cref="PrScopeState.Declared"/>.
+    /// <paramref name="docstrings"/> is the docstring coverage the host measured (<see cref="DocstringCoverageCheck.Measure"/>); null makes the docstrings row not run.
     /// </summary>
     public static PreMergeCheckList? Build(
         PrHygieneConfig config,
@@ -48,7 +52,8 @@ public static class PreMergeChecksBuilder
         LinkedIssueLookup? linkedIssues = null,
         bool descriptionTemplateChecked = false,
         PrScopeState? scopeState = null,
-        OverrideEvaluation? overrides = null)
+        OverrideEvaluation? overrides = null,
+        DocstringCoverage? docstrings = null)
     {
         if (!config.AnyEnabled)
             return null;
@@ -65,7 +70,25 @@ public static class PreMergeChecksBuilder
             checks.Add(WithOverride(LinkedIssueRow(notRun, findings, gate, advisoryOnlyPluginNames, linkedIssues), PreMergeCheckCodes.LinkedIssueId, PrHygieneSkill.LinkedIssueRule, findings, overrides));
         if (config.Scope.Enabled)
             checks.Add(WithOverride(ScopeRow(config.Scope, notRun, findings, gate, advisoryOnlyPluginNames, scopeState), PreMergeCheckCodes.ScopeId, PrHygieneSkill.ScopeRule, findings, overrides));
+        if (config.Docstrings.Enabled)
+            checks.Add(DocstringsRow(config.Docstrings, notRun, findings, gate, advisoryOnlyPluginNames, docstrings));
         return new PreMergeCheckList(checks);
+    }
+
+    /// <summary>
+    /// The row of the docstring check. A coverage that was not measured is <see cref="PreMergeCheckResult.NotRun"/>, and no changed function is a pass, each with a
+    /// fixed sentence; otherwise the row follows the finding like every other row, and its sentence gives the counts and the policy minimum. It is never overridden.
+    /// </summary>
+    private static PreMergeCheck DocstringsRow(PrDocstringsRule rule, string? notRun, IReadOnlyList<Finding> findings, GateConfig gate, IReadOnlySet<string>? advisory, DocstringCoverage? coverage)
+    {
+        if (notRun != null)
+            return new PreMergeCheck(DocstringsCheck, PreMergeCheckResult.NotRun, notRun);
+        if (coverage is not { State: not DocstringCoverageState.NotMeasured })
+            return new PreMergeCheck(DocstringsCheck, PreMergeCheckResult.NotRun, DocstringCoverageCheck.NotMeasuredWhy);
+        if (coverage.State == DocstringCoverageState.NoFunctions)
+            return new PreMergeCheck(DocstringsCheck, PreMergeCheckResult.Pass, DocstringCoverageCheck.NoFunctionsWhy);
+        return Check(DocstringsCheck, PrHygieneSkill.DocstringsRule, DocstringCoverageCheck.PassWhy(coverage, rule.MinCoverage), null, findings, gate, advisory,
+            _ => DocstringCoverageCheck.BelowWhy(coverage, rule.MinCoverage));
     }
 
     /// <summary>
@@ -104,7 +127,7 @@ public static class PreMergeChecksBuilder
 
     /// <summary>
     /// The <c>PreMergeChecks</c> object of <c>run-summary.json</c>: every pre-merge check, off ones included, in the order title, description, linked work item,
-    /// linked issue, scope, with the same result and reason as the row of the "Pre-merge checks" block, and <paramref name="checkRunsEnabled"/> (<c>report.checkRuns.enabled</c>).
+    /// linked issue, scope, docstrings, with the same result and reason as the row of the "Pre-merge checks" block, and <paramref name="checkRunsEnabled"/> (<c>report.checkRuns.enabled</c>).
     /// It does not depend on <c>report.preMergeChecks.enabled</c>. The arguments are those of <see cref="Build"/>.
     /// </summary>
     public static PreMergeChecksSummary BuildSummary(
@@ -118,7 +141,8 @@ public static class PreMergeChecksBuilder
         LinkedIssueLookup? linkedIssues = null,
         bool descriptionTemplateChecked = false,
         PrScopeState? scopeState = null,
-        OverrideEvaluation? overrides = null)
+        OverrideEvaluation? overrides = null,
+        DocstringCoverage? docstrings = null)
     {
         var notRun = NotRunReason(prTitle, pluginStatus);
         PreMergeCheckEntry Entry(string id, string title, bool enabled, PrCheckMode mode, string rule, string passWhy)
@@ -145,6 +169,14 @@ public static class PreMergeChecksBuilder
             return new PreMergeCheckEntry(PreMergeCheckCodes.ScopeId, ScopeCheck, PreMergeCheckCodes.Mode(config.Scope.Mode), PreMergeCheckCodes.Result(row.Result), row.Why);
         }
 
+        PreMergeCheckEntry DocstringsEntry()
+        {
+            if (!config.Docstrings.Enabled)
+                return new PreMergeCheckEntry(PreMergeCheckCodes.DocstringsId, DocstringsCheck, PreMergeCheckCodes.ModeOff, PreMergeCheckCodes.ResultOff, PreMergeCheckCodes.OffReason);
+            var row = DocstringsRow(config.Docstrings, notRun, findings, gate, advisoryOnlyPluginNames, docstrings);
+            return new PreMergeCheckEntry(PreMergeCheckCodes.DocstringsId, DocstringsCheck, PreMergeCheckCodes.Mode(config.Docstrings.Mode), PreMergeCheckCodes.Result(row.Result), row.Why);
+        }
+
         return new PreMergeChecksSummary
         {
             CheckRunsEnabled = checkRunsEnabled,
@@ -155,6 +187,7 @@ public static class PreMergeChecksBuilder
                 Entry(PreMergeCheckCodes.LinkedWorkItemId, WorkItemCheck, config.LinkedWorkItem.Enabled, config.LinkedWorkItem.Mode, PrHygieneSkill.WorkItemRule, WorkItemPassWhy),
                 LinkedIssueEntry(),
                 ScopeEntry(),
+                DocstringsEntry(),
             ]
         };
     }
@@ -188,8 +221,14 @@ public static class PreMergeChecksBuilder
         return null;
     }
 
-    private static PreMergeCheck Check(string name, string rule, string passWhy, string? notRun, IReadOnlyList<Finding> findings, GateConfig gate, IReadOnlySet<string>? advisory)
+    /// <summary>
+    /// The row of a check from its findings. <paramref name="reasons"/> words the findings (<see cref="Reasons"/> by default); the words that say whether the
+    /// problem blocks the merge are added after them.
+    /// </summary>
+    private static PreMergeCheck Check(string name, string rule, string passWhy, string? notRun, IReadOnlyList<Finding> findings, GateConfig gate, IReadOnlySet<string>? advisory,
+        Func<IReadOnlyList<Finding>, string>? reasons = null)
     {
+        reasons ??= Reasons;
         if (notRun != null)
             return new PreMergeCheck(name, PreMergeCheckResult.NotRun, notRun);
 
@@ -199,10 +238,10 @@ public static class PreMergeChecksBuilder
 
         var active = own.Where(f => !f.IsSuppressed).ToList();
         if (active.Any(f => GateLogic.Blocks(f, gate, advisory)))
-            return new PreMergeCheck(name, PreMergeCheckResult.Fail, Reasons(active) + ", so it blocks the merge.");
+            return new PreMergeCheck(name, PreMergeCheckResult.Fail, reasons(active) + ", so it blocks the merge.");
         if (active.Count > 0)
-            return new PreMergeCheck(name, PreMergeCheckResult.Warning, Reasons(active) + ", but it does not block the merge.");
-        return new PreMergeCheck(name, PreMergeCheckResult.Warning, Reasons(own) + ", but the finding is suppressed.");
+            return new PreMergeCheck(name, PreMergeCheckResult.Warning, reasons(active) + ", but it does not block the merge.");
+        return new PreMergeCheck(name, PreMergeCheckResult.Warning, reasons(own) + ", but the finding is suppressed.");
     }
 
     /// <summary>The fixed reasons of the findings, joined with "and": one per finding id, the missing required lines counted.</summary>

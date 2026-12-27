@@ -1,0 +1,17 @@
+{
+  "description": "acme-orders-web: the docstring check in error mode with minCoverage 50 on a new Python module: refund_total has a docstring under its decorator, refund_reason has none and notify_customer has only a # comment, so 1 of 3 changed functions (33%) is below 50%. One PrHygiene-DocstringCoverage finding that blocks at any severity names the two functions; the Pre-merge checks row fails (expected_pre_merge_checks.md) and the gate fails.",
+  "skills": [
+    "PrHygiene"
+  ],
+  "changedFiles": [
+    "src/refunds/totals.py"
+  ],
+  "files": {
+    "src/refunds/totals.py": "import functools\n\n\n@functools.cache\ndef refund_total(order):\n    \"\"\"Totals the refundable lines of an order.\"\"\"\n    return sum(line.amount for line in order.lines if line.refundable)\n\n\ndef refund_reason(order):\n    return order.reason or \"not given\"\n\n\ndef notify_customer(order):\n    # Sends the refund e-mail.\n    return order.customer.email\n"
+  },
+  "prTitle": "feat(orders): add the order totals",
+  "prBody": "Adds the order totals for the export.",
+  "unifiedDiff": "diff --git a/src/refunds/totals.py b/src/refunds/totals.py\nnew file mode 100644\n--- /dev/null\n+++ b/src/refunds/totals.py\n@@ -0,0 +1,16 @@\n+import functools\n+\n+\n+@functools.cache\n+def refund_total(order):\n+    \"\"\"Totals the refundable lines of an order.\"\"\"\n+    return sum(line.amount for line in order.lines if line.refundable)\n+\n+\n+def refund_reason(order):\n+    return order.reason or \"not given\"\n+\n+\n+def notify_customer(order):\n+    # Sends the refund e-mail.\n+    return order.customer.email\n",
+  "policyYaml": "gate:\n  failThreshold: Major\n  advisoryOnly: false\nprHygiene:\n  docstrings:\n    mode: error\n    minCoverage: 50\n    severity: Info\n",
+  "expectGatePass": false
+}

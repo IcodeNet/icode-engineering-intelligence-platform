@@ -77,7 +77,14 @@ public sealed class AstMetricsService : IDisposable
     /// <summary>
     /// Parses a single file and returns per-function metrics for all functions in it.
     /// </summary>
-    public IReadOnlyList<FunctionMetrics> ParseFile(string filePath, string content, string languageId)
+    public IReadOnlyList<FunctionMetrics> ParseFile(string filePath, string content, string languageId) =>
+        TryParseFile(filePath, content, languageId) ?? Array.Empty<FunctionMetrics>();
+
+    /// <summary>
+    /// Parses a single file and returns per-function metrics for all functions in it, or null when the file could not be parsed (the parser for the
+    /// language could not be loaded, or it gave no tree), so a caller can tell "no functions" from "not read".
+    /// </summary>
+    internal IReadOnlyList<FunctionMetrics>? TryParseFile(string filePath, string content, string languageId)
     {
         try
         {
@@ -86,14 +93,14 @@ public sealed class AstMetricsService : IDisposable
             using var parser = new Parser(language);
             using var tree = parser.Parse(content);
             if (tree?.RootNode == null)
-                return Array.Empty<FunctionMetrics>();
+                return null;
 
-            var visitor = new ComplexityVisitor(filePath);
+            var visitor = new ComplexityVisitor(filePath, languageId);
             return visitor.Visit(tree.RootNode);
         }
         catch
         {
-            return Array.Empty<FunctionMetrics>();
+            return null;
         }
     }
 

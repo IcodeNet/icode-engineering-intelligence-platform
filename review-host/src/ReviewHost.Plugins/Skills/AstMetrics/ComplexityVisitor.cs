@@ -9,11 +9,14 @@ namespace ReviewHost.Skills.AstMetrics;
 internal sealed class ComplexityVisitor
 {
     private readonly string _filePath;
+    private readonly string? _languageId;
     private readonly List<FunctionMetrics> _results = new();
 
-    public ComplexityVisitor(string filePath)
+    /// <summary>A visitor for the file <paramref name="filePath"/>, written in <paramref name="languageId"/> (a <see cref="LanguageMap"/> id), which decides how a doc comment is read.</summary>
+    public ComplexityVisitor(string filePath, string? languageId = null)
     {
         _filePath = filePath;
+        _languageId = languageId;
     }
 
     public IReadOnlyList<FunctionMetrics> Visit(Node root)
@@ -61,6 +64,8 @@ internal sealed class ComplexityVisitor
             MaxNestingDepth = maxNesting,
             ConditionalCount = conditionals,
             BranchingCount = branching,
+            IsNamedDeclaration = DocCommentReader.IsNamedDeclaration(funcNode),
+            HasDocComment = DocCommentReader.HasDocComment(funcNode, _languageId),
         };
     }
 

@@ -1,0 +1,19 @@
+{
+  "description": "acme-orders-web: the docstring check (prHygiene.docstrings, mode: error) on a new TypeScript module whose exported function and class method each have a /** */ doc comment: 2 of 2 changed functions (100%) meet the minimum of 80%, so the Pre-merge checks row passes (expected_pre_merge_checks.md). The arrow function passed to reduce is not a named function, and the new test file is left out by the default excludePaths, so neither counts. No finding; the Minor gate passes.",
+  "skills": [
+    "PrHygiene"
+  ],
+  "changedFiles": [
+    "src/orders/totals.ts",
+    "src/orders/totals.test.ts"
+  ],
+  "files": {
+    "src/orders/totals.ts": "/** Totals the order lines. */\nexport function totalOrder(lines: number[]): number {\n  return lines.reduce((sum, line) => sum + line, 0);\n}\n\nexport class OrderExporter {\n  /** Writes the orders as CSV. */\n  toCsv(ids: string[]): string {\n    return ids.join(',');\n  }\n}\n",
+    "src/orders/totals.test.ts": "export function checksTheTotal(): void {\n  expect(1).toBe(1);\n}\n"
+  },
+  "prTitle": "feat(orders): add the order totals",
+  "prBody": "Adds the order totals for the export.",
+  "unifiedDiff": "diff --git a/src/orders/totals.ts b/src/orders/totals.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/orders/totals.ts\n@@ -0,0 +1,11 @@\n+/** Totals the order lines. */\n+export function totalOrder(lines: number[]): number {\n+  return lines.reduce((sum, line) => sum + line, 0);\n+}\n+\n+export class OrderExporter {\n+  /** Writes the orders as CSV. */\n+  toCsv(ids: string[]): string {\n+    return ids.join(',');\n+  }\n+}\ndiff --git a/src/orders/totals.test.ts b/src/orders/totals.test.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/orders/totals.test.ts\n@@ -0,0 +1,3 @@\n+export function checksTheTotal(): void {\n+  expect(1).toBe(1);\n+}\n",
+  "policyYaml": "gate:\n  failThreshold: Minor\n  advisoryOnly: false\nprHygiene:\n  docstrings:\n    mode: error\n",
+  "expectGatePass": true
+}
