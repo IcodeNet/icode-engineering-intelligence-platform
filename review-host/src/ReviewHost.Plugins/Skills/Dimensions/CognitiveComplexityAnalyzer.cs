@@ -95,70 +95,74 @@ public sealed class CognitiveComplexityAnalyzer : IDimensionAnalyzer
 
     internal readonly record struct FileCognitiveScore(string File, int Line, int Score);
 
+    /// <summary>
+    /// The cognitive complexity proxy of the added lines and the score of each file, with the first line that scored. A file is keyed by its
+    /// <c>+++</c> header as the diff reader keys it (<see cref="DiffLineWalker"/>).
+    /// </summary>
     internal static (int Total, List<FileCognitiveScore> PerFile) ComputeCognitiveComplexityWithLocations(string? unifiedDiff)
     {
         if (string.IsNullOrEmpty(unifiedDiff))
             return (0, []);
 
-        var total = 0;
-        var nestingLevel = 0;
-        string currentFile = "";
-        int newLineNum = 0;
-        var fileScores = new Dictionary<string, (int Score, int FirstLine)>(StringComparer.OrdinalIgnoreCase);
-
+        var scorer = new CognitiveScorer();
         foreach (var line in unifiedDiff.Split('\n'))
+            scorer.Read(line);
+        return (scorer.Total, scorer.PerFile());
+    }
+
+    /// <summary>Scores a diff one line at a time for <see cref="ComputeCognitiveComplexityWithLocations"/>.</summary>
+    private sealed class CognitiveScorer
+    {
+        private readonly DiffLineWalker _walker = new();
+        private readonly Dictionary<string, (int Score, int FirstLine)> _fileScores = new(StringComparer.Ordinal);
+        private int _nestingLevel;
+
+        public int Total { get; private set; }
+
+        public void Read(string line)
         {
-            if (line.StartsWith("+++ "))
-            {
-                var path = line.Length > 4 ? line[4..].Trim() : "";
-                currentFile = path.StartsWith("a/") || path.StartsWith("b/") ? path[2..] : path;
-                nestingLevel = 0;
-                continue;
-            }
-
-            if (line.StartsWith("@@ "))
-            {
-                var match = Regex.Match(line, @"@@\s+-?\d+,?\d*\s+\+(\d+),?\d*\s+@@");
-                newLineNum = match.Success && int.TryParse(match.Groups[1].Value, out var n) ? n : 1;
-                continue;
-            }
-
-            if (line.StartsWith(' ') || line.StartsWith('+'))
-            {
-                if (line.StartsWith('+') && !line.StartsWith("+++"))
-                {
-                    var code = line[1..].TrimStart();
-                    var lineScore = 0;
-
-                    var branchKeywords = CountMatches(code, @"\bif\b|\belse\s+if\b|\bfor\b|\bforeach\b|\bwhile\b|\bdo\b|\bswitch\b");
-                    if (branchKeywords > 0)
-                        lineScore += branchKeywords * (1 + nestingLevel);
-
-                    lineScore += CountMatches(code, @"&&|\|\|");
-                    total += lineScore;
-
-                    if (lineScore > 0 && !string.IsNullOrEmpty(currentFile))
-                    {
-                        if (fileScores.TryGetValue(currentFile, out var existing))
-                            fileScores[currentFile] = (existing.Score + lineScore, existing.FirstLine);
-                        else
-                            fileScores[currentFile] = (lineScore, newLineNum);
-                    }
-                }
-
-                foreach (var ch in line[1..])
-                {
-                    if (ch == '{') nestingLevel++;
-                    else if (ch == '}') nestingLevel = Math.Max(0, nestingLevel - 1);
-                }
-                newLineNum++;
-            }
+            var kind = _walker.Read(line);
+            if (kind == DiffLineKind.FileHeader)
+                _nestingLevel = 0;
+            else if (kind == DiffLineKind.NewSide)
+                ReadNewSide(line);
         }
 
-        var perFile = fileScores
-            .Select(kv => new FileCognitiveScore(kv.Key, kv.Value.FirstLine, kv.Value.Score))
-            .ToList();
-        return (total, perFile);
+        public List<FileCognitiveScore> PerFile() =>
+            _fileScores.Select(kv => new FileCognitiveScore(kv.Key, kv.Value.FirstLine, kv.Value.Score)).ToList();
+
+        // An added line is scored at the nesting before it; the braces of added and context lines then move the nesting.
+        private void ReadNewSide(string line)
+        {
+            if (_walker.AddedCode(line) is { } code)
+                Score(code.TrimStart());
+            foreach (var ch in line[1..])
+            {
+                if (ch == '{') _nestingLevel++;
+                else if (ch == '}') _nestingLevel = Math.Max(0, _nestingLevel - 1);
+            }
+            _walker.Advance();
+        }
+
+        private void Score(string code)
+        {
+            var lineScore = 0;
+            var branchKeywords = CountMatches(code, @"\bif\b|\belse\s+if\b|\bfor\b|\bforeach\b|\bwhile\b|\bdo\b|\bswitch\b");
+            if (branchKeywords > 0)
+                lineScore += branchKeywords * (1 + _nestingLevel);
+            lineScore += CountMatches(code, @"&&|\|\|");
+            Total += lineScore;
+            if (lineScore > 0 && !string.IsNullOrEmpty(_walker.File))
+                AddToFile(lineScore);
+        }
+
+        private void AddToFile(int lineScore)
+        {
+            var file = _walker.File;
+            _fileScores[file] = _fileScores.TryGetValue(file, out var existing)
+                ? (existing.Score + lineScore, existing.FirstLine)
+                : (lineScore, _walker.Line);
+        }
     }
 
     private static PrRiskConfig LoadConfig(ReviewContext context) =>

@@ -110,73 +110,68 @@ public sealed class NestingDepthAnalyzer : IDimensionAnalyzer
 
     internal readonly record struct FileNestingScore(string File, int Line, int MaxDepth);
 
+    /// <summary>
+    /// The deepest brace nesting reached by the added lines, and each file's deepest nesting with the line that first reached it. A file is keyed by
+    /// its <c>+++</c> header as the diff reader keys it (<see cref="DiffLineWalker"/>).
+    /// </summary>
     internal static (int MaxDepth, List<FileNestingScore> PerFile) ComputeMaxNestingDepthWithLocations(string? unifiedDiff)
     {
         if (string.IsNullOrEmpty(unifiedDiff))
             return (0, []);
 
-        var globalMaxDepth = 0;
-        var currentDepth = 0;
-        string currentFile = "";
-        int newLineNum = 0;
-        var fileData = new Dictionary<string, (int MaxDepth, int Line)>(StringComparer.OrdinalIgnoreCase);
-
+        var reader = new NestingReader();
         foreach (var line in unifiedDiff.Split('\n'))
+            reader.Read(line);
+        return (reader.MaxDepth, reader.PerFile());
+    }
+
+    /// <summary>Follows the brace nesting of a diff one line at a time for <see cref="ComputeMaxNestingDepthWithLocations"/>.</summary>
+    private sealed class NestingReader
+    {
+        private readonly DiffLineWalker _walker = new();
+        private readonly Dictionary<string, (int MaxDepth, int Line)> _fileData = new(StringComparer.Ordinal);
+        private int _currentDepth;
+
+        public int MaxDepth { get; private set; }
+
+        public void Read(string line)
         {
-            if (line.StartsWith("+++ "))
+            var kind = _walker.Read(line);
+            if (kind == DiffLineKind.FileHeader)
+                _currentDepth = 0;
+            else if (kind == DiffLineKind.NewSide)
             {
-                var path = line.Length > 4 ? line[4..].Trim() : "";
-                currentFile = path.StartsWith("a/") || path.StartsWith("b/") ? path[2..] : path;
-                currentDepth = 0;
-                continue;
-            }
-
-            if (line.StartsWith("@@ "))
-            {
-                var match = Regex.Match(line, @"@@\s+-?\d+,?\d*\s+\+(\d+),?\d*\s+@@");
-                newLineNum = match.Success && int.TryParse(match.Groups[1].Value, out var n) ? n : 1;
-                continue;
-            }
-
-            if (line.StartsWith(' ') || line.StartsWith('+'))
-            {
-                if (line.StartsWith('+') && !line.StartsWith("+++"))
-                {
-                    var code = line[1..];
-                    foreach (var ch in code)
-                    {
-                        if (ch == '{')
-                        {
-                            currentDepth++;
-                            if (currentDepth > globalMaxDepth)
-                                globalMaxDepth = currentDepth;
-
-                            if (!string.IsNullOrEmpty(currentFile))
-                            {
-                                if (fileData.TryGetValue(currentFile, out var existing))
-                                {
-                                    if (currentDepth > existing.MaxDepth)
-                                        fileData[currentFile] = (currentDepth, newLineNum);
-                                }
-                                else
-                                {
-                                    fileData[currentFile] = (currentDepth, newLineNum);
-                                }
-                            }
-                        }
-                        else if (ch == '}')
-                        {
-                            currentDepth = Math.Max(0, currentDepth - 1);
-                        }
-                    }
-                }
-                newLineNum++;
+                if (_walker.AddedCode(line) is { } code)
+                    ReadBraces(code);
+                _walker.Advance();
             }
         }
 
-        var perFile = fileData
-            .Select(kv => new FileNestingScore(kv.Key, kv.Value.Line, kv.Value.MaxDepth))
-            .ToList();
-        return (globalMaxDepth, perFile);
+        public List<FileNestingScore> PerFile() =>
+            _fileData.Select(kv => new FileNestingScore(kv.Key, kv.Value.Line, kv.Value.MaxDepth)).ToList();
+
+        // Only added lines move the nesting.
+        private void ReadBraces(string code)
+        {
+            foreach (var ch in code)
+            {
+                if (ch == '{')
+                    Open();
+                else if (ch == '}')
+                    _currentDepth = Math.Max(0, _currentDepth - 1);
+            }
+        }
+
+        private void Open()
+        {
+            _currentDepth++;
+            if (_currentDepth > MaxDepth)
+                MaxDepth = _currentDepth;
+            var file = _walker.File;
+            if (string.IsNullOrEmpty(file))
+                return;
+            if (!_fileData.TryGetValue(file, out var existing) || _currentDepth > existing.MaxDepth)
+                _fileData[file] = (_currentDepth, _walker.Line);
+        }
     }
 }

@@ -648,4 +648,23 @@ public class ChangeCallViewBuilderTests : IDisposable
         Assert.NotNull(diagram);
         Assert.Equal("Uploads -> Path: Combine", Text(diagram));
     }
+
+    // A changed file whose name holds a backslash, src\CheckoutService.cs, is a file of its own on Linux: the readers key it by that name, so the
+    // call view reads that file and finds its changed lines, and the AST metrics find its changed ranges, rather than looking for src/CheckoutService.cs.
+    [Fact]
+    public void ABackslashName_IsLookedUpByItsOwnName()
+    {
+        if (OperatingSystem.IsWindows())
+            return; // A backslash separates folders on Windows; CI runs on Linux.
+        const string name = "src\\CheckoutService.cs";
+        var root = Repo((name, CSharpService));
+        var diff = Diff(name, 9);
+
+        Assert.NotNull(_builder.Build(root, new[] { name }, diff));
+
+        using var metrics = new ReviewHost.Skills.AstMetrics.AstMetricsService();
+        var functions = metrics.AnalyzeChangedFunctions(root, new[] { name }, diff);
+        Assert.NotEmpty(functions);
+        Assert.All(functions, f => Assert.True(f.StartLine <= 9 && f.EndLine >= 9, $"{f.FunctionName} does not hold the changed line"));
+    }
 }

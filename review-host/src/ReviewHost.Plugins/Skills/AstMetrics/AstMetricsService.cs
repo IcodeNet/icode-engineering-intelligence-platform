@@ -37,7 +37,8 @@ public sealed class AstMetricsService : IDisposable
             if (langId == null)
                 continue;
 
-            var normalizedRelative = relativePath.Replace('\\', '/');
+            // The path as git writes it, the key the hunk reader gives: a backslash is part of a name, so src\\x.js is not src/x.js.
+            var normalizedRelative = relativePath;
             var read = SafeFileReader.ReadText(repoRoot, relativePath);
             skips?.Record(read.Status, relativePath);
             if (read.Status != SafeReadStatus.Ok)
