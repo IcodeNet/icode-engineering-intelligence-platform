@@ -75,16 +75,16 @@ public sealed record CustomRule
     public string RuleName => $"Custom-{Id}";
 
     /// <summary>
-    /// True when <paramref name="path"/> (repository-relative, forward slashes) is in the rule's scope. For a name that is not valid UTF-8, an
-    /// <c>include</c> glob applies when it matches either reading of the name and an <c>exclude</c> glob only when it matches both
+    /// True when <paramref name="path"/> (repository-relative, forward slashes) is in the rule's scope. For a name with more than one reading
+    /// (<see cref="GitQuotedPath.Readings"/>), an <c>include</c> glob applies when it matches any reading and an <c>exclude</c> glob only when it matches every one
     /// (<see cref="CustomRuleGlob.MatchesGitPath"/>, <see cref="CustomRuleGlob.MatchesEveryReading"/>), so a rule never skips a file it would check otherwise.
     /// </summary>
     public bool AppliesTo(string path)
     {
-        var shown = GitQuotedPath.DisplayForm(path);
-        if (Include.Count > 0 && !Include.Any(g => CustomRuleGlob.IsMatch(g, path) || CustomRuleGlob.IsMatch(g, shown)))
+        var readings = GitQuotedPath.Readings(path);
+        if (Include.Count > 0 && !Include.Any(g => readings.Any(r => CustomRuleGlob.IsMatch(g, r))))
             return false;
-        return !Exclude.Any(g => CustomRuleGlob.IsMatch(g, path) && CustomRuleGlob.IsMatch(g, shown));
+        return !Exclude.Any(g => readings.All(r => CustomRuleGlob.IsMatch(g, r)));
     }
 }
 
@@ -140,18 +140,19 @@ public static class CustomRuleGlob
     public static bool MatchesGitPath(string glob, string path)
     {
         var regex = RegexFor(glob);
-        return IsMatch(regex, path) || (GitQuotedPath.DisplayForm(path) is var shown && !ReferenceEquals(shown, path) && IsMatch(regex, shown));
+        return GitQuotedPath.Readings(path).Any(reading => IsMatch(regex, reading));
     }
 
     /// <summary>
     /// True when <paramref name="glob"/> matches every reading of <paramref name="path"/> (<see cref="MatchesGitPath"/>): for a name that is not valid
-    /// UTF-8, both the name as written and the form it reads as text. Excludes and suppressions match this way, so a file is never hidden by a glob
-    /// that matches only one reading: such a name is one that a different file could also be read as.
+    /// UTF-8, both the name as written and the form it reads as text, and for a key of a valid name that reads as such a name, also the real name and that
+    /// text form (<see cref="GitQuotedPath.Readings"/>). Excludes and suppressions match this way, so a file is never hidden by a glob that matches only
+    /// one reading: such a name is one that a different file could also be read as.
     /// </summary>
     public static bool MatchesEveryReading(string glob, string path)
     {
         var regex = RegexFor(glob);
-        return IsMatch(regex, path) && (GitQuotedPath.DisplayForm(path) is var shown && (ReferenceEquals(shown, path) || IsMatch(regex, shown)));
+        return GitQuotedPath.Readings(path).All(reading => IsMatch(regex, reading));
     }
 
     private static Regex RegexFor(string glob) => Cache.Count > 256 ? Build(glob, true) : Cache.GetOrAdd(glob, g => Build(g, true));

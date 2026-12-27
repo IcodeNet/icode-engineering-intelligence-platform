@@ -958,4 +958,18 @@ public class SarifIngestSkillTests : IDisposable
     {
         Assert.Equal(key, SarifIngest.PercentEncodedLossyKey(file));
     }
+
+    // A scanner writes the real name of a file named with the quoted text "\377" (here percent-encoded). The location reads that name, and the
+    // result is reported under the file's key /"\377", not under the file whose name holds the byte 0xFF.
+    [Fact]
+    public void AResultOnAFileNamedWithAQuotedText_IsReportedUnderItsOwnKey()
+    {
+        _ws.WriteIngest("secrets.sarif", Sarif(Result("aws-access-key", "error", "%22%5C377%22", 2)));
+        const string literal = "\\\"\\\\377\\\"";
+
+        var findings = Run(SecretsPolicy("lines"), ["/\"\\377\"", "\"\\377\""], QuotedNewFileDiff(literal) + QuotedNewFileDiff("\\377"));
+
+        var finding = Assert.Single(Ingested(findings));
+        Assert.Equal(("/\"\\377\"", (int?)2), (finding.File, finding.Line));
+    }
 }

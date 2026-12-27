@@ -65,13 +65,18 @@ public static partial class SarifIngest
     }
 
     /// <summary>
-    /// For a location that is not a changed file as written but percent-encodes raw bytes of one whose name is not valid UTF-8
-    /// (<see cref="PercentEncodedLossyKey"/>), the form that name reads as text (<see cref="GitQuotedPath.DisplayForm"/>), which the changed set holds and
-    /// which is read as a location written with U+FFFD is; any other location as it is. Only a changed lossy name is matched, so no other file comes in.
+    /// A location in the form the changed set holds it, when the location is not a changed file as written: for one that percent-encodes raw bytes of a
+    /// changed name that is not valid UTF-8 (<see cref="PercentEncodedLossyKey"/>), the form that name reads as text (<see cref="GitQuotedPath.DisplayForm"/>),
+    /// which is read as a location written with U+FFFD is; for the real name of a changed file keyed with a <c>/</c> in front
+    /// (<see cref="GitQuotedPath.KeyOfValidName"/>), that key. Any other location as it is. Only a changed file is matched, so no other file comes in.
     /// </summary>
-    private static string TextFormOfPercentEncodedBytes(string file, HashSet<string> changed)
+    private static string LocationAsChanged(string file, HashSet<string> changed)
     {
-        if (changed.Contains(file) || PercentEncodedLossyKey(file) is not { } key)
+        if (changed.Contains(file))
+            return file;
+        if (changed.Contains("/" + file))
+            return "/" + file;
+        if (PercentEncodedLossyKey(file) is not { } key)
             return file;
         var shown = GitQuotedPath.DisplayForm(key);
         return changed.Contains(shown) ? shown : file;

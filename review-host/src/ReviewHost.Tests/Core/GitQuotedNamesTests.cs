@@ -175,4 +175,33 @@ public class GitQuotedNamesTests
         Assert.Contains("dist/acmeé.js", seen);
         Assert.Equal(Diff("diff --git a/src/keep.ts b/src/keep.ts", "--- a/src/keep.ts", "+++ b/src/keep.ts", "@@ -1 +1 @@", "-a", "+b"), result);
     }
+
+    // A file whose name holds the byte 0xFF, which is not valid UTF-8, is keyed as git quotes it: "\377". A different file whose real name is that
+    // very text, quotes and backslash included, is keyed with a "/" in front, /"\377", which no git path can be, so the two keep their own lines.
+    [Fact]
+    public void ALossyName_AndAFileNamedWithItsQuotedText_KeepTheirOwnKeys()
+    {
+        var diff = string.Join('\n',
+            "diff --git \"a/\\377\" \"b/\\377\"", "new file mode 100644", "--- /dev/null", "+++ \"b/\\377\"", "@@ -0,0 +1 @@", "+lossy line",
+            "diff --git \"a/\\\"\\\\377\\\"\" \"b/\\\"\\\\377\\\"\"", "new file mode 100644", "--- /dev/null", "+++ \"b/\\\"\\\\377\\\"\"", "@@ -0,0 +1 @@", "+literal line") + "\n";
+
+        var added = UnifiedDiffLines.ParseAddedLines(diff);
+
+        Assert.Equal(new[] { "\"\\377\"", "/\"\\377\"" }, added.Order);
+        Assert.Equal(new[] { "lossy line" }, added.ByFile["\"\\377\""].Select(l => l.Text).ToArray());
+        Assert.Equal(new[] { "literal line" }, added.ByFile["/\"\\377\""].Select(l => l.Text).ToArray());
+    }
+
+    // Every header that names the file gives the same key: +++, rename to and diff --git. The file with the byte keeps its key as written.
+    [Fact]
+    public void AFileNamedWithAQuotedText_HasOneKey_InEveryHeader()
+    {
+        const string literal = "/\"\\377\"";
+
+        Assert.Equal(literal, GitQuotedPath.HeaderPath("\"b/\\\"\\\\377\\\"\"", "b/"));
+        Assert.Equal(literal, GitQuotedPath.LinePath("\"\\\"\\\\377\\\"\""));
+        Assert.Equal((literal, literal), GitQuotedPath.GitHeaderPaths("\"a/\\\"\\\\377\\\"\" \"b/\\\"\\\\377\\\"\""));
+        Assert.Equal("\"\\377\"", GitQuotedPath.HeaderPath("\"b/\\377\"", "b/"));
+        Assert.Equal("src/caf\u00e9.cs", GitQuotedPath.HeaderPath("\"b/src/caf\\303\\251.cs\"", "b/"));
+    }
 }
