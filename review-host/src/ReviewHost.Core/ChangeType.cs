@@ -44,9 +44,9 @@ public static class ChangeTypeMarkdown
     public const string StartMarker = "<!-- eip-change-type:start -->";
     public const string EndMarker = "<!-- eip-change-type:end -->";
 
-    /// <summary>The line itself: "Change type: Bug fix · severity of the issue fixed: High".</summary>
+    /// <summary>The line itself: "Change type: Bug fix · severity of the issue fixed: High", in HTML, because GitHub does not render Markdown inside a summary.</summary>
     public static string Line(ChangeTypeSummary change) =>
-        change.Severity == null ? $"**Change type: {change.Type}**" : $"**Change type: {change.Type}** · severity of the issue fixed: {change.Severity}";
+        change.Severity == null ? $"<strong>Change type: {change.Type}</strong>" : $"<strong>Change type: {change.Type}</strong> · severity of the issue fixed: {change.Severity}";
 
     /// <summary>Appends the section between its markers, with a blank line after it, when <paramref name="change"/> is set.</summary>
     public static void AppendSection(List<string> lines, ChangeTypeSummary? change)

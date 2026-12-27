@@ -477,6 +477,16 @@ public sealed record ReportMergeRiskConfig
     public bool Enabled { get; init; } = true;
 }
 
+/// <summary>
+/// The <c>report.changeType</c> key: whether <c>report.md</c>, and so the pull request comment, carries the change type line: the kind of change and, for a
+/// bug fix, the severity of the issue it fixes, from fixed rules. On by default.
+/// </summary>
+public sealed record ReportChangeTypeConfig
+{
+    /// <summary><c>report.changeType.enabled</c>; true when absent.</summary>
+    public bool Enabled { get; init; } = true;
+}
+
 /// <summary>The <c>report.reviewDetails</c> key: whether <c>report.md</c>, and so the pull request comment, ends with the collapsed "Review details" block. On by default.</summary>
 public sealed record ReportReviewDetailsConfig
 {

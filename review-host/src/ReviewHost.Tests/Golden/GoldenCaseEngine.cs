@@ -92,8 +92,23 @@ public static class GoldenCaseEngine
             RelatedPullRequests(input, ctx, policyPath, tempPaths), ReviewDetails(input, ctx, policyPath, gate),
             AgentPrompt(applied, policyPath))
         {
-            PreMergeChecks = PreMergeChecks(input, applied, policyPath, gate, advisoryOnly, skills.Contains("PrHygiene"))
+            PreMergeChecks = PreMergeChecks(input, applied, policyPath, gate, advisoryOnly, skills.Contains("PrHygiene")),
+            ChangeType = ChangeType(input, ctx, policyPath)
         };
+    }
+
+    /// <summary>
+    /// The change type line as <c>report.md</c> carries it (report.changeType.enabled), from the case's title, recorded issues and every changed file
+    /// (paths.exclude not applied), with AI review off, or empty when the policy turns it off. Compared with <c>expected_change_type.md</c> when a case has that file.
+    /// </summary>
+    public static string ChangeType(GoldenCaseInput input, ReviewContext ctx, string policyPath)
+    {
+        if (!PolicyLoader.LoadReportChangeType(policyPath).Enabled)
+            return "";
+        var change = ReviewHost.Skills.ChangeTypeBuilder.Build(input.PrTitle, ctx.LinkedIssues, ctx.AllChangedFiles, aiOn: false);
+        var lines = new List<string>();
+        ChangeTypeMarkdown.AppendSection(lines, change);
+        return string.Join("\n", lines).TrimEnd() + "\n";
     }
 
     /// <summary>The recorded issues of a case as the host's lookup holds them, or null when the case records none.</summary>
@@ -103,7 +118,7 @@ public static class GoldenCaseEngine
         {
             References = input.LinkedIssues
                 .Select(i => new LinkedIssueCheck(i.Reference, true, LinkedIssueStatus.Read,
-                    new LinkedIssueFacts(true, null, false, [], ScopeAreaNames.ExtractIssueSection(i.Body))))
+                    new LinkedIssueFacts(true, null, false, i.Labels, ScopeAreaNames.ExtractIssueSection(i.Body))))
                 .ToList()
         };
 
@@ -396,4 +411,7 @@ public sealed record GoldenRunOutput(IReadOnlyList<Finding> Findings, bool GateP
 {
     /// <summary>The "Pre-merge checks" block of <c>report.md</c> (see <see cref="GoldenCaseEngine.PreMergeChecks"/>).</summary>
     public string PreMergeChecks { get; init; } = "";
+
+    /// <summary>The change type line of <c>report.md</c> (see <see cref="GoldenCaseEngine.ChangeType"/>).</summary>
+    public string ChangeType { get; init; } = "";
 }

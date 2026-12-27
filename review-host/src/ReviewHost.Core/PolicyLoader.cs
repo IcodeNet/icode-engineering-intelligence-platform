@@ -270,6 +270,9 @@ public static class PolicyLoader
         if (GetSection(root, "templates") is { } templatesSection && AsMap(templatesSection, "issueForms") is { } issueFormsMap)
             Check(issueFormsMap, "templates.issueForms.", "enabled", false);
 
+        if (GetSection(root, "report") is { } changeTypeReport && AsMap(changeTypeReport, "changeType") is { } changeTypeMap)
+            Check(changeTypeMap, "report.changeType.", "enabled", true);
+
         if (GetSection(root, "prHygiene") is { } prHygiene)
         {
             foreach (var rule in new[] { "title", "description", "linkedWorkItem", "linkedIssue", "scope" })
@@ -2030,6 +2033,20 @@ public static class PolicyLoader
         if (report == null || AsMap(report, "checkRuns") is not { } checkRuns)
             return new ReportCheckRunsConfig();
         return new ReportCheckRunsConfig { Enabled = GetBool(checkRuns, "enabled", false) };
+    }
+
+    /// <summary>
+    /// Reads <c>report.changeType.enabled</c>: whether <c>report.md</c> carries the change type line. On when the file, section or key is missing; off only
+    /// for a recognised false spelling, so an unrecognised value (which the boolean warnings report) keeps the default.
+    /// </summary>
+    public static ReportChangeTypeConfig LoadReportChangeType(string policyPath)
+    {
+        if (string.IsNullOrEmpty(policyPath) || !File.Exists(policyPath))
+            return new ReportChangeTypeConfig();
+        var report = GetSection(DeserializeRoot(policyPath), "report");
+        if (report == null || AsMap(report, "changeType") is not { } changeType)
+            return new ReportChangeTypeConfig();
+        return new ReportChangeTypeConfig { Enabled = GetBool(changeType, "enabled", true) };
     }
 
     /// <summary>

@@ -30,7 +30,7 @@ public sealed class GoldenCaseInput
     /// <summary>
     /// Optional recorded issues that the pull request closes, as the host would have read them from the GitHub REST API: each has the reference as the
     /// messages show it (<c>#12</c>) and the issue body as recorded. The engine keeps only what the host keeps, the text under the body's <c>### Affected areas</c>
-    /// heading, so the prHygiene scope check reads the same text as in a run. Every recorded issue is open, is not a pull request and has no labels.
+    /// heading, so the prHygiene scope check reads the same text as in a run, and its label names, which the change type reads. Every recorded issue is open and is not a pull request.
     /// </summary>
     public GoldenLinkedIssue[] LinkedIssues { get; set; } = [];
 
@@ -72,7 +72,7 @@ public sealed class GoldenCaseInput
         """;
 }
 
-/// <summary>One recorded issue of a golden case: its reference and its body.</summary>
+/// <summary>One recorded issue of a golden case: its reference, its body and its labels.</summary>
 public sealed class GoldenLinkedIssue
 {
     /// <summary>The reference as the messages show it, for example <c>#12</c>.</summary>
@@ -80,6 +80,9 @@ public sealed class GoldenLinkedIssue
 
     /// <summary>The issue body as GitHub returned it, for example the Markdown that an issue form writes.</summary>
     public string Body { get; set; } = "";
+
+    /// <summary>Optional label names of the issue as GitHub returned them, for example <c>bug</c> or <c>severity: high</c>. Empty by default.</summary>
+    public string[] Labels { get; set; } = [];
 }
 
 /// <summary>One commit of a golden case's synthetic base-branch history.</summary>

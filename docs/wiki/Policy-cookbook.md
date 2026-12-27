@@ -37,6 +37,7 @@ Defaults that matter when you write a section:
 | `report` | `checkRuns.enabled` | Off: `run-summary.json` records `PreMergeChecks.CheckRunsEnabled: false`, and the opt-in `eip-check-runs.yml` makes no check run; see [pre-merge checks](#pre-merge-checks) |
 | `report` | `mergeRisk.enabled` | On: `report.md` and the comment carry the [merge risk](#merge-risk) line, and the workflow outputs `merge-risk` and `merge-risk-sha` are set |
 | `report` | `reviewDetails.enabled` | On: `report.md` and the comment end with the [review details](#review-details) block |
+| `report` | `changeType.enabled` | On: `report.md` and the comment carry the [change type](#change-type) line |
 | `report` | `agentPrompt.enabled` | On: `report.md` and the comment carry the [prompt for AI agents](#prompt-for-ai-agents) block |
 | `report` | `sinceLastReview.enabled` | On: `report.md` and the comment carry the [since last review](#since-last-review) block on pull request runs |
 | `dashboard` | `details` | On: `dashboard-record.json` lists every finding; see [Dashboard record](../dashboard-record.md) |
@@ -1328,6 +1329,29 @@ The override applies only when the run itself checks the comment again: its auth
 | `comments-capped` | The pull request has over 1,000 comments, so no override is applied. |
 | `bad-commit`, `stale-head` | The commit is not 12 to 40 hexadecimal characters, or is not the head any more. |
 | `edited`, `no-confirmation`, `fork`, `cleared` | The comment was edited, was not confirmed, comes from a fork, or was cleared. |
+
+## Change type
+
+The change type names the kind of change in a word or two, and for a bug fix how serious the issue was. `report.md` carries it as a folded line near the top, right after the merge risk line, and the pull request comment carries it with the rest of `report.md`. For example:
+
+> **Change type: Bug fix** · severity of the issue fixed: High
+
+Unfold it to see the signals that gave the type and the AI reading.
+
+- **Signals.** Three fixed rules each may give a type. The title: a conventional-commit prefix (a short word and a colon at the start of the title), such as `fix:`, `feat(api):` or `docs!:`. The linked issues: the labels of the issues that the pull request closes and that the run read, such as `bug`, `enhancement` or `type: documentation`. The files: a change of only documentation, only tests or only CI definitions.
+- **Types.** `Bug fix`, `Feature`, `Performance`, `Refactor`, `Documentation`, `Tests`, `Build or CI`, `Chore`, `Style` and `Revert`.
+- **Not sure.** When no signal gives a type, or two signals give different types, the type is `not sure`, and the folded block says why. EIP never guesses.
+- **Severity of the issue fixed.** For a bug fix only, from the labels of the linked issues: `Critical`, `High`, `Medium` or `Low` from labels such as `severity: high`, `sev1` or `p2`. `not stated` when no label gives a severity, and `not sure` when the labels disagree.
+- **Linked issues.** The labels are read only when the run looks up the linked issues, which it does when the [linked issue state](#linked-issue-state) rule or the [scope check](#changes-in-scope) with linked issues is on. Otherwise the title and the files decide.
+- **AI reading.** The line says "AI reading: not checked". With AI review off it says that AI review is off; with it on, it says that the AI review does not read the change type. An AI reading is planned.
+- **Display only.** The line holds fixed words only, never the title, a label or a file name. It adds no finding and never changes the gate.
+- **Switch.** On by default. `false` leaves the line out. A value that is not a boolean is an Info `EIP-Config` finding and the line stays on.
+
+```yaml
+report:
+  changeType:
+    enabled: false   # default true
+```
 
 ## Merge risk
 

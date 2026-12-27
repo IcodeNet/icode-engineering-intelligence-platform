@@ -131,6 +131,13 @@ public static class GoldenTestRunner
         return File.Exists(path) ? NormaliseSnapshot(File.ReadAllText(path)) : null;
     }
 
+    /// <summary>The expected change type line of a case (<c>expected_change_type.md</c>, line breaks normalised), or null when the case has none.</summary>
+    public static string? LoadExpectedChangeType(string caseName)
+    {
+        var path = Path.Combine(GetGoldenBasePath(), caseName, "expected_change_type.md");
+        return File.Exists(path) ? NormaliseSnapshot(File.ReadAllText(path)) : null;
+    }
+
     /// <summary>The expected agent prompt of a case (<c>expected_agent_prompt.md</c>, line breaks normalised), or null when the case has none.</summary>
     public static string? LoadExpectedAgentPrompt(string caseName)
     {

@@ -31,7 +31,8 @@ public static class ArtifactWriter
         SinceLastReview? sinceLastReview = null,
         string? runUrlPrefix = null,
         MergeRiskSummary? mergeRisk = null,
-        string? commitUrlPrefix = null)
+        string? commitUrlPrefix = null,
+        ChangeTypeSummary? changeType = null)
     {
         Directory.CreateDirectory(outputDir);
 
@@ -44,7 +45,7 @@ public static class ArtifactWriter
         var annotations = AnnotationBudget.Select(findings, minAnnotationSeverity);
 
         WriteFindingsJson(findingsPath, findings, metadata, advisoryOnlyPluginNames);
-        WriteReportMd(reportPath, findings, metadata, limits, annotations, walkthrough, callView, relatedPullRequests, reviewDetails, agentPrompt, sinceLastReview, runUrlPrefix, mergeRisk, commitUrlPrefix);
+        WriteReportMd(reportPath, findings, metadata, limits, annotations, walkthrough, callView, relatedPullRequests, reviewDetails, agentPrompt, sinceLastReview, runUrlPrefix, mergeRisk, commitUrlPrefix, changeType);
         SarifWriter.Write(sarifPath, annotations.Annotated, EipVersion.Current, annotations);
         if (routing != null)
             WriteRoutingJson(Path.Combine(outputDir, "routing.json"), routing);
@@ -151,7 +152,7 @@ public static class ArtifactWriter
         File.WriteAllText(path, root.ToJsonString(options));
     }
 
-    private static void WriteReportMd(string path, IReadOnlyList<Finding> findings, ArtifactMetadata? metadata, IReadOnlyList<AnalysisLimit>? limits, AnnotationSelection annotations, ChangeWalkthrough? walkthrough, CallViewDiagram? callView, RelatedPullRequestList? relatedPullRequests, ReviewDetails? reviewDetails, AgentPromptOptions? agentPrompt, SinceLastReview? sinceLastReview, string? runUrlPrefix, MergeRiskSummary? mergeRisk, string? commitUrlPrefix)
+    private static void WriteReportMd(string path, IReadOnlyList<Finding> findings, ArtifactMetadata? metadata, IReadOnlyList<AnalysisLimit>? limits, AnnotationSelection annotations, ChangeWalkthrough? walkthrough, CallViewDiagram? callView, RelatedPullRequestList? relatedPullRequests, ReviewDetails? reviewDetails, AgentPromptOptions? agentPrompt, SinceLastReview? sinceLastReview, string? runUrlPrefix, MergeRiskSummary? mergeRisk, string? commitUrlPrefix, ChangeTypeSummary? changeType)
     {
         var suppressedCount = findings.Count(f => f.IsSuppressed);
         var activeCount = findings.Count - suppressedCount;
@@ -179,6 +180,10 @@ public static class ArtifactWriter
 
         // The merge risk line (report.mergeRisk.enabled), right after the header and above the pre-merge checks, between markers so that the comment can show it after its header.
         MergeRiskMarkdown.AppendSection(lines, mergeRisk, commitUrlPrefix);
+
+        // The change type line (report.changeType.enabled), folded: the kind of change and, for a bug fix, the severity of the issue fixed. It belongs right
+        // after the security surface block, so it stays one call that moves as a whole.
+        ChangeTypeMarkdown.AppendSection(lines, changeType);
 
         // What changed since the last reviewed commit (report.sinceLastReview.enabled), between markers so that the comment can show it after the header and run link.
         SinceLastReviewMarkdown.AppendSection(lines, sinceLastReview, runUrlPrefix);
