@@ -27,7 +27,7 @@ internal static class Program
         /// <summary>A section snapshot or the findings, gate or suppressed count differ from the expectations.</summary>
         Mismatch,
 
-        /// <summary>The folder has no <c>case.json</c>, or its <c>case.json</c> reads as nothing.</summary>
+        /// <summary>The folder has no <c>case.json</c>, or its <c>case.json</c> has the JSON content <c>null</c>.</summary>
         Skipped,
     }
 
@@ -68,7 +68,7 @@ internal static class Program
         return (casesDir, check);
     }
 
-    /// <summary>Runs every case folder under <paramref name="casesDir"/> in ordinal order and returns the exit code: 0, or 2 when a case differs under <c>--check</c>.</summary>
+    /// <summary>Runs every case folder under <paramref name="casesDir"/> in ordinal order (by character code, so capital letters sort first) and returns the exit code: 0, or 2 when a case differs under <c>--check</c>.</summary>
     private static int RunCases(string casesDir, bool check, List<string> tempPaths)
     {
         var caseDirs = Directory.EnumerateDirectories(casesDir)

@@ -93,7 +93,7 @@ public class BootstrapGoldenTests : IDisposable
     public void Check_WithCasesThatDiffer_PrintsEachInOrdinalOrder_CountsEachCaseOnce_ChangesNoFile_AndExits2()
     {
         var cases = NewCasesFolder();
-        // Ordinal order: upper case sorts before lower case, so Z-ok comes first. A folder without case.json is counted in the total but prints nothing.
+        // Ordinal order (by character code, so capital letters sort first): Z-ok comes before the lower-case folders. A folder without case.json is counted in the total but prints nothing.
         CopyCase(cases, NoFindingsCase, "Z-ok");
         Directory.CreateDirectory(Path.Combine(cases, "B-no-case-file"));
         var invalid = Directory.CreateDirectory(Path.Combine(cases, "c-invalid")).FullName;
