@@ -11,7 +11,8 @@ namespace ReviewHost.Skills.Dimensions;
 /// line, holding only string literals separated by commas, with nothing after it on its line. Any other use of <c>__all__</c> anywhere in the code
 /// (<c>+=</c>, <c>.append(...)</c>, <c>.extend(...)</c>, <c>del __all__</c>, <c>globals()["__all__"]</c>, <c>[...] + other</c>, one inside a block or
 /// after another statement on its line), a bracket that does not balance, two string literals with no comma between them (which Python joins into one
-/// name), a string with an escape, or a triple-quoted string inside the list leaves the list unknown, so the file keeps all its names. Comments, and
+/// name), a leading comma or two commas in a row, a single string in parentheses with no comma, such as <c>('a')</c> (a string, not a tuple), a
+/// string with an escape, or a triple-quoted string inside the list leaves the list unknown, so the file keeps all its names. Comments, and
 /// triple-quoted strings (such as docstrings) outside the list, are ignored.
 /// </summary>
 internal static class PythonAllNames
@@ -29,6 +30,10 @@ internal static class PythonAllNames
 
     // What a string literal of the list stands for while the separators between literals are checked.
     private const char LiteralMark = '\u0001';
+
+    // The literal marks and commas of a valid list or tuple: none, or literals with one comma between each two and an optional trailing comma.
+    private static readonly Regex SeparatedLiterals = new(
+        @"\A(?:\u0001(?:,\u0001)*,?)?\z", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     // One string literal with no prefix and no escape: 'name' or "name".
     private static readonly Regex Literal = new(
@@ -72,7 +77,7 @@ internal static class PythonAllNames
         if (close < 0 || code[close] != (open == '[' ? ']' : ')'))
             return false;
         var body = code[bodyStart..close];
-        if (!IsCommaSeparatedLiterals(body))
+        if (!IsCommaSeparatedLiterals(body, open == '('))
             return false;
         if (!RestOfLineIsEmpty(code, close + 1))
             return false;
@@ -80,12 +85,15 @@ internal static class PythonAllNames
         return true;
     }
 
-    // True when the body holds only string literals, each pair separated by a comma (a trailing comma is allowed). Python joins literals with no
-    // comma between them into one string, so 'create_' 'order' is the one name create_order, and such a list is not read.
-    private static bool IsCommaSeparatedLiterals(string body)
+    // True when the body holds only string literals, one comma between each two and at most one after the last: no leading comma and no two
+    // commas in a row. Python joins literals with no comma between them into one string, so 'create_' 'order' is the one name create_order, and
+    // such a list is not read. In parentheses a literal with no comma after it, such as ('a'), is a string and not a tuple; an empty () is a tuple.
+    private static bool IsCommaSeparatedLiterals(string body, bool parenthesised)
     {
         var tokens = string.Concat(Literal.Replace(body, LiteralMark.ToString()).Where(c => !char.IsWhiteSpace(c)));
-        return tokens.All(c => c == LiteralMark || c == ',') && !tokens.Contains(new string(LiteralMark, 2), StringComparison.Ordinal);
+        if (parenthesised && tokens.Length > 0 && !tokens.Contains(','))
+            return false;
+        return SeparatedLiterals.IsMatch(tokens);
     }
 
     private static bool RestOfLineIsEmpty(string code, int i)
