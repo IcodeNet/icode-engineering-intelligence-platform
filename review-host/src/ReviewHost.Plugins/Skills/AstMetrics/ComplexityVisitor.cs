@@ -105,13 +105,25 @@ internal sealed class ComplexityVisitor
         else if (isFlatCognitive || isElseBranch)
             childNesting = nestingLevel + 1;
 
+        WalkChildren(node, childNesting, ref cyclomatic, ref cognitive, ref maxNesting, ref conditionals, ref branching);
+    }
+
+    /// <summary>
+    /// Walks the named children of <paramref name="node"/>, skipping nested functions, which get no metrics of their own (see issue 449).
+    /// Only the third named child of an <c>if_statement</c> counts as its else branch.
+    /// </summary>
+    private static void WalkChildren(
+        Node node, int childNesting,
+        ref int cyclomatic, ref int cognitive, ref int maxNesting,
+        ref int conditionals, ref int branching)
+    {
         var named = node.NamedChildren;
         for (int i = 0; i < named.Count; i++)
         {
             var child = named[i];
             if (LanguageMap.FunctionNodeTypes.Contains(child.Type))
                 continue;
-            bool childIsElse = (nodeType == "if_statement" && named.Count >= 3 && i == 2);
+            bool childIsElse = (node.Type == "if_statement" && named.Count >= 3 && i == 2);
             WalkComplexity(child, node, childIsElse, childNesting, ref cyclomatic, ref cognitive, ref maxNesting, ref conditionals, ref branching);
         }
     }
