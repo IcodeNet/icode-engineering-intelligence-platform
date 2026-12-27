@@ -61,7 +61,8 @@ public sealed record WalkthroughArea(
 public sealed record ChangeWalkthrough(IReadOnlyList<WalkthroughArea> Areas);
 
 /// <summary>
-/// Writes the "Walkthrough" section of <c>report.md</c>: one Markdown table with a row per area, built from the file list and the diff only.
+/// Writes the "Walkthrough" section of <c>report.md</c>: a lead sentence, a few plain sentences per area, then one Markdown table with a row per area, all
+/// built from the file list and the diff only.
 /// The section sits between <see cref="StartMarker"/> and <see cref="EndMarker"/>, so <c>build-pr-comment.sh</c> can show it after the findings table.
 /// </summary>
 public static class WalkthroughMarkdown
@@ -108,13 +109,14 @@ public static class WalkthroughMarkdown
         if (rows.Count == 0)
             return;
 
+        var modules = rows.Where(a => !a.IsDocsAndConfig).ToList();
+        var shown = modules.Take(MaxRows).Concat(rows.Where(a => a.IsDocsAndConfig)).ToList();
         lines.Add(StartMarker);
         lines.Add("### Walkthrough");
         lines.Add("");
+        AppendProse(lines, rows, shown);
         lines.Add("| Area | Files | Lines | What changed |");
         lines.Add("| --- | --- | --- | --- |");
-        var modules = rows.Where(a => !a.IsDocsAndConfig).ToList();
-        var shown = modules.Take(MaxRows).Concat(rows.Where(a => a.IsDocsAndConfig));
         foreach (var area in shown)
         {
             var files = area.Files.Count.ToString(CultureInfo.InvariantCulture);
@@ -128,6 +130,117 @@ public static class WalkthroughMarkdown
         }
         lines.Add(EndMarker);
         lines.Add("");
+    }
+
+    /// <summary>
+    /// The prose above the table: one lead sentence that counts the areas, then one bullet per shown row with a few plain sentences from
+    /// <see cref="AreaProse"/>, and a blank line. When source files change and no test file does, the lead says so once and the areas do not repeat it.
+    /// </summary>
+    private static void AppendProse(List<string> lines, IReadOnlyList<WalkthroughArea> rows, IReadOnlyList<WalkthroughArea> shown)
+    {
+        var files = rows.SelectMany(a => a.Files).ToList();
+        var noTests = files.Any(f => f.Kind == WalkthroughFileKind.Source) && files.All(f => f.Kind != WalkthroughFileKind.Test);
+        var lead = string.Create(CultureInfo.InvariantCulture, $"The change touches {Counted(rows.Count, "area", "areas")}.");
+        lines.Add(noTests ? lead + " No test file changes." : lead);
+        lines.Add("");
+        foreach (var area in shown)
+            lines.Add($"- {AreaCell(area, escapePipe: false)}: {LowerFirst(AreaProse(area, mentionTestGap: !noTests))}");
+        lines.Add("");
+    }
+
+    /// <summary>
+    /// A few plain sentences about one area, from data only: how many files change and by how many lines, what kind of files they are, the files it adds,
+    /// deletes and skips, a source change with no test change (when <paramref name="mentionTestGap"/>), and the largest file. Every path is a code span, so a
+    /// name from the pull request stays text.
+    /// </summary>
+    public static string AreaProse(WalkthroughArea area, bool mentionTestGap = true)
+    {
+        var sentences = new List<string>();
+        if (area.Files.Count > 0)
+        {
+            sentences.Add(ChangeSentence(area));
+            sentences.Add(KindSentence(area));
+        }
+        AppendFileSentences(sentences, area);
+        if (mentionTestGap && !area.IsDocsAndConfig && area.Files.Any(f => f.Kind == WalkthroughFileKind.Source) && area.Files.All(f => f.Kind != WalkthroughFileKind.Test))
+            sentences.Add("No test file changes in this area.");
+        if (LargestFile(area) is { } largest)
+            sentences.Add($"The largest change is in {PathSpan(Relative(area, largest.Path), escapePipe: false)} ({LinesText(largest.Added, largest.Removed)}).");
+        return sentences.Count == 0 ? "No file changes." : string.Join(" ", sentences);
+    }
+
+    // "3 files change, with 12 lines added and 3 removed."
+    private static string ChangeSentence(WalkthroughArea area)
+    {
+        var verb = area.Files.Count == 1 ? "changes" : "change";
+        var lines = area.Added == 0 && area.Removed == 0
+            ? "with no line added or removed"
+            : string.Create(CultureInfo.InvariantCulture, $"with {Counted(area.Added, "line", "lines")} added and {area.Removed} removed");
+        return $"{Counted(area.Files.Count, "file", "files")} {verb}, {lines}.";
+    }
+
+    // "It is a test file.", "All are source files." or "They are 2 source files and 1 test file."
+    private static string KindSentence(WalkthroughArea area)
+    {
+        var kinds = Enum.GetValues<WalkthroughFileKind>()
+            .Select(kind => (kind, count: area.Files.Count(f => f.Kind == kind)))
+            .Where(x => x.count > 0)
+            .ToList();
+        if (area.Files.Count == 1)
+            return $"It is a {KindNoun(kinds[0].kind, 1)}.";
+        if (kinds.Count == 1)
+            return $"All are {KindNoun(kinds[0].kind, 2)}.";
+        var parts = kinds.Select(x => string.Create(CultureInfo.InvariantCulture, $"{x.count} {KindNoun(x.kind, x.count)}")).ToList();
+        return $"They are {JoinNamed(parts, parts.Count)}.";
+    }
+
+    // The files the area adds, deletes and skips, each as one sentence, by path and at most MaxNamedFiles named.
+    private static void AppendFileSentences(List<string> sentences, WalkthroughArea area)
+    {
+        var added = area.Files.Where(f => f.IsNew).Select(f => f.Path).OrderBy(p => p, StringComparer.Ordinal).ToList();
+        if (added.Count > 0)
+            sentences.Add($"It adds {NameList(area, added, escapePipe: false)}.");
+        if (area.Deleted.Count > 0)
+        {
+            var names = NameList(area, area.Deleted.Select(f => f.Path).OrderBy(p => p, StringComparer.Ordinal).ToList(), escapePipe: false);
+            var removed = area.Deleted.Sum(f => f.Removed);
+            sentences.Add(string.Create(CultureInfo.InvariantCulture, $"It deletes {names}, {Counted(removed, "line", "lines")} in all."));
+        }
+        if (area.SkippedFiles.Count > 0)
+            sentences.Add($"No check reads {SkippedList(area, escapePipe: false)}.");
+    }
+
+    // The file with the most changed lines, when the area has more than one file and that file has a changed line.
+    private static WalkthroughFile? LargestFile(WalkthroughArea area)
+    {
+        if (area.Files.Count < 2)
+            return null;
+        var largest = area.Files
+            .OrderByDescending(f => f.Added + f.Removed)
+            .ThenBy(f => f.Path, StringComparer.Ordinal)
+            .First();
+        return largest.Added + largest.Removed > 0 ? largest : null;
+    }
+
+    // The prose follows a colon, so a sentence that starts with a word ("It deletes", "No file") starts in lower case there.
+    private static string LowerFirst(string text) =>
+        text.Length > 0 && char.IsUpper(text[0]) ? char.ToLowerInvariant(text[0]) + text[1..] : text;
+
+    private static string Counted(int count, string one, string many) =>
+        string.Create(CultureInfo.InvariantCulture, $"{count} {(count == 1 ? one : many)}");
+
+    private static string KindNoun(WalkthroughFileKind kind, int count)
+    {
+        var noun = kind switch
+        {
+            WalkthroughFileKind.Source => "source file",
+            WalkthroughFileKind.Test => "test file",
+            WalkthroughFileKind.Config => "config file",
+            WalkthroughFileKind.Docs => "documentation file",
+            WalkthroughFileKind.Generated => "generated file",
+            _ => "binary file"
+        };
+        return count == 1 ? noun : noun + "s";
     }
 
     /// <summary>The "What changed" text of a row: the counts by kind, the added, deleted and skipped files and the largest file, from data only.</summary>
@@ -154,15 +267,8 @@ public static class WalkthroughMarkdown
         if (area.SkippedFiles.Count > 0)
             parts.Add("skips " + SkippedList(area));
 
-        if (area.Files.Count > 1)
-        {
-            var largest = area.Files
-                .OrderByDescending(f => f.Added + f.Removed)
-                .ThenBy(f => f.Path, StringComparer.Ordinal)
-                .First();
-            if (largest.Added + largest.Removed > 0)
-                parts.Add($"largest {PathSpan(Relative(area, largest.Path))} ({LinesText(largest.Added, largest.Removed)})");
-        }
+        if (LargestFile(area) is { } largest)
+            parts.Add($"largest {PathSpan(Relative(area, largest.Path))} ({LinesText(largest.Added, largest.Removed)})");
         return parts.Count == 0 ? "—" : string.Join("; ", parts);
     }
 
@@ -208,11 +314,11 @@ public static class WalkthroughMarkdown
         return "`" + (escapePipe ? flat.Replace("|", "\\|", StringComparison.Ordinal) : flat) + "`";
     }
 
-    private static string AreaCell(WalkthroughArea area)
+    private static string AreaCell(WalkthroughArea area, bool escapePipe = true)
     {
         if (area.IsDocsAndConfig)
             return DocsAndConfigName;
-        return area.Name == "." ? "Repository root" : PathSpan(area.Name);
+        return area.Name == "." ? "Repository root" : PathSpan(area.Name, escapePipe: escapePipe);
     }
 
     private static string KindWord(WalkthroughFileKind kind, int count) => kind switch
@@ -225,8 +331,8 @@ public static class WalkthroughMarkdown
         _ => "binary"
     };
 
-    private static string NameList(WalkthroughArea area, IReadOnlyList<string> paths) =>
-        JoinNamed(paths.Take(MaxNamedFiles).Select(p => PathSpan(Relative(area, p))).ToList(), paths.Count);
+    private static string NameList(WalkthroughArea area, IReadOnlyList<string> paths, bool escapePipe = true) =>
+        JoinNamed(paths.Take(MaxNamedFiles).Select(p => PathSpan(Relative(area, p), escapePipe: escapePipe)).ToList(), paths.Count);
 
     // "a, b and c", or "a, b, c and 2 more" when total is more than the named items.
     private static string JoinNamed(IReadOnlyList<string> named, int total)
@@ -238,10 +344,10 @@ public static class WalkthroughMarkdown
     }
 
     // `a.png` (binary), `b.json` (over the size limit) and 1 more: by path, at most MaxNamedFiles named.
-    private static string SkippedList(WalkthroughArea area)
+    private static string SkippedList(WalkthroughArea area, bool escapePipe = true)
     {
         var sorted = area.SkippedFiles.OrderBy(f => f.Path, StringComparer.Ordinal).ToList();
-        return JoinNamed(sorted.Take(MaxNamedFiles).Select(f => $"{PathSpan(Relative(area, f.Path))} ({SkipWord(f.Reason)})").ToList(), sorted.Count);
+        return JoinNamed(sorted.Take(MaxNamedFiles).Select(f => $"{PathSpan(Relative(area, f.Path), escapePipe: escapePipe)} ({SkipWord(f.Reason)})").ToList(), sorted.Count);
     }
 
     private static string SkipWord(ReviewSkipReason reason) =>
