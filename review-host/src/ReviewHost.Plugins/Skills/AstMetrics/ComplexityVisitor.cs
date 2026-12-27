@@ -109,8 +109,8 @@ internal sealed class ComplexityVisitor
     }
 
     /// <summary>
-    /// Walks the named children of <paramref name="node"/>, skipping nested functions (they get their own metrics).
-    /// The third named child of an <c>if_statement</c> is its else branch.
+    /// Walks the named children of <paramref name="node"/>, skipping nested functions, which get no metrics of their own (see issue 449).
+    /// Only the third named child of an <c>if_statement</c> counts as its else branch.
     /// </summary>
     private static void WalkChildren(
         Node node, int childNesting,

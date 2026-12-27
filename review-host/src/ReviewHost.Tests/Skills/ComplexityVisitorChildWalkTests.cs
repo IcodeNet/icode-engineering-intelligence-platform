@@ -4,7 +4,7 @@ namespace ReviewHost.Tests.Skills;
 
 /// <summary>
 /// Pins how <see cref="ComplexityVisitor"/> walks the children of a node: nested functions are skipped,
-/// the third child of an <c>if_statement</c> is treated as its else branch, and each child knows its parent,
+/// only the third named child of an <c>if_statement</c> is treated as its else branch, and each child knows its parent,
 /// so a chain of logical operators is counted once.
 /// </summary>
 public class ComplexityVisitorChildWalkTests : IDisposable
@@ -77,5 +77,27 @@ public class ComplexityVisitorChildWalkTests : IDisposable
         Assert.Equal(4, metrics.CyclomaticComplexity);
         Assert.Equal(2, metrics.CognitiveComplexity);
         Assert.Equal(3, metrics.ConditionalCount);
+    }
+
+    [Fact]
+    public void InAPythonIfWithElifAndElse_OnlyTheThirdChildCountsAsTheElseBranch()
+    {
+        // A Python if_statement with elif and else has four named children: condition, body, elif_clause, else_clause.
+        var code = """
+            def bar(x):
+                if x > 0:
+                    return 1
+                elif x < 0:
+                    return 2
+                else:
+                    return 3
+            """;
+        var metrics = Assert.Single(_service.ParseFile("src/foo.py", code, "python"));
+
+        Assert.Equal("bar", metrics.FunctionName);
+        // if +1; elif_clause (third child, so the else branch) +1 for nesting, +1 for its depth and +1 as the else
+        // branch; else_clause +1 as a flat else. Counting the fourth child as an else branch too would add 1 more.
+        Assert.Equal(5, metrics.CognitiveComplexity);
+        Assert.Equal(2, metrics.MaxNestingDepth);
     }
 }
