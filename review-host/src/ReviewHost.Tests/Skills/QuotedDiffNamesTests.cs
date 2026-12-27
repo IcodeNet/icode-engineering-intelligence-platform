@@ -38,4 +38,72 @@ public class QuotedDiffNamesTests
         Assert.False(ReviewHost.Skills.AiInventory.AiInventoryPatterns.ReadsModelNames("\"bad\\377/package-lock.json\""));
         Assert.Equal("x\uFFFD/.cursor", AiInventorySkill.AssistantLocation("\"x\\377/.cursor/mcp.json\""));
     }
+
+    // A new file whose name git writes in quotes, with one added line that branches and opens a brace. Each reader keys it by the decoded name.
+    private static string Scored(string quoted) => string.Join('\n',
+        $"diff --git \"a/{quoted}\" \"b/{quoted}\"", "new file mode 100644", "--- /dev/null", $"+++ \"b/{quoted}\"", "@@ -0,0 +1,2 @@",
+        "+if (a && b) {", "+}") + "\n";
+
+    public static TheoryData<string, string> QuotedNames => new()
+    {
+        // é as the octal UTF-8 bytes \303\251: decoded.
+        { "src/acme/Caf\\303\\251.cs", Name },
+        // The byte 0xFF, which is not valid UTF-8 (the usual way of writing text as bytes): kept as git wrote it, quotes and escapes included.
+        { "src/acme/bad\\377.cs", "\"src/acme/bad\\377.cs\"" },
+    };
+
+    [Theory]
+    [MemberData(nameof(QuotedNames))]
+    public void AstMetricsHunks_KeyAQuotedName_AsTheDiffReaderDoes(string quoted, string key)
+    {
+        Assert.Equal(new[] { key }, ReviewHost.Skills.AstMetrics.DiffHunkParser.Parse(Scored(quoted)).Keys);
+    }
+
+    [Theory]
+    [MemberData(nameof(QuotedNames))]
+    public void CognitiveComplexity_KeysAQuotedName_AsTheDiffReaderDoes(string quoted, string key)
+    {
+        var (_, perFile) = ReviewHost.Skills.Dimensions.CognitiveComplexityAnalyzer.ComputeCognitiveComplexityWithLocations(Scored(quoted));
+        Assert.Equal(key, Assert.Single(perFile).File);
+    }
+
+    [Theory]
+    [MemberData(nameof(QuotedNames))]
+    public void NestingDepth_KeysAQuotedName_AsTheDiffReaderDoes(string quoted, string key)
+    {
+        var (_, perFile) = ReviewHost.Skills.Dimensions.NestingDepthAnalyzer.ComputeMaxNestingDepthWithLocations(Scored(quoted));
+        Assert.Equal(key, Assert.Single(perFile).File);
+    }
+
+    [Theory]
+    [MemberData(nameof(QuotedNames))]
+    public void ComponentComplexity_KeysAQuotedName_AsTheDiffReaderDoes(string quoted, string key)
+    {
+        var (_, _, _, contributions) = ReviewHost.Skills.Dimensions.ComponentComplexityAnalyzer.AnalyzeDiffComplexitySignalsWithLocations(Scored(quoted));
+        Assert.Equal(key, Assert.Single(contributions).File);
+    }
+
+    [Theory]
+    [MemberData(nameof(QuotedNames))]
+    public void CallViewChangedLines_KeyAQuotedName_AsTheDiffReaderDoes(string quoted, string key)
+    {
+        var lines = ReviewHost.Skills.CallGraph.ChangeCallViewBuilder.ChangedLines(Scored(quoted));
+        Assert.Equal(new[] { 1, 2 }, lines[key].Order());
+        Assert.Single(lines);
+    }
+
+    // A name with a space at the end, which git ends with a tab, keeps its space in every reader, as in the changed-file list.
+    [Fact]
+    public void ATrailingSpace_StaysPartOfTheName_InEveryReader()
+    {
+        const string name = "src/acme trail ";
+        var diff = string.Join('\n', $"diff --git a/{name} b/{name}", "new file mode 100644", "--- /dev/null", $"+++ b/{name}\t", "@@ -0,0 +1,2 @@",
+            "+if (a && b) {", "+}") + "\n";
+
+        Assert.Equal(new[] { name }, ReviewHost.Skills.AstMetrics.DiffHunkParser.Parse(diff).Keys);
+        Assert.Equal(name, Assert.Single(ReviewHost.Skills.Dimensions.CognitiveComplexityAnalyzer.ComputeCognitiveComplexityWithLocations(diff).PerFile).File);
+        Assert.Equal(name, Assert.Single(ReviewHost.Skills.Dimensions.NestingDepthAnalyzer.ComputeMaxNestingDepthWithLocations(diff).PerFile).File);
+        Assert.Equal(name, Assert.Single(ReviewHost.Skills.Dimensions.ComponentComplexityAnalyzer.AnalyzeDiffComplexitySignalsWithLocations(diff).Contributions).File);
+        Assert.Equal(new[] { name }, ReviewHost.Skills.CallGraph.ChangeCallViewBuilder.ChangedLines(diff).Keys);
+    }
 }

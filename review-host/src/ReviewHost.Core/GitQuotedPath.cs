@@ -230,6 +230,14 @@ public static class GitQuotedPath
     }
 
     /// <summary>
+    /// The new path of a <c>+++</c> header, given the text after <c>"+++ "</c>, keyed as <see cref="UnifiedDiffLines"/> keys it: read by
+    /// <see cref="HeaderPath"/> (a quoted name decoded, or kept as written when it is not valid UTF-8; an unquoted name up to a tab), without its
+    /// <c>b/</c> prefix and a leading <c>./</c> (<see cref="Normalise"/>). Null for <c>/dev/null</c> or an empty header.
+    /// </summary>
+    public static string? NewHeaderPath(string header) =>
+        HeaderPath(header, "b/") is { } path && Normalise(path) is { Length: > 0 } normalised ? normalised : null;
+
+    /// <summary>
     /// The path of a <c>rename from</c>, <c>rename to</c>, <c>copy from</c> or <c>copy to</c> line, given the text after the keyword: decoded when quoted,
     /// otherwise as written (a trailing space is part of the name); a trailing carriage return goes. Null when empty.
     /// </summary>

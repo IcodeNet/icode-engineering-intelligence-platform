@@ -11,7 +11,9 @@ internal static class DiffHunkParser
     public readonly record struct ChangedRange(int StartLine, int EndLine);
 
     /// <summary>
-    /// Returns a map of file path to list of changed line ranges (in the new file).
+    /// Returns a map of file path to list of changed line ranges (in the new file). A file is keyed by its <c>+++</c> header as
+    /// <see cref="ReviewHost.Core.UnifiedDiffLines"/> keys it (<see cref="ReviewHost.Core.GitQuotedPath.NewHeaderPath"/>), so a name that git writes
+    /// in quotes is decoded, and one that is not valid UTF-8 keeps the quoted text as its key.
     /// </summary>
     public static Dictionary<string, List<ChangedRange>> Parse(string? unifiedDiff)
     {
@@ -19,43 +21,36 @@ internal static class DiffHunkParser
         if (string.IsNullOrEmpty(unifiedDiff))
             return result;
 
-        string currentFile = "";
-        int newLineNum = 0;
-        int hunkEndLine = 0;
-
+        var currentFile = "";
         foreach (var line in unifiedDiff.Split('\n'))
         {
+            // The comparisons are the culture-aware ones the parser has always used, so every line is sorted as before.
             if (line.StartsWith("+++ "))
-            {
-                var path = line.Length > 4 ? line[4..].Trim() : "";
-                currentFile = path.StartsWith("b/") ? path[2..] : path;
-                continue;
-            }
-
-            if (line.StartsWith("@@ "))
-            {
-                var match = Regex.Match(line, @"@@\s+-?\d+,?\d*\s+\+(\d+),?(\d*)\s+@@");
-                if (match.Success && int.TryParse(match.Groups[1].Value, out var start))
-                {
-                    newLineNum = start;
-                    var count = match.Groups[2].Success && int.TryParse(match.Groups[2].Value, out var c) ? c : 1;
-                    hunkEndLine = start + count - 1;
-
-                    if (!string.IsNullOrEmpty(currentFile) && !currentFile.Contains("/dev/null"))
-                    {
-                        if (!result.ContainsKey(currentFile))
-                            result[currentFile] = new List<ChangedRange>();
-                        result[currentFile].Add(new ChangedRange(start, hunkEndLine));
-                    }
-                }
-                continue;
-            }
-
-            if (line.StartsWith(' ') || line.StartsWith('+'))
-                newLineNum++;
+                currentFile = ReviewHost.Core.GitQuotedPath.NewHeaderPath(line[4..]) ?? "";
+            else if (line.StartsWith("@@ "))
+                AddHunk(result, currentFile, line);
         }
-
         return result;
+    }
+
+    private static readonly Regex HunkHeader = new(@"@@\s+-?\d+,?\d*\s+\+(\d+),?(\d*)\s+@@", RegexOptions.CultureInvariant);
+
+    // Adds the new-file range of a hunk header to its file. A header that does not read gives nothing; a missing count is 1. A path that holds
+    // "/dev/null" is left out, as before.
+    private static void AddHunk(Dictionary<string, List<ChangedRange>> result, string currentFile, string line)
+    {
+        var match = HunkHeader.Match(line);
+        if (!match.Success || !int.TryParse(match.Groups[1].Value, out var start))
+            return;
+        var count = int.TryParse(match.Groups[2].Value, out var c) ? c : 1;
+        if (string.IsNullOrEmpty(currentFile) || currentFile.Contains("/dev/null"))
+            return;
+        if (!result.TryGetValue(currentFile, out var ranges))
+        {
+            ranges = [];
+            result[currentFile] = ranges;
+        }
+        ranges.Add(new ChangedRange(start, start + count - 1));
     }
 
     /// <summary>

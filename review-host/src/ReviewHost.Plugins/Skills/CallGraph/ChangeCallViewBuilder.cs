@@ -214,51 +214,64 @@ public sealed class ChangeCallViewBuilder : IDisposable
 
     /// <summary>
     /// The changed lines of each file, as new-file line numbers: every added line, and for a removed line the new-file line where it was.
-    /// Context lines are not changes. A file the diff names with no hunk has no entry.
+    /// Context lines are not changes. A file the diff names with no hunk has no entry. A file is keyed by its <c>+++</c> header as the diff reader
+    /// keys it (<see cref="GitQuotedPath.NewHeaderPath"/>): a name git writes in quotes is decoded, and one that is not valid UTF-8 keeps the quoted text.
     /// </summary>
     internal static Dictionary<string, HashSet<int>> ChangedLines(string? unifiedDiff)
     {
-        var result = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
-        if (string.IsNullOrEmpty(unifiedDiff))
-            return result;
-        string? file = null;
-        var newLine = 0;
-        var inHunk = false;
-        foreach (var raw in unifiedDiff.Split('\n'))
+        var reader = new ChangedLineReader();
+        if (!string.IsNullOrEmpty(unifiedDiff))
         {
-            var line = raw.TrimEnd('\r');
+            foreach (var raw in unifiedDiff.Split('\n'))
+                reader.Read(raw.TrimEnd('\r'));
+        }
+        return reader.Result;
+    }
+
+    /// <summary>Reads a diff one line at a time for <see cref="ChangedLines"/>.</summary>
+    private sealed class ChangedLineReader
+    {
+        private string? _file;
+        private int _newLine;
+        private bool _inHunk;
+
+        public Dictionary<string, HashSet<int>> Result { get; } = new(StringComparer.Ordinal);
+
+        public void Read(string line)
+        {
             if (line.StartsWith("diff --git ", StringComparison.Ordinal))
             {
-                file = null;
-                inHunk = false;
-                continue;
+                _file = null;
+                _inHunk = false;
             }
-            if (!inHunk && line.StartsWith("+++ ", StringComparison.Ordinal))
-            {
-                var path = line[4..].Trim();
-                file = path == "/dev/null" ? null : path.StartsWith("b/", StringComparison.Ordinal) ? path[2..] : path;
-                continue;
-            }
-            if (line.StartsWith("@@ ", StringComparison.Ordinal))
-            {
-                var plus = line.IndexOf(" +", StringComparison.Ordinal);
-                var end = plus < 0 ? -1 : line.IndexOfAny(new[] { ',', ' ' }, plus + 2);
-                inHunk = plus >= 0 && end > plus && int.TryParse(line[(plus + 2)..end], out newLine);
-                continue;
-            }
-            if (!inHunk || file == null)
-                continue;
+            else if (!_inHunk && line.StartsWith("+++ ", StringComparison.Ordinal))
+                _file = GitQuotedPath.NewHeaderPath(line[4..]);
+            else if (line.StartsWith("@@ ", StringComparison.Ordinal))
+                StartHunk(line);
+            else if (_inHunk && _file != null)
+                ReadHunkLine(line, _file);
+        }
+
+        // The new-file start of a hunk header; a header that does not read ends the hunk.
+        private void StartHunk(string line)
+        {
+            var plus = line.IndexOf(" +", StringComparison.Ordinal);
+            var end = plus < 0 ? -1 : line.IndexOfAny(new[] { ',', ' ' }, plus + 2);
+            _inHunk = plus >= 0 && end > plus && int.TryParse(line[(plus + 2)..end], out _newLine);
+        }
+
+        private void ReadHunkLine(string line, string file)
+        {
             if (line.StartsWith('+'))
             {
-                Add(result, file, newLine);
-                newLine++;
+                Add(Result, file, _newLine);
+                _newLine++;
             }
             else if (line.StartsWith('-'))
-                Add(result, file, newLine);
+                Add(Result, file, _newLine);
             else if (line.StartsWith(' ') || line.Length == 0)
-                newLine++;
+                _newLine++;
         }
-        return result;
     }
 
     private static void Add(Dictionary<string, HashSet<int>> result, string file, int line)
