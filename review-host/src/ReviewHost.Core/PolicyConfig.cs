@@ -222,7 +222,7 @@ public sealed record PrRiskConfig
     public int WarnIfFunctionCognitiveOver { get; init; } = 15;
     /// <summary>A function's own count of decision points and logical operators above this value is a finding.</summary>
     public int WarnIfFunctionConditionalOver { get; init; } = 15;
-    /// <summary>A function's own count of return, throw, break and continue statements above this value is a finding.</summary>
+    /// <summary>A function's own count of return, throw, break and continue statements (and yield in C# and Java) above this value is a finding.</summary>
     public int WarnIfFunctionBranchingOver { get; init; } = 15;
     public int WarnIfDataApiDependencyFilesOver { get; init; } = 3;
     public int WarnIfRiskScoreOver { get; init; } = 70;
