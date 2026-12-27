@@ -224,6 +224,93 @@ public class ChangedLinesBlamerTests : IDisposable
     }
 
     [Fact]
+    public void AFileWithOnlyAddedLines_IsNeverBlamed_SoTheWholeFileIsNotRead()
+    {
+        var appendOnly = string.Join("\n",
+            "diff --git a/src/orders/a.ts b/src/orders/a.ts", "--- a/src/orders/a.ts", "+++ b/src/orders/a.ts", "@@ -1,2 +1,3 @@", " a1", " a2", "+a3") + "\n";
+        var git = new FakeGit();
+
+        new ChangedLinesBlamer(git).Blame("/repo", Sha, appendOnly + Removing("src/orders/b.ts", 3, 2), Files("src/orders/a.ts", "src/orders/b.ts"), 50, new AnalysisLimits());
+
+        var call = Assert.Single(git.Calls);
+        Assert.Equal("src/orders/b.ts", call[^1]);
+        Assert.Contains("-L", call);
+
+        var onlyAdded = new FakeGit();
+        Assert.Null(new ChangedLinesBlamer(onlyAdded).Blame("/repo", Sha, appendOnly, Files("src/orders/a.ts"), 50, new AnalysisLimits()));
+        Assert.Empty(onlyAdded.Calls);
+    }
+
+    [Fact]
+    public void AFileWithOnlyAddedLines_BeforeTheLineCap_DoesNotTakeAPlaceInIt()
+    {
+        var appendOnly = string.Join("\n",
+            "diff --git a/src/orders/a.ts b/src/orders/a.ts", "--- a/src/orders/a.ts", "+++ b/src/orders/a.ts", "@@ -1 +1,2 @@", " a1", "+a2") + "\n";
+        var git = new FakeGit();
+
+        new ChangedLinesBlamer(git, maxLines: 1).Blame("/repo", Sha, appendOnly + Removing("src/orders/b.ts", 3, 2, 3), Files("src/orders/a.ts", "src/orders/b.ts"), 50, new AnalysisLimits());
+
+        var call = Assert.Single(git.Calls);
+        Assert.Equal(new[] { "-L", "2,2" }, call.SkipWhile(a => a != "-L").Take(2));
+        Assert.Equal("src/orders/b.ts", call[^1]);
+    }
+
+    [Fact]
+    public void AChangedFileNamedWithABackslash_IsBlamedUnderItsGitName()
+    {
+        var git = new FakeGit();
+        const string name = "src\\orders\\x.ts";
+
+        new RelatedPullRequestsFinder(git).Find("/repo", Sha, [name], 50, Repo, Now, new AnalysisLimits(), new ChangedLinesInput(Removing(name, 3, 2), Sha));
+
+        var call = Assert.Single(git.Calls, c => c.Contains("blame"));
+        Assert.Equal(name, call[^1]);
+    }
+
+    [Fact]
+    public void AValidQuotedName_IsBlamed_AndANameThatIsNotUtf8_IsNot()
+    {
+        var odd = string.Join("\n",
+            "diff --git \"a/\\\"odd.ts\" \"b/\\\"odd.ts\"", "--- \"a/\\\"odd.ts\"", "+++ \"b/\\\"odd.ts\"", "@@ -1 +1 @@", "-x", "+y") + "\n";
+        var removed = Assert.Single(ChangedLinesBlamer.Parse(odd, Files("\"odd.ts")));
+        Assert.Equal("\"odd.ts", removed.OldPath);
+        Assert.Equal(new[] { 1 }, removed.Lines);
+
+        var lossy = string.Join("\n",
+            "diff --git \"a/src/\\377.ts\" \"b/src/\\377.ts\"", "--- \"a/src/\\377.ts\"", "+++ \"b/src/\\377.ts\"", "@@ -1 +1 @@", "-x", "+y") + "\n";
+        var key = GitQuotedPath.NewHeaderPath("\"b/src/\\377.ts\"")!;
+        Assert.Empty(ChangedLinesBlamer.Parse(lossy, Files(key)));
+    }
+
+    [Fact]
+    public void AFailedLog_AfterABlameThatWorked_KeepsTheBlamedList_AndNamesOnlyTheFilesList()
+    {
+        var sha = new string('c', 40);
+        var git = new FakeGit
+        {
+            BlameResult = new GitRunResult(0, $"{sha} 2 2 1\nsummary Fix rounding (#11)\nfilename {File}\n\tx\n"),
+            LogResult = new GitRunResult(128, ""),
+        };
+        var limits = new AnalysisLimits();
+
+        var related = new RelatedPullRequestsFinder(git).Find("/repo", Sha, [File], 50, Repo, Now, limits, new ChangedLinesInput(Removing(File, 3, 2), Sha));
+
+        Assert.Equal(new[] { 11 }, related!.Blame!.Items.Select(b => b.Number));
+        Assert.Empty(related.Items);
+        var limit = Assert.Single(limits.Snapshot());
+        Assert.Equal(AnalysisLimitKinds.Skip, limit.Kind);
+        Assert.Contains("touched the same files or modules are not listed", limit.Detail, StringComparison.Ordinal);
+
+        var slowGit = new FakeGit { BlameResult = git.BlameResult, LogResult = new GitRunResult(-1, "", TimedOut: true) };
+        var slow = new AnalysisLimits();
+        var timedOut = new RelatedPullRequestsFinder(slowGit).Find("/repo", Sha, [File], 50, Repo, Now, slow, new ChangedLinesInput(Removing(File, 3, 2), Sha));
+        Assert.Equal(new[] { 11 }, timedOut!.Blame!.Items.Select(b => b.Number));
+        var timeout = Assert.Single(slow.Snapshot());
+        Assert.Equal(AnalysisLimitKinds.Timeout, timeout.Kind);
+        Assert.Contains("touched the same files or modules are not listed", timeout.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Ranges_MergeConsecutiveLines()
     {
         Assert.Equal(new[] { (1, 3), (5, 5), (9, 10) }, ChangedLinesBlamer.Ranges([3, 1, 2, 5, 10, 9, 2, 0]));
@@ -237,6 +324,8 @@ public class ChangedLinesBlamerTests : IDisposable
 
         public GitRunResult? BlameResult { get; init; }
 
+        public GitRunResult? LogResult { get; init; }
+
         public GitRunResult Run(string workingDirectory, IReadOnlyList<string> arguments, TimeSpan timeout)
         {
             Calls.Add(arguments.ToArray());
@@ -244,7 +333,7 @@ public class ChangedLinesBlamerTests : IDisposable
                 return new GitRunResult(0, Shallow ? "true\n" : "false\n");
             if (arguments.Contains("blame"))
                 return BlameResult ?? new GitRunResult(0, "");
-            return new GitRunResult(0, "");
+            return LogResult ?? new GitRunResult(0, "");
         }
     }
 }

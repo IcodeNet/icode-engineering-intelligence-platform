@@ -90,7 +90,12 @@ public sealed class RelatedPullRequestsFinder
         if (!HistoryReadable(repoRoot, limits))
             return null;
 
-        var blame = BlameChangedLines(repoRoot, commit, changedLines, files, thisPullRequest, limits);
+        // The blamer matches the names as the diff writes them, so it gets the changed files as git names them (a backslash kept), classified by
+        // their normalised form.
+        var blameFiles = changedFiles
+            .Where(p => p.Length > 0 && ReviewEffortEstimator.Counts(DiffAnalysisHelpers.NormalizePath(p)))
+            .ToHashSet(StringComparer.Ordinal);
+        var blame = BlameChangedLines(repoRoot, commit, changedLines, blameFiles, thisPullRequest, limits);
         var listed = blame?.Items.Select(b => b.Number).ToHashSet() ?? [];
         var byFiles = FilesRelated(repoRoot, commit, files, now, limits)
             .Where(r => r.Number != thisPullRequest && !listed.Contains(r.Number))
@@ -153,12 +158,12 @@ public sealed class RelatedPullRequestsFinder
         var result = _git.Run(repoRoot, arguments, _gitTimeout);
         if (result.TimedOut)
         {
-            limits.Record(RelatedPullRequestsMarkdown.LimitArea, AnalysisLimitKinds.Timeout, "The git history was not read in time, so related pull requests are not listed.");
+            limits.Record(RelatedPullRequestsMarkdown.LimitArea, AnalysisLimitKinds.Timeout, "The git history was not read in time, so the pull requests that touched the same files or modules are not listed.");
             return [];
         }
         if (result.ExitCode != 0)
         {
-            limits.Record(RelatedPullRequestsMarkdown.LimitArea, AnalysisLimitKinds.Skip, "The git history could not be read, so related pull requests are not listed.");
+            limits.Record(RelatedPullRequestsMarkdown.LimitArea, AnalysisLimitKinds.Skip, "The git history could not be read, so the pull requests that touched the same files or modules are not listed.");
             return [];
         }
 
@@ -168,7 +173,7 @@ public sealed class RelatedPullRequestsFinder
             commits = commits.Take(_maxCommits).ToList();
         if (result.Truncated || read > _maxCommits)
             limits.Record(RelatedPullRequestsMarkdown.LimitArea, AnalysisLimitKinds.Cap,
-                string.Create(CultureInfo.InvariantCulture, $"The git history was read up to {_maxCommits} commits, so older related pull requests may be missing."), Math.Min(read, _maxCommits));
+                string.Create(CultureInfo.InvariantCulture, $"The git history was read up to {_maxCommits} commits, so older pull requests that touched the same files or modules may be missing."), Math.Min(read, _maxCommits));
         return Rank(commits, files, now);
     }
 

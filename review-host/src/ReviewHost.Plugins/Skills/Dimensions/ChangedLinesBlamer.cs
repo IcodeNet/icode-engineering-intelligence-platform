@@ -84,11 +84,12 @@ public sealed class ChangedLinesBlamer
         return ordered.Count == 0 ? null : new ChangedLinesBlame(ordered, traced);
     }
 
-    // The files with their lines cut so that no more than max lines are blamed in all.
+    // The files with their lines cut so that no more than max lines are blamed in all. A file with no line to blame is never yielded: blame with no
+    // -L range would read the whole file.
     private static IEnumerable<RemovedLines> Take(IReadOnlyList<RemovedLines> removed, int max)
     {
         var left = max;
-        foreach (var file in removed)
+        foreach (var file in removed.Where(r => r.Lines.Count > 0))
         {
             if (left <= 0)
                 yield break;
@@ -156,7 +157,8 @@ public sealed class ChangedLinesBlamer
 
     /// <summary>
     /// The removed lines of each file of <paramref name="unifiedDiff"/> that is in <paramref name="files"/> (by its new-side path), keyed in diff order. A
-    /// deleted file (<c>+++ /dev/null</c>), a binary file and a file whose old path git wrote in its quoted form are left out.
+    /// deleted file (<c>+++ /dev/null</c>), a binary file and a file whose old path is not valid UTF-8 (kept in git's quoted form) are left out; a file
+    /// with no removed line is kept with an empty list, which <see cref="Blame"/> never passes to git.
     /// </summary>
     internal static List<RemovedLines> Parse(string? unifiedDiff, IReadOnlySet<string> files)
     {
@@ -197,7 +199,7 @@ public sealed class ChangedLinesBlamer
     // The entry of a new file section, or null when its lines are not blamed.
     private static RemovedLines? Start(List<RemovedLines> result, string? oldPath, string newPath, IReadOnlySet<string> files)
     {
-        if (newPath.Length == 0 || oldPath == null || !files.Contains(newPath) || DiffService.IsBinaryPath(newPath) || oldPath.StartsWith('"'))
+        if (newPath.Length == 0 || oldPath == null || !files.Contains(newPath) || DiffService.IsBinaryPath(newPath) || GitQuotedPath.IsLossy(oldPath))
             return null;
         var entry = new RemovedLines(GitQuotedPath.Normalise(oldPath), []);
         result.Add(entry);
