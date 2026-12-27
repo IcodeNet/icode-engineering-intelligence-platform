@@ -6,12 +6,13 @@ using ReviewHost.Core;
 namespace ReviewHost.Skills.Dimensions;
 
 /// <summary>
-/// The names a Python module lists in <c>__all__</c>, its public interface for <c>from module import *</c>. The list is used only when every
-/// use of <c>__all__</c> is a plain assignment read in full: <c>__all__ = [...]</c> or <c>(...)</c> (with or without a type annotation) at the start
-/// of a line, holding only string literals, with nothing after it on its line. Any other use of <c>__all__</c> anywhere in the code (<c>+=</c>,
-/// <c>.append(...)</c>, <c>.extend(...)</c>, <c>del __all__</c>, <c>globals()["__all__"]</c>, <c>[...] + other</c>, one inside a block or after
-/// another statement on its line), a bracket that does not balance, a string with an escape, or a triple-quoted string inside the list leaves the
-/// list unknown, so the file keeps all its names. Comments, and triple-quoted strings (such as docstrings) outside the list, are ignored.
+/// The names a Python module lists in <c>__all__</c>, its public interface for <c>from module import *</c>. The list is used only when every use of
+/// <c>__all__</c> is a plain assignment read in full: <c>__all__ = [...]</c> or <c>(...)</c> (with or without a type annotation) at the start of a
+/// line, holding only string literals separated by commas, with nothing after it on its line. Any other use of <c>__all__</c> anywhere in the code
+/// (<c>+=</c>, <c>.append(...)</c>, <c>.extend(...)</c>, <c>del __all__</c>, <c>globals()["__all__"]</c>, <c>[...] + other</c>, one inside a block or
+/// after another statement on its line), a bracket that does not balance, two string literals with no comma between them (which Python joins into one
+/// name), a string with an escape, or a triple-quoted string inside the list leaves the list unknown, so the file keeps all its names. Comments, and
+/// triple-quoted strings (such as docstrings) outside the list, are ignored.
 /// </summary>
 internal static class PythonAllNames
 {
@@ -25,6 +26,9 @@ internal static class PythonAllNames
 
     // What a triple-quoted string leaves in the code: this mark, then spaces. It is no name and no bracket, so a list that holds one is not read.
     private const char BlankedString = '\0';
+
+    // What a string literal of the list stands for while the separators between literals are checked.
+    private const char LiteralMark = '\u0001';
 
     // One string literal with no prefix and no escape: 'name' or "name".
     private static readonly Regex Literal = new(
@@ -68,12 +72,20 @@ internal static class PythonAllNames
         if (close < 0 || code[close] != (open == '[' ? ']' : ')'))
             return false;
         var body = code[bodyStart..close];
-        if (!string.IsNullOrWhiteSpace(Literal.Replace(body, "").Replace(",", "")))
+        if (!IsCommaSeparatedLiterals(body))
             return false;
         if (!RestOfLineIsEmpty(code, close + 1))
             return false;
         listed.AddRange(Literal.Matches(body).Select(m => m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value));
         return true;
+    }
+
+    // True when the body holds only string literals, each pair separated by a comma (a trailing comma is allowed). Python joins literals with no
+    // comma between them into one string, so 'create_' 'order' is the one name create_order, and such a list is not read.
+    private static bool IsCommaSeparatedLiterals(string body)
+    {
+        var tokens = string.Concat(Literal.Replace(body, LiteralMark.ToString()).Where(c => !char.IsWhiteSpace(c)));
+        return tokens.All(c => c == LiteralMark || c == ',') && !tokens.Contains(new string(LiteralMark, 2), StringComparison.Ordinal);
     }
 
     private static bool RestOfLineIsEmpty(string code, int i)
