@@ -114,7 +114,7 @@ public sealed class CognitiveComplexityAnalyzer : IDimensionAnalyzer
     private sealed class CognitiveScorer
     {
         private readonly DiffLineWalker _walker = new();
-        private readonly Dictionary<string, (int Score, int FirstLine)> _fileScores = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, (int Score, int FirstLine)> _fileScores = new(StringComparer.Ordinal);
         private int _nestingLevel;
 
         public int Total { get; private set; }
@@ -134,7 +134,7 @@ public sealed class CognitiveComplexityAnalyzer : IDimensionAnalyzer
         // An added line is scored at the nesting before it; the braces of added and context lines then move the nesting.
         private void ReadNewSide(string line)
         {
-            if (DiffLineWalker.AddedCode(line) is { } code)
+            if (_walker.AddedCode(line) is { } code)
                 Score(code.TrimStart());
             foreach (var ch in line[1..])
             {

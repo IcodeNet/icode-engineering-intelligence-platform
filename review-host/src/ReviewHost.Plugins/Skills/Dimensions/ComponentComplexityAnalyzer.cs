@@ -70,7 +70,7 @@ public sealed class ComponentComplexityAnalyzer : IDimensionAnalyzer
         {
             if (walker.Read(line) != DiffLineKind.NewSide)
                 continue;
-            if (DiffLineWalker.AddedCode(line) is { } code)
+            if (walker.AddedCode(line) is { } code)
                 contributions.Add(Signals(walker, code));
             walker.Advance();
         }

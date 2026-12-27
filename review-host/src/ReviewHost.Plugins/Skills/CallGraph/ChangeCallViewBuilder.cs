@@ -34,12 +34,7 @@ public sealed class ChangeCallViewBuilder : IDisposable
     /// </summary>
     public CallViewDiagram? Build(string repoRoot, IReadOnlyList<string> changedFiles, string? unifiedDiff, AnalysisLimits? limits = null)
     {
-        var sources = changedFiles
-            .Select(f => f.Replace('\\', '/'))
-            .Where(f => LanguageMap.IsSupported(f) && !ChangedFileClassifier.IsSkipped(f))
-            .Distinct(StringComparer.Ordinal)
-            .OrderBy(f => f, StringComparer.Ordinal)
-            .ToList();
+        var sources = Sources(changedFiles);
         if (sources.Count == 0)
             return null;
         if (sources.Count > MaxFiles)
@@ -49,49 +44,67 @@ public sealed class ChangeCallViewBuilder : IDisposable
             return null;
         }
 
-        var changedLines = ChangedLines(unifiedDiff);
-        var withoutDiff = string.IsNullOrWhiteSpace(unifiedDiff);
-        var files = new List<ParsedFile>();
-        var changed = new HashSet<ParsedFunction>(ReferenceEqualityComparer.Instance);
-        var functionCount = 0;
-        long characters = 0;
+        var run = new BuildRun(this, repoRoot, ChangedLines(unifiedDiff), string.IsNullOrWhiteSpace(unifiedDiff), limits);
         foreach (var file in sources)
+        {
+            if (!run.Add(file))
+                return null;
+        }
+        return run.Changed.Count == 0 ? null : Assemble(run.Files, run.Changed, limits);
+    }
+
+    // The changed source files the view parses, each once and in order. Each path is as git writes it, the key the changed-line reader gives and
+    // the file that is read: a backslash is part of a name, so src\x.js is never read as src/x.js.
+    private static List<string> Sources(IReadOnlyList<string> changedFiles) =>
+        changedFiles
+            .Where(f => LanguageMap.IsSupported(f) && !ChangedFileClassifier.IsSkipped(f))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(f => f, StringComparer.Ordinal)
+            .ToList();
+
+    /// <summary>The files parsed so far for one <see cref="Build"/> and their changed functions, with the caps on characters and functions.</summary>
+    private sealed class BuildRun(ChangeCallViewBuilder builder, string repoRoot, Dictionary<string, HashSet<int>> changedLines, bool withoutDiff, AnalysisLimits? limits)
+    {
+        private int _functionCount;
+        private long _characters;
+
+        public List<ParsedFile> Files { get; } = [];
+        public HashSet<ParsedFunction> Changed { get; } = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>Reads and parses one file and marks its changed functions; false when a cap is passed, so no view is drawn.</summary>
+        public bool Add(string file)
         {
             var read = SafeFileReader.ReadText(repoRoot, file);
             if (read.Status != SafeReadStatus.Ok || string.IsNullOrWhiteSpace(read.Text) || read.Text.Length > AstMetricsService.MaxFileCharacters)
-                continue;
-            characters += read.Text.Length;
-            if (characters > MaxCharacters)
-            {
-                limits?.Record(CallViewMermaid.LimitArea, AnalysisLimitKinds.Cap,
-                    $"No call view is drawn: the changed source files hold more than the {MaxCharacters} characters that are parsed for it.");
-                return null;
-            }
-            var parsed = Parse(file, read.Text, MaxFunctions - functionCount);
+                return true;
+            _characters += read.Text.Length;
+            if (_characters > MaxCharacters)
+                return Stop($"No call view is drawn: the changed source files hold more than the {MaxCharacters} characters that are parsed for it.");
+            var parsed = builder.Parse(file, read.Text, MaxFunctions - _functionCount);
             if (parsed == null)
-                continue;
-            functionCount += parsed.Functions.Count;
-            if (functionCount > MaxFunctions)
-            {
-                limits?.Record(CallViewMermaid.LimitArea, AnalysisLimitKinds.Cap,
-                    $"No call view is drawn: the changed source files hold more than the {MaxFunctions} functions that are read for it.");
-                return null;
-            }
-            files.Add(parsed);
-            if (withoutDiff)
-            {
-                foreach (var function in parsed.Functions)
-                    changed.Add(function);
-            }
-            else if (changedLines.TryGetValue(file, out var lines))
-            {
-                MarkChanged(parsed.Functions, lines, changed);
-            }
+                return true;
+            _functionCount += parsed.Functions.Count;
+            if (_functionCount > MaxFunctions)
+                return Stop($"No call view is drawn: the changed source files hold more than the {MaxFunctions} functions that are read for it.");
+            Files.Add(parsed);
+            MarkFile(file, parsed);
+            return true;
         }
-        if (changed.Count == 0)
-            return null;
 
-        return Assemble(files, changed, limits);
+        // Without a diff every function is changed; with one, the functions that hold a changed line of the file.
+        private void MarkFile(string file, ParsedFile parsed)
+        {
+            if (withoutDiff)
+                Changed.UnionWith(parsed.Functions);
+            else if (changedLines.TryGetValue(file, out var lines))
+                MarkChanged(parsed.Functions, lines, Changed);
+        }
+
+        private bool Stop(string detail)
+        {
+            limits?.Record(CallViewMermaid.LimitArea, AnalysisLimitKinds.Cap, detail);
+            return false;
+        }
     }
 
     /// <summary>The diagram of parsed files, the changed functions marked. Stops as soon as the view is larger than a diagram holds. Internal for tests.</summary>
