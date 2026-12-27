@@ -58,10 +58,11 @@ public sealed class ComponentComplexityAnalyzer : IDimensionAnalyzer
     /// <summary>
     /// Parses unified diff and returns complexity totals plus per-file/line contributions
     /// so callers can attach findings to specific locations (industry practice: link to file:line).
-    /// Only the added lines of source files count (<see cref="ChangedFileClassifier.Classify"/> gives <see cref="ChangedFileKind.Source"/>):
-    /// documentation (including any file under a <c>docs</c> directory), config-only and binary files add nothing, so the words "if" or
-    /// "return" in a sentence are not read as code. A diff with no source lines gives 0 conditional, 0 branching, no contributions and a
-    /// cyclomatic proxy of 1 (one path, no decisions), the same as an empty diff.
+    /// Only the added lines of files that carry code count, by the same rule as the cognitive complexity diff proxy (<see cref="ChangedFileClassifier.IsSkippedForChurn"/>):
+    /// documentation (including any file under a <c>docs</c> directory), binaries and config-only files such as lock files add nothing, so the words "if" or
+    /// "return" in a sentence are not read as code. CI and deploy definitions (such as <c>.github/workflows/*.yml</c>) and dependency manifests (<c>package.json</c>)
+    /// do count: a workflow's <c>if:</c> keys and <c>run:</c> scripts are decision logic. A diff with none of these lines gives 0 conditional, 0 branching,
+    /// no contributions and a cyclomatic proxy of 1 (one path, no decisions), the same as an empty diff.
     /// </summary>
     internal static (int Conditional, int Branching, int CyclomaticProxy, IReadOnlyList<CyclomaticContribution> Contributions) AnalyzeDiffComplexitySignalsWithLocations(string? unifiedDiff)
     {
@@ -70,16 +71,17 @@ public sealed class ComponentComplexityAnalyzer : IDimensionAnalyzer
 
         var walker = new DiffLineWalker();
         var contributions = new List<CyclomaticContribution>();
-        // Whether the current file is source code; a line before the first header (no file) counts, as before.
-        var isSource = true;
+        // Whether the current file's lines count. A line before the first header, or after "+++ /dev/null", has no file and counts, as before
+        // (the classifier calls an empty path Source).
+        var counts = true;
         foreach (var line in unifiedDiff.Split('\n'))
         {
             var kind = walker.Read(line);
             if (kind == DiffLineKind.FileHeader)
-                isSource = walker.File.Length == 0 || ChangedFileClassifier.Classify(walker.File) == ChangedFileKind.Source;
+                counts = !ChangedFileClassifier.IsSkippedForChurn(walker.File);
             if (kind != DiffLineKind.NewSide)
                 continue;
-            if (isSource && walker.AddedCode(line) is { } code)
+            if (counts && walker.AddedCode(line) is { } code)
                 contributions.Add(Signals(walker, code));
             walker.Advance();
         }

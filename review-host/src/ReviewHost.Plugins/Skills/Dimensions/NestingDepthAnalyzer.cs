@@ -112,7 +112,9 @@ public sealed class NestingDepthAnalyzer : IDimensionAnalyzer
 
     /// <summary>
     /// The deepest brace nesting reached by the added lines, and each file's deepest nesting with the line that first reached it. A file is keyed by
-    /// its <c>+++</c> header as the diff reader keys it (<see cref="DiffLineWalker"/>).
+    /// its <c>+++</c> header as the diff reader keys it (<see cref="DiffLineWalker"/>). Documentation, binaries and config-only files are left out by the
+    /// same rule as the cognitive complexity diff proxy (<see cref="ChangedFileClassifier.IsSkippedForChurn"/>), so braces in prose or in JSON data do not
+    /// count; CI and deploy definitions and dependency manifests still count. A line with no file (before the first header, or after <c>+++ /dev/null</c>) counts.
     /// </summary>
     internal static (int MaxDepth, List<FileNestingScore> PerFile) ComputeMaxNestingDepthWithLocations(string? unifiedDiff)
     {
@@ -131,6 +133,8 @@ public sealed class NestingDepthAnalyzer : IDimensionAnalyzer
         private readonly DiffLineWalker _walker = new();
         private readonly Dictionary<string, (int MaxDepth, int Line)> _fileData = new(StringComparer.Ordinal);
         private int _currentDepth;
+        // Whether the current file is documentation, a binary or a config-only file, whose braces are not read.
+        private bool _skipFile;
 
         public int MaxDepth { get; private set; }
 
@@ -138,10 +142,13 @@ public sealed class NestingDepthAnalyzer : IDimensionAnalyzer
         {
             var kind = _walker.Read(line);
             if (kind == DiffLineKind.FileHeader)
+            {
                 _currentDepth = 0;
+                _skipFile = ChangedFileClassifier.IsSkippedForChurn(_walker.File);
+            }
             else if (kind == DiffLineKind.NewSide)
             {
-                if (_walker.AddedCode(line) is { } code)
+                if (!_skipFile && _walker.AddedCode(line) is { } code)
                     ReadBraces(code);
                 _walker.Advance();
             }
