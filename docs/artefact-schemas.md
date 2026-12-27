@@ -5,7 +5,7 @@ EIP's runs and reports write JSON artefacts that dashboards, follow-on workflows
 | Artefact | What it is | Schema file | Schema version |
 |----------|------------|-------------|----------------|
 | `findings.json` | Run metadata and every finding of the run, suppressed ones included | [`schemas/findings.schema.json`](../schemas/findings.schema.json) | 1.7 |
-| `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy, analysis limits, run cost, review effort, pre-merge checks, merge risk, template drift, overrides | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.13 |
+| `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy, analysis limits, run cost, review effort, pre-merge checks, merge risk, template drift, overrides, security surface | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.14 |
 | `routing.json` | Reviewers suggested from CODEOWNERS; written on every run, with an empty `suggestedReviewers` when CODEOWNERS yields no match | [`schemas/routing.schema.json`](../schemas/routing.schema.json) | 1.7 |
 | `baseline.json` | The v2 fingerprints of the active findings, published from the default branch and read as `EIP_BASELINE_PATH` | [`schemas/baseline.schema.json`](../schemas/baseline.schema.json) | 1.0 |
 | `dashboard-record.json` | One compact record of the run for a dashboard: counts, gate, risk, AI usage and, unless `dashboard.details` is false, one entry per finding ([Dashboard record](dashboard-record.md)) | [`schemas/dashboard-record.schema.json`](../schemas/dashboard-record.schema.json) | 1.2 |
@@ -269,6 +269,24 @@ A `risk-tier-*` reason names where the tier comes from: the risk score from 0 to
 }
 ```
 
+
+## Security surface
+
+`run-summary.json` has a `SecuritySurface` object (since 1.14): the [security surface](wiki/Policy-cookbook.md#security-surface) of the change, a rating of `Low`, `Medium` or `High` for how much of what guards the system the change touches, with every signal that fired. It is `null` when the policy sets `report.securitySurface.enabled: false`. It never adds a finding and never affects the gate. A reader of 1.13 or earlier finds no `SecuritySurface` and treats it as absent.
+
+| Property | Meaning |
+|----------|---------|
+| `Level` | `High` (a High signal, or three or more signals of any level), `Medium` (one or two signals, none High) or `Low` (no signal). |
+| `Signals` | Every signal that fired, High signals first and then in the order of the table below. Each has a `Code`, the `Level` it gives on its own (`High` or `Medium`), a `Count` of the files, lines or findings it counts, and a `Text`, a fixed sentence with that count that never holds a file name, pull request text or a finding message. An empty array means `Low`. |
+
+| Code | Level | What it counts | Text, for example |
+|------|-------|----------------|-------------------|
+| `sensitive-paths` | Medium | Changed source or config files whose path has a word about auth, crypto, secrets or permissions | 2 changed files have a path about auth, crypto, secrets or permissions. |
+| `workflow-access` | High or Medium | Added or removed `permissions:`, `secrets:`, `${{ secrets.X }}` or `pull_request_target` lines in a workflow file, a deleted workflow file included; High when an added line grants write access, passes every secret (`secrets: inherit`) or adds the `pull_request_target` trigger | 2 workflow lines add or remove `permissions:`, `secrets:` or `pull_request_target`, and 1 added line grants write access, passes every secret or adds the `pull_request_target` trigger. |
+| `network-or-process` | Medium | Added lines of source files, not tests, that make a network call or start a process | 1 added source line makes a network call. |
+| `new-dependency` | Medium | Dependency manifests and lockfiles with added lines, together with the lockfiles that the dependency review (when it ran) lists added packages for, once per file | 1 dependency manifest or lockfile has added lines or added packages, so the change may add a dependency. |
+| `ownership-or-policy` | High | Changed CODEOWNERS files, the repository policy file and files under `.github/eip/` | 1 CODEOWNERS or policy file changes, so who reviews or what EIP checks may change. |
+| `unpinned-actions` | Medium | Active `ActionPinning-Unpinned` findings of the [action pinning check](wiki/Policy-cookbook.md#action-pinning) | 1 action reference is not pinned to a full commit SHA. |
 ## Template drift
 
 `run-summary.json` has a `Templates` object (since 1.11) on every run: the result of the [template drift check](wiki/Policy-cookbook.md#template-drift), which compares the files that the `templates` policy section manages (the pull request template and the issue forms) with the policy, as they are at the base commit. Without a `templates` section it is `{ "Status": "NotUsed", "Files": [] }`. It never affects the gate. `dashboard-record.json` carries the same values in lower camel case as `templates` (since 1.2). A reader of version 1.10 or earlier finds no `Templates` and treats it as absent.

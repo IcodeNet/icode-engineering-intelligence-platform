@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/run-summary.schema.json",
   "title": "EIP run-summary.json",
-  "description": "run-summary.json: a lightweight digest of one run for dashboards and follow-on workflows. Property names are PascalCase. A property that does not apply is written as null, not left out. Schema version note: this schema describes run-summary.json at schema version 1.13. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/artefact-schemas.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
-  "x-eip-schemaVersion": "1.13",
+  "description": "run-summary.json: a lightweight digest of one run for dashboards and follow-on workflows. Property names are PascalCase. A property that does not apply is written as null, not left out. Schema version note: this schema describes run-summary.json at schema version 1.14. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/artefact-schemas.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
+  "x-eip-schemaVersion": "1.14",
   "type": "object",
   "properties": {
     "SchemaVersion": {
@@ -172,6 +172,10 @@
       "items": {
         "$ref": "#/$defs/override"
       }
+    },
+    "SecuritySurface": {
+      "$ref": "#/$defs/securitySurface",
+      "description": "The security surface of the change (since 1.14): the rating Low, Medium or High for how much of what guards the system the change touches, and every signal that fired. report.md and the pull request comment show the rating and one line per signal in a folded block. null when report.securitySurface.enabled is false. A reader of 1.13 or earlier finds no SecuritySurface and treats it as absent. It never affects the gate."
     }
   },
   "required": [
@@ -1133,6 +1137,63 @@
         "Source",
         "Status",
         "Reason"
+      ],
+      "additionalProperties": true
+    },
+    "securitySurface": {
+      "description": "The security surface of the change (since 1.14). High when a signal is High or three or more signals fire, Medium when one or two fire, Low when none does; see docs/artefact-schemas.md#security-surface for the rules.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "Level": {
+          "description": "High, Medium or Low.",
+          "type": "string",
+          "pattern": "^(High|Medium|Low)$"
+        },
+        "Signals": {
+          "description": "Every signal that fired, High signals first and then in the order of the codes. An empty array means Low.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/securitySurfaceSignal"
+          }
+        }
+      },
+      "required": [
+        "Level",
+        "Signals"
+      ],
+      "additionalProperties": true
+    },
+    "securitySurfaceSignal": {
+      "description": "One signal of the security surface (since 1.14). No pull request text, file name or finding message reaches it.",
+      "type": "object",
+      "properties": {
+        "Code": {
+          "description": "The fixed signal code: sensitive-paths, workflow-access, network-or-process, new-dependency, ownership-or-policy or unpinned-actions. Read a code you do not know as unknown.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "Level": {
+          "description": "The level the signal gives on its own: High or Medium.",
+          "type": "string",
+          "pattern": "^(High|Medium)$"
+        },
+        "Count": {
+          "description": "The number of files, lines or findings the signal counts; at least 1.",
+          "type": "integer"
+        },
+        "Text": {
+          "description": "The fixed sentence of the signal, with its count, for example \"2 changed files have a path about auth, crypto, secrets or permissions.\"",
+          "type": "string"
+        }
+      },
+      "required": [
+        "Code",
+        "Level",
+        "Count",
+        "Text"
       ],
       "additionalProperties": true
     }

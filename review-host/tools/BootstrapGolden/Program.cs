@@ -79,94 +79,20 @@ internal static class Program
                     .ToList();
                 var actualJson = JsonSerializer.Serialize(actual, WriteOptions);
 
-                // A case with expected_walkthrough.md also pins the walkthrough section of report.md; a case without one does not.
-                var walkthroughPath = Path.Combine(caseDir, "expected_walkthrough.md");
-                var walkthroughOk = true;
-                if (File.Exists(walkthroughPath))
+                // A case with an expected_<section>.md file also pins that section of report.md; a case without one does not.
+                var snapshotsOk = true;
+                foreach (var (file, actualText, label) in new[]
                 {
-                    if (!check)
-                        File.WriteAllText(walkthroughPath, NormaliseSnapshot(output.Walkthrough));
-                    else if (NormaliseSnapshot(File.ReadAllText(walkthroughPath)) != NormaliseSnapshot(output.Walkthrough))
-                    {
-                        walkthroughOk = false;
-                        Console.WriteLine("  [{0}] WALKTHROUGH MISMATCH. Actual:", name);
-                        Console.WriteLine(output.Walkthrough);
-                    }
-                }
-
-                // A case with expected_call_view.md also pins the call view section of report.md; a case without one does not.
-                var callViewPath = Path.Combine(caseDir, "expected_call_view.md");
-                var callViewOk = true;
-                if (File.Exists(callViewPath))
+                    ("expected_walkthrough.md", output.Walkthrough, "WALKTHROUGH"),
+                    ("expected_call_view.md", output.CallView, "CALL VIEW"),
+                    ("expected_related_prs.md", output.RelatedPullRequests, "RELATED PULL REQUESTS"),
+                    ("expected_pre_merge_checks.md", output.PreMergeChecks, "PRE-MERGE CHECKS"),
+                    ("expected_review_details.md", output.ReviewDetails, "REVIEW DETAILS"),
+                    ("expected_agent_prompt.md", output.AgentPrompt, "AGENT PROMPT"),
+                    ("expected_security_surface.md", output.SecuritySurface, "SECURITY SURFACE")
+                })
                 {
-                    if (!check)
-                        File.WriteAllText(callViewPath, NormaliseSnapshot(output.CallView));
-                    else if (NormaliseSnapshot(File.ReadAllText(callViewPath)) != NormaliseSnapshot(output.CallView))
-                    {
-                        callViewOk = false;
-                        Console.WriteLine("  [{0}] CALL VIEW MISMATCH. Actual:", name);
-                        Console.WriteLine(output.CallView);
-                    }
-                }
-
-                // A case with expected_related_prs.md also pins the related pull requests section of report.md; a case without one does not.
-                var relatedPath = Path.Combine(caseDir, "expected_related_prs.md");
-                var relatedOk = true;
-                if (File.Exists(relatedPath))
-                {
-                    if (!check)
-                        File.WriteAllText(relatedPath, NormaliseSnapshot(output.RelatedPullRequests));
-                    else if (NormaliseSnapshot(File.ReadAllText(relatedPath)) != NormaliseSnapshot(output.RelatedPullRequests))
-                    {
-                        relatedOk = false;
-                        Console.WriteLine("  [{0}] RELATED PULL REQUESTS MISMATCH. Actual:", name);
-                        Console.WriteLine(output.RelatedPullRequests);
-                    }
-                }
-
-                // A case with expected_pre_merge_checks.md also pins the "Pre-merge checks" block of report.md; a case without one does not.
-                var checksPath = Path.Combine(caseDir, "expected_pre_merge_checks.md");
-                var checksOk = true;
-                if (File.Exists(checksPath))
-                {
-                    if (!check)
-                        File.WriteAllText(checksPath, NormaliseSnapshot(output.PreMergeChecks));
-                    else if (NormaliseSnapshot(File.ReadAllText(checksPath)) != NormaliseSnapshot(output.PreMergeChecks))
-                    {
-                        checksOk = false;
-                        Console.WriteLine("  [{0}] PRE-MERGE CHECKS MISMATCH. Actual:", name);
-                        Console.WriteLine(output.PreMergeChecks);
-                    }
-                }
-
-                // A case with expected_review_details.md also pins the "Review details" block of report.md; a case without one does not.
-                var detailsPath = Path.Combine(caseDir, "expected_review_details.md");
-                var detailsOk = true;
-                if (File.Exists(detailsPath))
-                {
-                    if (!check)
-                        File.WriteAllText(detailsPath, NormaliseSnapshot(output.ReviewDetails));
-                    else if (NormaliseSnapshot(File.ReadAllText(detailsPath)) != NormaliseSnapshot(output.ReviewDetails))
-                    {
-                        detailsOk = false;
-                        Console.WriteLine("  [{0}] REVIEW DETAILS MISMATCH. Actual:", name);
-                        Console.WriteLine(output.ReviewDetails);
-                    }
-                }
-
-                // A case with expected_agent_prompt.md also pins the "Prompt for AI agents" block of report.md; a case without one does not.
-                var promptPath = Path.Combine(caseDir, "expected_agent_prompt.md");
-                var promptOk = true;
-                if (File.Exists(promptPath))
-                {
-                    if (!check)
-                        File.WriteAllText(promptPath, NormaliseSnapshot(output.AgentPrompt));
-                    else if (NormaliseSnapshot(File.ReadAllText(promptPath)) != NormaliseSnapshot(output.AgentPrompt))
-                    {
-                        promptOk = false;
-                        Console.WriteLine("  [{0}] AGENT PROMPT MISMATCH. Actual:", name);
-                        Console.WriteLine(output.AgentPrompt);
-                    }
+                    snapshotsOk &= CheckSnapshot(Path.Combine(caseDir, file), actualText, check, name, label);
                 }
 
                 if (!check)
@@ -180,7 +106,7 @@ internal static class Program
                     ? JsonSerializer.Deserialize<ExpectedFinding[]>(File.ReadAllText(expectedPath), ReadOptions) ?? []
                     : [];
                 var result = Compare(name, expected, output, input.ExpectGatePass, input.ExpectSuppressed);
-                if (!walkthroughOk || !callViewOk || !relatedOk || !checksOk || !detailsOk || !promptOk)
+                if (!snapshotsOk)
                 {
                     mismatches++;
                 }
@@ -209,6 +135,26 @@ internal static class Program
         {
             GoldenCaseEngine.Cleanup(tempPaths);
         }
+    }
+
+    /// <summary>
+    /// For a case that has the snapshot file: writes the actual section when bootstrapping, or compares it when checking and prints the actual section on a
+    /// mismatch. True when the file is absent, written or matches.
+    /// </summary>
+    private static bool CheckSnapshot(string path, string actual, bool check, string name, string label)
+    {
+        if (!File.Exists(path))
+            return true;
+        if (!check)
+        {
+            File.WriteAllText(path, NormaliseSnapshot(actual));
+            return true;
+        }
+        if (NormaliseSnapshot(File.ReadAllText(path)) == NormaliseSnapshot(actual))
+            return true;
+        Console.WriteLine("  [{0}] {1} MISMATCH. Actual:", name, label);
+        Console.WriteLine(actual);
+        return false;
     }
 
     private static string NormaliseSnapshot(string text)
