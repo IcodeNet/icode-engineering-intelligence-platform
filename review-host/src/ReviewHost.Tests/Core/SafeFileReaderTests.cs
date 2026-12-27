@@ -150,6 +150,27 @@ public class SafeFileReaderTests : IDisposable
         Assert.Equal("x: 3 changed file(s) were not read (symbolic link or under one: 2; larger than 2 MB: 1)", skips.ToNote("x"));
     }
 
+    // A name that git wrote quoted with bytes that are not valid UTF-8 is never opened, even when a file of that exact text exists.
+    [Fact]
+    public void ANameThatIsNotValidUtf8_IsNotOpened_AndIsCountedOnce()
+    {
+        const string lossy = "\"src/caf\\351.js\"";
+        Write(lossy, "c\n");
+        Write("src/caf\uFFFD.js", "c\n");
+        var skips = new SafeReadSkips();
+
+        var read = SafeFileReader.ReadText(_root, lossy);
+        skips.Record(read.Status, lossy);
+        skips.Record(SafeFileReader.Check(_root, lossy, out var full), lossy);
+
+        Assert.Equal(SafeReadStatus.NameNotUtf8, read.Status);
+        Assert.Equal("", read.Text);
+        Assert.Equal("", full);
+        Assert.Equal(1, skips.NamesNotUtf8);
+        Assert.Equal("x: 1 changed file(s) were not read (name not valid UTF-8: 1)", skips.ToNote("x"));
+        Assert.Equal(SafeReadStatus.Ok, SafeFileReader.ReadText(_root, "src/caf\uFFFD.js").Status);
+    }
+
     [Fact]
     public void Skips_CountEachPathOnce_HoweverManyChecksSkipIt()
     {

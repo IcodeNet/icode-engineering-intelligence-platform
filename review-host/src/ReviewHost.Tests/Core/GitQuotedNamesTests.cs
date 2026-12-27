@@ -98,24 +98,55 @@ public class GitQuotedNamesTests
     [InlineData("\"acme\\8.cs\"", "acme\\8.cs")]
     [InlineData("\"acme\\400.cs\"", "acme\\400.cs")]
     [InlineData("\"acme\\\"", "acme\\")]
-    // Invalid UTF-8 becomes U+FFFD: a lone continuation byte, a cut-off sequence, a Latin-1 byte, an overlong form and a surrogate.
-    [InlineData("\"acme\\251.cs\"", "acme\uFFFD.cs")]
-    [InlineData("\"caf\\303.cs\"", "caf\uFFFD.cs")]
-    [InlineData("\"caf\\351.cs\"", "caf\uFFFD.cs")]
-    [InlineData("\"\\300\\257\"", "\uFFFD\uFFFD")]
-    [InlineData("\"\\355\\240\\200\"", "\uFFFD\uFFFD\uFFFD")]
     public void Unquote_KeepsAClearFallback_AndNeverThrows(string quoted, string expected)
     {
         Assert.Equal(expected, GitQuotedPath.Unquote(quoted));
+        Assert.False(GitQuotedPath.IsLossy(expected));
+    }
+
+    [Theory]
+    // Bytes that are not valid UTF-8 keep the name as written, quotes and escapes included: a lone continuation byte, a cut-off sequence,
+    // a Latin-1 byte, an overlong form and an encoded surrogate.
+    [InlineData("\"acme\\251.cs\"")]
+    [InlineData("\"caf\\303.cs\"")]
+    [InlineData("\"caf\\351.cs\"")]
+    [InlineData("\"\\300\\257\"")]
+    [InlineData("\"\\355\\240\\200\"")]
+    public void Unquote_KeepsANameThatIsNotValidUtf8_AsWritten_AndMarksItLossy(string quoted)
+    {
+        Assert.Equal(quoted, GitQuotedPath.Unquote(quoted));
+        Assert.True(GitQuotedPath.IsLossy(quoted));
+    }
+
+    [Theory]
+    [InlineData("src/caf\uFFFD.cs")]
+    [InlineData("src/café.cs")]
+    [InlineData("\"src/café.cs\"")]
+    [InlineData("\"")]
+    [InlineData("")]
+    public void IsLossy_IsFalse_ForANameThatIsNotAQuotedInvalidName(string path)
+    {
+        Assert.False(GitQuotedPath.IsLossy(path));
     }
 
     [Fact]
-    public void ParseAddedLines_InvalidBytes_StillKeepTheLines_UnderTheReplacementName()
+    public void ParseAddedLines_InvalidBytes_StillKeepTheLines_UnderTheNameAsWritten()
     {
         var added = UnifiedDiffLines.ParseAddedLines(NewFile("\"a/src/caf\\351.cs\" \"b/src/caf\\351.cs\"", "\"b/src/caf\\351.cs\""));
 
-        Assert.Equal(new[] { "src/caf\uFFFD.cs" }, added.Order);
+        Assert.Equal(new[] { "\"src/caf\\351.cs\"" }, added.Order);
+        Assert.Equal(new[] { "\"src/caf\\351.cs\"" }, added.Files);
         Assert.Empty(added.UnparsedFiles);
+    }
+
+    [Fact]
+    public void ALossyName_ReadsTheSame_InEveryHeader_WithoutItsPrefix()
+    {
+        const string written = "\"src/caf\\351.cs\"";
+
+        Assert.Equal(written, GitQuotedPath.HeaderPath("\"b/src/caf\\351.cs\"", "b/"));
+        Assert.Equal(written, GitQuotedPath.LinePath(written));
+        Assert.Equal((written, written), GitQuotedPath.GitHeaderPaths("\"a/src/caf\\351.cs\" \"b/src/caf\\351.cs\""));
     }
 
     [Theory]
