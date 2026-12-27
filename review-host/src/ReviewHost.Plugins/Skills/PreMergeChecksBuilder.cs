@@ -257,33 +257,59 @@ public static class PreMergeChecksBuilder
         foreach (var id in findings.Select(f => f.Id).Distinct())
         {
             var count = findings.Count(f => f.Id == id);
-            reasons.Add(id switch
-            {
-                PrHygieneSkill.TitleTooShortId => "the title is shorter than the policy minimum",
-                PrHygieneSkill.TitlePatternId => "the title does not match the policy title pattern",
-                PrHygieneSkill.DescriptionEmptyId => "the description is empty",
-                PrHygieneSkill.DescriptionTooShortId => "the description is shorter than the policy minimum",
-                PrHygieneSkill.DescriptionMissingLineId => count == 1 ? "the description lacks 1 required line" : $"the description lacks {count} required lines",
-                PrHygieneSkill.DescriptionSectionEmptyId => count == 1 ? "1 required section of the pull request template is empty" : $"{count} required sections of the pull request template are empty",
-                PrHygieneSkill.DescriptionPlaceholderId => count == 1 ? "1 required section of the pull request template still holds only its example text" : $"{count} required sections of the pull request template still hold only their example text",
-                PrHygieneSkill.NoWorkItemId => "no issue or work item is referenced",
-                PrHygieneSkill.LinkedIssueMissingId => "the pull request closes no issue",
-                PrHygieneSkill.LinkedIssueNotFoundId => count == 1 ? "1 linked issue does not exist or cannot be seen" : $"{count} linked issues do not exist or cannot be seen",
-                PrHygieneSkill.LinkedIssueIsPullRequestId => count == 1 ? "1 closing reference names a pull request" : $"{count} closing references name pull requests",
-                PrHygieneSkill.LinkedIssueClosedId => count == 1 ? "1 linked issue is closed" : $"{count} linked issues are closed",
-                PrHygieneSkill.LinkedIssueMovedId => count == 1 ? "1 linked issue has moved to another repository" : $"{count} linked issues have moved to another repository",
-                PrHygieneSkill.LinkedIssueDisabledId => count == 1 ? "1 linked issue is in a repository with issues turned off" : $"{count} linked issues are in repositories with issues turned off",
-                PrHygieneSkill.LinkedIssueRepositoryId => count == 1 ? "1 linked issue is in a repository the policy does not allow" : $"{count} linked issues are in repositories the policy does not allow",
-                PrHygieneSkill.LinkedIssueLabelId => count == 1 ? "1 linked issue lacks the required label" : $"{count} linked issues lack the required label",
-                PrHygieneSkill.OutOfScopeId => count == 1 ? "1 changed file is outside the declared scope" : $"{count} changed files are outside the declared scope",
-                PrHygieneSkill.ScopeUnknownAreaId => count == 1 ? "the scope names 1 area that the policy does not define" : $"the scope names {count} areas that the policy does not define",
-                PrHygieneSkill.ScopeMissingId => "the pull request declares no scope",
-                _ => "the rule reported a problem",
-            });
+            reasons.Add(Reason(id, count));
         }
         var text = string.Join(" and ", reasons.Distinct());
         return char.ToUpperInvariant(text[0]) + text[1..];
     }
+
+    /// <summary>The fixed reason of one finding id; <paramref name="count"/> is the number of findings with that id.</summary>
+    private static string Reason(string id, int count) =>
+        TitleAndDescriptionReason(id, count) ?? LinkedIssueReason(id, count) ?? LinkedIssueRepositoryReason(id, count) ?? ScopeReason(id, count)
+        ?? "the rule reported a problem";
+
+    /// <summary>The reason of a title or description finding id, or null for any other id.</summary>
+    private static string? TitleAndDescriptionReason(string id, int count) => id switch
+    {
+        PrHygieneSkill.TitleTooShortId => "the title is shorter than the policy minimum",
+        PrHygieneSkill.TitlePatternId => "the title does not match the policy title pattern",
+        PrHygieneSkill.DescriptionEmptyId => "the description is empty",
+        PrHygieneSkill.DescriptionTooShortId => "the description is shorter than the policy minimum",
+        PrHygieneSkill.DescriptionMissingLineId => count == 1 ? "the description lacks 1 required line" : $"the description lacks {count} required lines",
+        PrHygieneSkill.DescriptionSectionEmptyId => count == 1 ? "1 required section of the pull request template is empty" : $"{count} required sections of the pull request template are empty",
+        PrHygieneSkill.DescriptionPlaceholderId => count == 1 ? "1 required section of the pull request template still holds only its example text" : $"{count} required sections of the pull request template still hold only their example text",
+        _ => null,
+    };
+
+    /// <summary>The reason of a work item or linked issue finding id about the reference or the issue itself, or null for any other id.</summary>
+    private static string? LinkedIssueReason(string id, int count) => id switch
+    {
+        PrHygieneSkill.NoWorkItemId => "no issue or work item is referenced",
+        PrHygieneSkill.LinkedIssueMissingId => "the pull request closes no issue",
+        PrHygieneSkill.LinkedIssueNotFoundId => count == 1 ? "1 linked issue does not exist or cannot be seen" : $"{count} linked issues do not exist or cannot be seen",
+        PrHygieneSkill.LinkedIssueIsPullRequestId => count == 1 ? "1 closing reference names a pull request" : $"{count} closing references name pull requests",
+        PrHygieneSkill.LinkedIssueClosedId => count == 1 ? "1 linked issue is closed" : $"{count} linked issues are closed",
+        _ => null,
+    };
+
+    /// <summary>The reason of a linked issue finding id about the issue's repository or label, or null for any other id.</summary>
+    private static string? LinkedIssueRepositoryReason(string id, int count) => id switch
+    {
+        PrHygieneSkill.LinkedIssueMovedId => count == 1 ? "1 linked issue has moved to another repository" : $"{count} linked issues have moved to another repository",
+        PrHygieneSkill.LinkedIssueDisabledId => count == 1 ? "1 linked issue is in a repository with issues turned off" : $"{count} linked issues are in repositories with issues turned off",
+        PrHygieneSkill.LinkedIssueRepositoryId => count == 1 ? "1 linked issue is in a repository the policy does not allow" : $"{count} linked issues are in repositories the policy does not allow",
+        PrHygieneSkill.LinkedIssueLabelId => count == 1 ? "1 linked issue lacks the required label" : $"{count} linked issues lack the required label",
+        _ => null,
+    };
+
+    /// <summary>The reason of a scope finding id, or null for any other id.</summary>
+    private static string? ScopeReason(string id, int count) => id switch
+    {
+        PrHygieneSkill.OutOfScopeId => count == 1 ? "1 changed file is outside the declared scope" : $"{count} changed files are outside the declared scope",
+        PrHygieneSkill.ScopeUnknownAreaId => count == 1 ? "the scope names 1 area that the policy does not define" : $"the scope names {count} areas that the policy does not define",
+        PrHygieneSkill.ScopeMissingId => "the pull request declares no scope",
+        _ => null,
+    };
 
     private static string TitlePassWhy(PrTitleRule rule) => (rule.MinLength > 0, rule.Pattern != null) switch
     {
