@@ -39,7 +39,7 @@ findings='[{"Id":"PrRisk-FunctionComplexity","Line":'"${line}"',"Message":"'"${m
 [[ "${mode}" == "no-ast" ]] && findings='[]'
 printf '{"eip":{"version":"%s","commit":"x"},"findings":%s}' "${stamp}" "${findings}" > "${out}/findings.json"
 printf '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"EIP","version":"%s"}}}]}' "${sarif_version}" > "${out}/results.sarif"
-pre_merge='{"CheckRunsEnabled":false,"Checks":[{"Id":"title"},{"Id":"description"},{"Id":"linked-work-item"},{"Id":"linked-issue"},{"Id":"scope"}]}'
+pre_merge='{"CheckRunsEnabled":false,"Checks":[{"Id":"title"},{"Id":"description"},{"Id":"linked-work-item"},{"Id":"linked-issue"},{"Id":"scope"},{"Id":"docstrings"}]}'
 [[ "${mode}" == "no-pre-merge" ]] && pre_merge='null'
 printf '{"Eip":{"Version":"%s","Commit":"x"},"PreMergeChecks":%s}' "${stamp}" "${pre_merge}" > "${out}/run-summary.json"
 echo "EIP Review Host (${banner}): wrote findings.json, report.md, results.sarif, run-summary.json, routing.json to ${out}; 1 changed file(s); 1 finding(s); gate passed."
@@ -55,7 +55,7 @@ run_check() { # run_check <mode>
     bash "${script}" "${root}/ReviewHost" "${version}" "${commit}" > "${root}/run.log" 2>&1
 }
 
-if run_check ok && grep -q "Release binary check passed" "${root}/run.log" && grep -q "AST findings: PrRisk-FunctionComplexity" "${root}/run.log" && grep -q "carries PreMergeChecks with the five checks" "${root}/run.log"; then
+if run_check ok && grep -q "Release binary check passed" "${root}/run.log" && grep -q "AST findings: PrRisk-FunctionComplexity" "${root}/run.log" && grep -q "carries PreMergeChecks with the six checks" "${root}/run.log"; then
   echo "ok   - a correct binary passes"
 else
   echo "FAIL - a correct binary passes"; cat "${root}/run.log"; failures=$((failures + 1))

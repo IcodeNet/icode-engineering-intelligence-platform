@@ -62,6 +62,15 @@ public static class PrHygieneLimits
     public const int OverrideTimeLimitSeconds = 30;
     /// <summary>Most lines kept from the "Affected areas" field of one issue.</summary>
     public const int MaxIssueAreasLines = 50;
+    /// <summary>Default <c>prHygiene.docstrings.minCoverage</c>: the share of changed functions, in per cent, that must have a doc comment.</summary>
+    public const int DefaultDocstringMinCoverage = 80;
+    /// <summary>The globs of <c>prHygiene.docstrings.excludePaths</c> when the policy does not set it: test files and folders, whose functions rarely carry doc comments.</summary>
+    public static readonly IReadOnlyList<string> DefaultDocstringExcludePaths =
+        ["**/test/**", "**/tests/**", "**/__tests__/**", "**/*.Tests/**", "**/*.test.*", "**/*.spec.*", "**/test_*.py", "**/*_test.py", "**/*Tests.cs", "**/*Test.java"];
+    /// <summary>Most changed files the docstring check parses; the files after them are counted under Analysis limits.</summary>
+    public const int MaxDocstringFiles = 200;
+    /// <summary>Most functions without a doc comment that the finding names; the rest are counted in its message.</summary>
+    public const int MaxDocstringFunctionsNamed = 10;
 }
 
 /// <summary>
@@ -192,6 +201,24 @@ public sealed record PrScopeRule
 }
 
 /// <summary>
+/// The <c>prHygiene.docstrings</c> rule: enough of the changed functions have a doc comment. A changed function is a named function or method of a C#, TypeScript,
+/// JavaScript, Python or Java file with at least one added line; the coverage is the share of them with a doc comment. Read from the parsed source, with no AI.
+/// </summary>
+public sealed record PrDocstringsRule
+{
+    /// <summary>True when the rule runs: <c>prHygiene.docstrings.mode</c> is <c>warning</c> or <c>error</c>, or, without <c>mode</c>, <c>prHygiene.docstrings.enabled</c> is true. Off by default.</summary>
+    public bool Enabled { get; init; }
+    /// <summary>How the finding of the rule gates when it runs (<c>prHygiene.docstrings.mode</c>). <see cref="PrCheckMode.BySeverity"/> without <c>mode</c>.</summary>
+    public PrCheckMode Mode { get; init; } = PrCheckMode.BySeverity;
+    /// <summary><c>prHygiene.docstrings.minCoverage</c>: the share of changed functions, in per cent from 0 to 100, that must have a doc comment.</summary>
+    public int MinCoverage { get; init; } = PrHygieneLimits.DefaultDocstringMinCoverage;
+    /// <summary><c>prHygiene.docstrings.excludePaths</c>: path globs of files whose functions are not counted. Test files by default.</summary>
+    public IReadOnlyList<string> ExcludePaths { get; init; } = PrHygieneLimits.DefaultDocstringExcludePaths;
+    /// <summary><c>prHygiene.docstrings.severity</c>. Minor by default.</summary>
+    public Severity Severity { get; init; } = Severity.Minor;
+}
+
+/// <summary>
 /// The <c>prHygiene.overrides</c> key: whether a person may tell EIP, with <c>/eip override</c>, to treat one pre-merge check as passed for one pull request on one
 /// commit, which checks that applies to, and which logins may do it besides the approvers of the commit and the code owners of the changed files.
 /// Off by default. The policy is read at the base commit, so a pull request cannot switch it on for itself.
@@ -217,13 +244,15 @@ public sealed record PrHygieneConfig
     public PrLinkedWorkItemRule LinkedWorkItem { get; init; } = new();
     public PrLinkedIssueRule LinkedIssue { get; init; } = new();
     public PrScopeRule Scope { get; init; } = new();
+    /// <summary>The docstring coverage of the changed functions (<c>prHygiene.docstrings</c>).</summary>
+    public PrDocstringsRule Docstrings { get; init; } = new();
     /// <summary>The one-pull-request override of a check (<c>prHygiene.overrides</c>). Off by default.</summary>
     public PrOverridesRule Overrides { get; init; } = new();
 
     /// <summary>Problems found while reading the section; each becomes an Info <c>EIP-Config</c> finding.</summary>
     public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
 
-    /// <summary>The policy keys of the rules in <c>error</c> mode (for example <c>prHygiene.title</c>), in the order title, description, linked work item, linked issue, scope. Their findings block a gating run at any severity.</summary>
+    /// <summary>The policy keys of the rules in <c>error</c> mode (for example <c>prHygiene.title</c>), in the order title, description, linked work item, linked issue, scope, docstrings. Their findings block a gating run at any severity.</summary>
     public IReadOnlyList<string> ErrorModeRuleKeys =>
         new (bool Error, string Key)[]
         {
@@ -231,9 +260,10 @@ public sealed record PrHygieneConfig
             (Description.Enabled && Description.Mode == PrCheckMode.Error, "prHygiene.description"),
             (LinkedWorkItem.Enabled && LinkedWorkItem.Mode == PrCheckMode.Error, "prHygiene.linkedWorkItem"),
             (LinkedIssue.Enabled && LinkedIssue.Mode == PrCheckMode.Error, "prHygiene.linkedIssue"),
-            (Scope.Enabled && Scope.Mode == PrCheckMode.Error, "prHygiene.scope")
+            (Scope.Enabled && Scope.Mode == PrCheckMode.Error, "prHygiene.scope"),
+            (Docstrings.Enabled && Docstrings.Mode == PrCheckMode.Error, "prHygiene.docstrings")
         }.Where(r => r.Error).Select(r => r.Key).ToArray();
 
     /// <summary>True when at least one rule is on.</summary>
-    public bool AnyEnabled => Title.Enabled || Description.Enabled || LinkedWorkItem.Enabled || LinkedIssue.Enabled || Scope.Enabled;
+    public bool AnyEnabled => Title.Enabled || Description.Enabled || LinkedWorkItem.Enabled || LinkedIssue.Enabled || Scope.Enabled || Docstrings.Enabled;
 }

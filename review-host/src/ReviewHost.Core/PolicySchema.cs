@@ -110,6 +110,7 @@ public static class PolicySchema
             Obj("linkedWorkItem", S("mode"), B("enabled"), L("patterns"), S("severity")),
             Obj("linkedIssue", S("mode"), B("enabled"), L("allowedRepositories"), S("requiredLabel"), B("allowClosedCompleted"), B("requireClosingReference"), S("severity")),
             Obj("scope", S("mode"), B("enabled"), S("heading"), L("sources"), L("alwaysInScope"), B("requireDeclared"), I("maxFiles"), S("severity")),
+            Obj("docstrings", S("mode"), B("enabled"), I("minCoverage"), L("excludePaths"), S("severity")),
             Obj("overrides", B("enabled"), L("checks"), L("allowedUsers"))),
         Obj("incidentFeedback", B("enabled"), S("incidentDataPath")),
         Obj("review", Obj("suggestions", B("enabled"))),

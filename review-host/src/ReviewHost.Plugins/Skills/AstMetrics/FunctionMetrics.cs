@@ -14,4 +14,8 @@ public sealed record FunctionMetrics
     public int MaxNestingDepth { get; init; }
     public int ConditionalCount { get; init; }
     public int BranchingCount { get; init; }
+    /// <summary>True when the function has a name of its own and so can carry a doc comment (<see cref="DocCommentReader.IsNamedDeclaration"/>).</summary>
+    public bool IsNamedDeclaration { get; init; }
+    /// <summary>True when the function has a doc comment (<see cref="DocCommentReader.HasDocComment"/>).</summary>
+    public bool HasDocComment { get; init; }
 }

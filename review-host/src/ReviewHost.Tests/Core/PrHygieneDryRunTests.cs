@@ -257,11 +257,23 @@ public class PrHygieneDryRunTests : IDisposable
     }
 
     [Fact]
+    public void TheDocstringCheck_IsNotRun_BecauseADryRunHasNoDiff()
+    {
+        var (exit, output, _) = Try(Gating + "prHygiene:\n  docstrings: { mode: error }\n", "A good enough title", "Some text.\n");
+
+        Assert.Equal(PolicyCommands.ExitOk, exit);
+        Assert.Matches(@"Docstring coverage\s+not run", output);
+        Assert.Contains(PrHygieneDryRunCommand.DocstringsNotRunWhy, output);
+        Assert.Contains("Not run in a dry run:", output);
+        Assert.Contains("Findings (0):", output);
+    }
+
+    [Fact]
     public void RulesThatAreOff_AreListed()
     {
         var (_, output, _) = Try("prHygiene:\n  title: { enabled: true }\n", "A good enough title", "");
 
-        Assert.Contains("Rules that are off in this file, so they were not tried: prHygiene.description, prHygiene.linkedWorkItem, prHygiene.linkedIssue, prHygiene.scope.", output);
+        Assert.Contains("Rules that are off in this file, so they were not tried: prHygiene.description, prHygiene.linkedWorkItem, prHygiene.linkedIssue, prHygiene.scope, prHygiene.docstrings.", output);
     }
 
     // --- Parity with the PrHygiene check of a real run ---

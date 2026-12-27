@@ -1001,7 +1001,7 @@ businessContext:
 
 ## PR hygiene
 
-`prHygiene` holds rules about the pull request itself: its title, its description, a linked issue or work item, the state of the GitHub issues it closes ([Linked issue state](#linked-issue-state)), and whether its files stay inside the areas it declares ([Changes in scope](#changes-in-scope)). Each rule is off until its `mode` is `warning` or `error` (or, without `mode`, its `enabled` is `true`), so a policy without the section, or with a rule left out, reports nothing.
+`prHygiene` holds rules about the pull request itself: its title, its description, a linked issue or work item, the state of the GitHub issues it closes ([Linked issue state](#linked-issue-state)), whether its files stay inside the areas it declares ([Changes in scope](#changes-in-scope)), and whether the functions it changes have doc comments ([Docstring coverage](#docstring-coverage)). Each rule is off until its `mode` is `warning` or `error` (or, without `mode`, its `enabled` is `true`), so a policy without the section, or with a rule left out, reports nothing.
 
 ```yaml
 prHygiene:
@@ -1033,6 +1033,9 @@ prHygiene:
   scope:
     mode: warning            # needs areas in the templates section; see Changes in scope
     requireDeclared: false
+  docstrings:
+    mode: warning            # see Docstring coverage
+    minCoverage: 80
 ```
 
 #### Modes
@@ -1070,6 +1073,7 @@ Write the value in lower case; the loader and the [policy schema](../../review-h
 | `linkedWorkItem.severity` | As `title.severity`. | `Minor` |
 | `linkedIssue.*` | The keys of the linked issue state check; see [Linked issue state](#linked-issue-state). | `mode` not set and `enabled` not true, so off |
 | `scope.*` | The keys of the changes in scope check; see [Changes in scope](#changes-in-scope). | `mode` not set and `enabled` not true, so off |
+| `docstrings.*` | The keys of the docstring coverage check; see [Docstring coverage](#docstring-coverage). | `mode` not set and `enabled` not true, so off |
 
 What each rule reports. Every finding except `PrHygiene-OutOfScope` has no file, and every message is fixed text that never repeats the pull request text (the scope findings name only areas of the policy; see [Changes in scope](#changes-in-scope)):
 
@@ -1085,6 +1089,7 @@ What each rule reports. Every finding except `PrHygiene-OutOfScope` has no file,
 | `PrHygiene-NoWorkItem` | `PrHygiene-WorkItem` | The title and the description reference no issue or work item. |
 | The eight linked issue findings, such as `PrHygiene-LinkedIssueClosed` | `PrHygiene-LinkedIssue` | A problem with an issue the pull request closes, or no closing reference; each finding is listed in [Linked issue state](#linked-issue-state). |
 | The three scope findings, such as `PrHygiene-OutOfScope` | `PrHygiene-Scope` | A changed file outside the declared areas, a declared name that is not an area, or no declared scope; each finding is listed in [Changes in scope](#changes-in-scope). `PrHygiene-OutOfScope` has a file; the others have none. |
+| `PrHygiene-DocstringCoverage` | `PrHygiene-Docstrings` | Too few of the changed functions have a doc comment; see [Docstring coverage](#docstring-coverage). The message names functions from the code, never pull request text. |
 
 How the rules read the pull request:
 
@@ -1249,6 +1254,53 @@ The rule behind all three is `PrHygiene-Scope`. The area names in a message come
 - **Gate.** The findings follow the rule's [mode](#modes) and `severity`: in `warning` mode they never block, and in `error` mode they block at any severity.
 - **What it does not catch.** The check trusts the names that the author declares: a pull request can name every area. It makes the declaration visible and checkable by a reviewer, but it does not judge whether the change is good. A file in a declared area can still be unrelated to the pull request.
 
+### Docstring coverage
+
+The docstring check answers "do the functions this pull request changes say what they do?". It counts the changed functions, counts the ones with a doc comment, and compares the share with a minimum. It reads the parsed source of the files at the pull request head, so it is deterministic and does not use AI.
+
+- **A changed function** is a named function or method with at least one line that the pull request adds, in a C#, TypeScript, JavaScript, Python or Java file. Arrow functions, function expressions and C# local functions (a function inside another function) do not count, because documentation tools do not read a comment on them. A function inside another named function is not counted either.
+- **A doc comment** is the comment that the language's documentation tools read: a `///` or `/** */` comment right above the function in C#, a `/** */` comment right above it in TypeScript, JavaScript or Java (above `export` for an exported function), and a docstring, a string as the first statement of the body, in Python. Attributes, decorators and annotations may stand between the comment and the function. A blank line between them, or a plain comment such as `//`, `/* */` or `#`, does not count.
+- **The coverage** is the share of changed functions with a doc comment, for example 3 of 4, which is 75%. The report shows it in whole per cent rounded down, and the check compares the exact share, so 79.9% is below a minimum of 80%.
+
+```yaml
+prHygiene:
+  docstrings:
+    mode: warning                  # off, warning or error; see Modes
+    minCoverage: 80                # per cent, from 0 to 100
+    excludePaths: ['**/tests/**', '**/*.test.*']   # files whose functions are not counted
+    severity: Minor
+```
+
+| Key | Meaning | Default |
+|-----|---------|---------|
+| `docstrings.mode` | As `title.mode`; see [Modes](#modes). | Not set, so `docstrings.enabled` applies |
+| `docstrings.enabled` | Turns the check on when `mode` is not set; its finding then gates by `docstrings.severity`. | `false` |
+| `docstrings.minCoverage` | The share of changed functions, in per cent from 0 to 100, that must have a doc comment. A value outside that range is an Info `EIP-Config` note and the default is used. | `80` |
+| `docstrings.excludePaths` | Path globs of files whose functions are not counted, at most 100 globs, each up to 200 characters (the glob syntax of [Custom rules](#custom-rules)). `[]` counts every file. | Test files and folders: `**/test/**`, `**/tests/**`, `**/__tests__/**`, `**/*.Tests/**`, `**/*.test.*`, `**/*.spec.*`, `**/test_*.py`, `**/*_test.py`, `**/*Tests.cs`, `**/*Test.java` |
+| `docstrings.severity` | As `title.severity`. | `Minor` |
+
+| Finding id | When | Message, for example |
+|------------|------|----------------------|
+| `PrHygiene-DocstringCoverage` | The coverage is below `minCoverage`. One finding for the run, with no file. | Doc comments on 1 of 3 changed functions (33%); the policy asks for at least 50% (prHygiene.docstrings.minCoverage). Without a doc comment: refund_reason (src/refunds/totals.py:10), notify_customer (src/refunds/totals.py:14). |
+
+The rule is `PrHygiene-Docstrings`. The message names at most 10 functions without a doc comment, each with the file and the line where it starts, and counts the rest. A function name keeps only letters, digits, `_`, `.` and `$`, so a name cannot carry Markdown or HTML into the comment.
+
+The row of the [Pre-merge checks](#pre-merge-checks) table is called `Docstring coverage`:
+
+| Result | Why, for example |
+|--------|------------------|
+| `pass` | Doc comments on 4 of 5 changed functions (80%), which meets the policy minimum of 80%. |
+| `pass` | No named function or method with an added line was found in a C#, TypeScript, JavaScript, Python or Java file, so there is nothing to document. |
+| `warning` | Doc comments on 1 of 2 changed functions (50%), below the policy minimum of 80%, but it does not block the merge. |
+| `fail` | Doc comments on 1 of 3 changed functions (33%), below the policy minimum of 50%, so it blocks the merge. |
+| `not run` | The changed source could not be parsed, or the run had no diff, so the docstring coverage was not measured. |
+
+- **Files.** The check reads the files that the review analyses (after `paths.exclude`), at most 200 of them; a file over the parser's size limit or one that cannot be read is not counted, and both are listed under Analysis limits ([Troubleshooting](Troubleshooting.md#why-does-my-report-say-analysis-was-limited)). When a file could not be read and the other files hold no changed function, the row says `not run` rather than `pass`, because the check could not decide.
+- **Pull request text.** Like the other `prHygiene` rules, the check runs only when the run has a pull request title, so a merge queue run or a local run without `EIP_PR_TITLE` shows `not run`.
+- **Gate.** The finding follows the check's [mode](#modes) and `severity`: in `warning` mode it never blocks, and in `error` mode it blocks at any severity.
+- **No override and no check run.** The check cannot be overridden with `/eip override`, and the opt-in check runs workflow (`eip-check-runs.yml`) makes no check run for it. Its result is in the table, in the finding and in `run-summary.json`.
+- **What it does not catch.** The check sees whether a doc comment is there, not whether it is right or still describes the function. It does not count public and private functions differently.
+
 ### Try a rule before you commit it
 
 `ReviewHost --dry-run-pr-hygiene <rule.yml> --title-file <file> --body-file <file>` tries the `prHygiene` rules of a policy file on a title and description that you saved in two text files, so that you can test a rule before you commit it. It prints the same "Pre-merge checks" table as a review run and the findings behind it, and it changes nothing: it makes no network call, runs no git command, reads no token and writes no file, and the rule file is left as it is.
@@ -1266,12 +1318,13 @@ ReviewHost --dry-run-pr-hygiene .github/eip/policy.yml --title-file title.txt --
   - **Linked issue state:** reading an issue needs the GitHub API. The row says `not run` when the text closes an issue. A text that closes no issue is decided offline (`PrHygiene-LinkedIssueMissing`).
   - **Changes in scope:** the list of changed files comes from git, so files are not compared with the declared areas. Names that the policy does not know, and a missing scope when `requireDeclared` is true, are reported. When the description declares no area and the text closes an issue, the areas may be in that issue, so the "declares no scope" finding is not raised.
   - **The repository's own pull request template** (`templates.pullRequest.source: repo-file`): that file is read at the base commit with git. A template written in the `templates` section of the file (`source: policy`) is used.
+  - **Docstring coverage:** the changed functions come from the diff, which needs git, so the row says `not run`.
 - **Exit codes.** 0: the dry run worked and no check fails. 1: refused, for a file that is missing, larger than 256 KB, a symbolic link (a shortcut to another file, which the command does not follow) or not a regular file, a title file that is empty or holds more than one line, a rule file that is not YAML or turns no rule on. 2: invalid arguments, with the usage text. 3: the dry run worked and at least one check fails, which means a review run that gates would block the merge. The numbers are also listed in the [policy commands table](../../review-host/README.md#policy-commands).
 - **No comment form.** A comment such as `/eip dry-run` is not available: it would run a rule written by any commenter inside a workflow that has write permissions.
 
 ### Pre-merge checks
 
-When at least one `prHygiene` rule is on, `report.md`, and so the sticky comment, carries a collapsed "Pre-merge checks" table right after the report header. It has one row per enabled rule (`PR title`, `PR description`, `Linked work item`, `Linked issue state`, `Changes in scope`; a rule that is off, including `mode: off`, has no row) and three columns: Check, Result and Why. The rule findings still decide the gate; the table only presents them with the same test as the gate (`GateLogic.Blocks` in `review-host/src/ReviewHost.Core/GateLogic.cs`), adds no finding and is on by default.
+When at least one `prHygiene` rule is on, `report.md`, and so the sticky comment, carries a collapsed "Pre-merge checks" table right after the report header. It has one row per enabled rule (`PR title`, `PR description`, `Linked work item`, `Linked issue state`, `Changes in scope`, `Docstring coverage`; a rule that is off, including `mode: off`, has no row) and three columns: Check, Result and Why. The rule findings still decide the gate; the table only presents them with the same test as the gate (`GateLogic.Blocks` in `review-host/src/ReviewHost.Core/GateLogic.cs`), adds no finding and is on by default.
 
 ```yaml
 report:
@@ -1284,12 +1337,12 @@ report:
 | `pass` | The rule ran and reported nothing, or a person [overrode the check](#override-a-check-for-one-pull-request) for this commit (the row then shows `pass (overridden)`). |
 | `fail` | A finding of the rule blocks the merge: it is not suppressed, it counts towards the gate (not advisory only), and either the rule is in `error` mode or the finding is not exempt under `gate.newFindingsOnly` and its severity is at or above `gate.failThreshold`. |
 | `warning` | The rule reported a problem that does not block the merge: the rule is in `warning` mode, the finding is below the threshold, the gate or the plugin is advisory only, or the finding is suppressed. |
-| `not run` | The rule is on but did not run: the run had no pull request title, or the PrHygiene check did not run (for example `plugins.PrHygiene.enabled: false`), failed or timed out. For `Linked issue state` also when the check raised no finding but at least one linked issue could not be read ([Linked issue state](#linked-issue-state)). For `Changes in scope` also when the policy defines no areas or the pull request declares no scope, and the check raised no finding ([Changes in scope](#changes-in-scope)). |
+| `not run` | The rule is on but did not run: the run had no pull request title, or the PrHygiene check did not run (for example `plugins.PrHygiene.enabled: false`), failed or timed out. For `Linked issue state` also when the check raised no finding but at least one linked issue could not be read ([Linked issue state](#linked-issue-state)). For `Changes in scope` also when the policy defines no areas or the pull request declares no scope, and the check raised no finding ([Changes in scope](#changes-in-scope)). For `Docstring coverage` also when the changed source could not be parsed or the run had no diff ([Docstring coverage](#docstring-coverage)). |
 
 - **Why.** One short, fixed sentence per row, chosen by finding id and the rule settings, for example `The description lacks 2 required lines, but it does not block the merge.` A description row with the [template-aware check](#template-aware-description-check) on says, for the template findings, `1 required section of the pull request template is empty` (or `2 required sections ... are empty`) and `1 required section of the pull request template still holds only its example text`, and, when it passes, that the description `fills in every required section of the pull request template beyond its example text`. It never repeats the pull request title, the description or a finding message, so no pull request text reaches the table. Every cell is still folded to one line, cut to 200 characters and escaped like the rest of the report.
 - **Summary.** The summary line counts the results, failures first, for example `Pre-merge checks (1 failed, 1 warning, 1 passed)`. It is the bold form that the fork comment publisher turns into plain bold text, so the comment on a fork pull request keeps the layout.
 - **Section and lock.** `report` replaces the whole base section, so a repository policy that sets only `report.annotations` keeps the table on, because the key defaults to on. A value that is not a boolean is reported as an Info `EIP-Config` finding and the table stays on.
-- **In `run-summary.json`.** Every run also writes the checks to `run-summary.json` as `PreMergeChecks`: each check's id (`title`, `description`, `linked-work-item`, `linked-issue`, `scope`), title, mode, result and Why sentence, including the checks that are off, whatever `report.preMergeChecks.enabled` says ([Pre-merge checks](../artefact-schemas.md#pre-merge-checks)). A workflow that follows the review can read it instead of `report.md`.
+- **In `run-summary.json`.** Every run also writes the checks to `run-summary.json` as `PreMergeChecks`: each check's id (`title`, `description`, `linked-work-item`, `linked-issue`, `scope`, `docstrings`), title, mode, result and Why sentence, including the checks that are off, whatever `report.preMergeChecks.enabled` says ([Pre-merge checks](../artefact-schemas.md#pre-merge-checks)). A workflow that follows the review can read it instead of `report.md`.
 - **One check run per check.** `report.checkRuns.enabled: true` (default `false`) asks for one GitHub check run per pre-merge check, so a ruleset could require a single check. The Review Host only records the value as `PreMergeChecks.CheckRunsEnabled`; it creates no check run. The opt-in workflow `eip-check-runs.yml` creates them, from that record, when the caller also has its job with `checks: write` ([One check run per pre-merge check](../cross-repo-consumption.md#one-check-run-per-pre-merge-check-eip-check-runsyml), [Require a single pre-merge check](Adoption-2-Enforce.md#require-a-single-pre-merge-check)). With the switch on and no caller job, nothing is made; with the job and the switch off, the job makes nothing. A value that is not a boolean is an Info `EIP-Config` finding and the key stays off.
 
 ```yaml
@@ -1321,7 +1374,7 @@ A person comments on the pull request, naming the check, the commit they looked 
 - **Teams in `CODEOWNERS`.** The run's own token cannot read who is in a team. A person who is a code owner only through a team can override only when the caller passes the optional `org-read-token` secret ([Cross-repo consumption](../cross-repo-consumption.md)); without it the override is refused with `team-unresolved`.
 - **File names that are not valid UTF-8.** When a changed file has a name that is not valid UTF-8 (the usual way of writing text as bytes), its real folders cannot be read from the name, so `CODEOWNERS` gives nobody the right to override; approvers and `allowedUsers` still can. The same holds when a changed name holds a backslash: git allows `\` in a file name, so `x\docs\y` is one file in the root, but it could be taken for a file in a folder `docs`. A changed file here is any file in the list the override check is given: every changed file the file filter keeps (binary files and files over the size limit left out), before `paths.exclude` is applied, so a file that `paths.exclude` removes still counts.
 - **One commit only.** The override names a commit, and it counts only while that commit is still the head of the pull request. Any new push ends it: comment again with the new commit. The comment must not be edited after it is posted.
-- **Which checks.** Only the five pre-merge checks, and only the ones listed in `checks` and not in `mode: off`. Spelling does not matter (`Scope`, `SCOPE` and `linked_work_item` are read as the checks they look like), but a name that is not one of the five is refused. A secret finding, a finding of `Blocker` severity and an `EIP-Policy-Lock` finding (a repository policy that changes a setting the organisation policy locks, including under `lockViolation: block`) are **never** overridden: they are not among the five checks, and a check that has an active Blocker or secret finding keeps all its findings.
+- **Which checks.** Only the five pre-merge checks `title`, `description`, `linked-work-item`, `linked-issue` and `scope` (the `Docstring coverage` check cannot be overridden), and only the ones listed in `checks` and not in `mode: off`. Spelling does not matter (`Scope`, `SCOPE` and `linked_work_item` are read as the checks they look like), but a name that is not one of the five is refused. A secret finding, a finding of `Blocker` severity and an `EIP-Policy-Lock` finding (a repository policy that changes a setting the organisation policy locks, including under `lockViolation: block`) are **never** overridden: they are not among the five checks, and a check that has an active Blocker or secret finding keeps all its findings.
 - **Pull requests from forks.** Never. The override is recorded as refused with `fork`.
 - **Take it back.** `/eip override-clear <check>` from anyone with write access who did not open the pull request ends the override of that check on every commit (it needs no approval, so a withdrawn approval cannot bring a cleared override back). It counts even when the run cannot read that person's permission, because it only makes the run stricter.
 - **Never unattended.** A pull request with an override has merge risk `Moderate` at least (the reason `check-overridden`), so the [auto-merge recipe](Adoption-2-Enforce.md), which merges only at `Minimal` or `Low`, never merges it on its own: a person decided that the check may pass, and a person should look at the merge.

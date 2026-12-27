@@ -92,7 +92,7 @@ public static class GoldenCaseEngine
             RelatedPullRequests(input, ctx, policyPath, tempPaths), ReviewDetails(input, ctx, policyPath, gate),
             AgentPrompt(applied, policyPath))
         {
-            PreMergeChecks = PreMergeChecks(input, applied, policyPath, gate, advisoryOnly, skills.Contains("PrHygiene")),
+            PreMergeChecks = PreMergeChecks(input, ctx, applied, policyPath, gate, advisoryOnly, skills.Contains("PrHygiene")),
             SecuritySurface = SecuritySurface(ctx, applied, policyPath, skills.Contains("DependencyReview")),
             ChangeType = ChangeType(input, ctx, policyPath)
         };
@@ -126,9 +126,9 @@ public static class GoldenCaseEngine
     /// <summary>
     /// The "Pre-merge checks" block as <c>report.md</c> carries it (report.preMergeChecks.enabled), built from every finding of the run (suppressed ones included),
     /// or empty when the policy turns it off or no prHygiene rule is on. The PrHygiene plugin counts as run with <c>success</c> when the case names it.
-    /// Compared with <c>expected_pre_merge_checks.md</c> when a case has that file.
+    /// Compared with <c>expected_pre_merge_checks.md</c> when a case has that file. The docstring coverage is measured from the case files and diff, as the host does.
     /// </summary>
-    public static string PreMergeChecks(GoldenCaseInput input, IReadOnlyList<Finding> findings, string policyPath, GateConfig gate, IReadOnlySet<string>? advisoryOnly, bool hygieneRan)
+    public static string PreMergeChecks(GoldenCaseInput input, ReviewContext ctx, IReadOnlyList<Finding> findings, string policyPath, GateConfig gate, IReadOnlySet<string>? advisoryOnly, bool hygieneRan)
     {
         if (!PolicyLoader.LoadReportPreMergeChecks(policyPath).Enabled)
             return "";
@@ -136,7 +136,10 @@ public static class GoldenCaseEngine
         PrScopeState? scopeState = config.Scope.Enabled
             ? PrScopeCheck.Declare(config.Scope, PolicyLoader.LoadTemplates(policyPath), PrHygieneSkill.NormaliseBody(input.PrBody), LinkedIssues(input)).State
             : null;
-        var checks = PreMergeChecksBuilder.Build(config, findings, input.PrTitle, hygieneRan ? "success" : null, gate, advisoryOnly, LinkedIssues(input), false, scopeState);
+        var docstrings = config.Docstrings.Enabled
+            ? DocstringCoverageCheck.Measure(config.Docstrings, ctx.RepoRoot, ctx.ChangedFiles, ctx.UnifiedDiff, null, null)
+            : null;
+        var checks = PreMergeChecksBuilder.Build(config, findings, input.PrTitle, hygieneRan ? "success" : null, gate, advisoryOnly, LinkedIssues(input), false, scopeState, docstrings: docstrings);
         var lines = new List<string>();
         PreMergeChecksMarkdown.AppendSection(lines, checks);
         return string.Join("\n", lines).TrimEnd() + (lines.Count > 0 ? "\n" : "");

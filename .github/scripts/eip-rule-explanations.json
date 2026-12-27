@@ -311,6 +311,20 @@
       "doc": "docs/wiki/Policy-cookbook.md#changes-in-scope",
       "suppress": "PrHygiene-Scope"
     },
+    "PrHygiene-Docstrings": {
+      "title": "Docstring coverage of the changed functions",
+      "checks": "Counts the named functions and methods that the pull request adds lines to, in C#, TypeScript, JavaScript, Python and Java files, and the share of them with a doc comment (a `///` or `/** */` comment above it, or a Python docstring). `prHygiene.docstrings` switches the check on and sets the minimum share, 80 per cent by default.",
+      "fix": "Follow the finding: add a doc comment to each function it names. To leave a kind of file out of the count, add a glob to `prHygiene.docstrings.excludePaths`.",
+      "doc": "docs/wiki/Policy-cookbook.md#docstring-coverage",
+      "suppress": "PrHygiene-Docstrings"
+    },
+    "PrHygiene-DocstringCoverage": {
+      "title": "Too few changed functions have a doc comment",
+      "checks": "Reports a pull request whose share of changed functions with a doc comment is below `prHygiene.docstrings.minCoverage`. The message gives the counts and names up to 10 functions without one, with the file and line where each starts.",
+      "fix": "Add a doc comment to each function the message names: a `///` or `/** */` comment right above it in C#, a `/** */` comment in TypeScript, JavaScript or Java, or a docstring as the first line of the body in Python.",
+      "doc": "docs/wiki/Policy-cookbook.md#docstring-coverage",
+      "suppress": "PrHygiene-Docstrings"
+    },
     "SecretScan": {
       "title": "Secret scan",
       "checks": "Matches the added lines of the diff against secret patterns, such as API keys, tokens, private keys and connection strings. The finding names the pattern and the line, never the value.",

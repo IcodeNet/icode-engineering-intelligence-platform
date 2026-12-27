@@ -50,7 +50,7 @@ public static class RunSummaryWriter
 
         return WithMetadata(new RunSummary
         {
-            SchemaVersion = "1.14",
+            SchemaVersion = "1.15",
             GatePassed = gatePassed,
             TotalFindings = findings.Count,
             ActiveFindings = activeFindingsList.Count,
