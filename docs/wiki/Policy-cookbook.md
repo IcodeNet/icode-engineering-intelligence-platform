@@ -573,7 +573,10 @@ report:
 sequenceDiagram
     participant p1_checkout_ts as checkout.ts
     participant p2_pricing_ts as pricing.ts
+    participant p3_reservations_ts as reservations.ts
     p1_checkout_ts->>p2_pricing_ts: priceBasket()
+    p1_checkout_ts->>p3_reservations_ts: reserve()
+    p1_checkout_ts->>p1_checkout_ts: total()
 ```
 
 - **What is drawn.** The changed files are parsed with tree-sitter (C#, TypeScript, TSX, JavaScript, Python and Java). A named function is changed when an added or removed line of the diff falls inside it. The lifelines are the classes, or the file for a module-level function, of the changed functions and of their direct callers and callees in the changed files. An arrow is a call to or from a changed function, labelled with the name that is called, in source order within each caller.
@@ -583,6 +586,7 @@ sequenceDiagram
   - A call on another receiver resolves when the file shows the receiver's class: `new Ledger().post()`, `Gateway().send()`, a static call on the name of a class the file can see (declared in the file, imported by name, or in C# in the file's namespace or a namespace it imports with `using`), or a field, property, parameter or local that the file declares with that one type (`private readonly Ledger _ledger;`, `stock: StockClient`). One parsed class of that name must declare the function. A receiver that is an imported module alias (`import * as pricing from './pricing'`, `import app.console as console`) resolves to that module.
 - **Type bindings are per file.** A name's type is read from the whole file, not from the scope of the call: a name declared with two types anywhere in the file is ambiguous and its calls are not drawn.
 - **What is not drawn.** Every other call: library and built-in calls (`_items.Add(x)` on a `List<int>`, `print()`, `fetch()`), a receiver whose type the file does not declare, a type that no parsed class has, a name that two classes of that name declare, and calls into files that are not part of the change. Constructors (`new Ledger()` itself) and property reads are not drawn as arrows either, so the view never guesses.
+- **At least three steps.** The section is shown only when the diagram has at least 3 steps (arrows). A view of one or two calls says no more than the [walkthrough](#walkthrough) table, so it is left out, with no analysis limit line, because nothing was missed.
 - **No diagram.** A view with more than 8 lifelines or 20 calls, a change with more than 40 source files, 5,000 functions or 2,000,000 characters of source, or changed functions with no call that resolves give no diagram and one `Report.CallView` line under [analysis limits](Troubleshooting.md#why-does-my-report-say-analysis-was-limited). A change with no changed function in a parsed file (documentation or config only) has neither.
 - **Names from the pull request.** Function, class and file names come from the pull request, so the view keeps only letters, digits, spaces and `_ . / ( ) -` in a label and gives each lifeline a generated id. A name cannot close the code block, start a Mermaid directive or link, or add text outside the diagram.
 - **Section.** `report` replaces the whole base section like any other section, and a `report` section without `sequenceDiagram` keeps the view on.
