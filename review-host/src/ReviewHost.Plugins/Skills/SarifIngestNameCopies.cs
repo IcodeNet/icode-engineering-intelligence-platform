@@ -9,7 +9,7 @@ namespace ReviewHost.Skills;
 
 /// <summary>
 /// Puts each collected result under the changed names it may be about (<see cref="SarifIngestSkill.UnderChangedNames"/>), keeps one copy per name of
-/// findings with the same rule, file, line and message (never merging EIP's incomplete-read finding, which has <see cref="Finding.AlwaysGates"/>, with a
+/// findings with the same rule, file, line and message, the most severe (never merging EIP's incomplete-read finding, which has <see cref="Finding.AlwaysGates"/>, with a
 /// scanner result), and holds each source to its <c>maxFindings</c> again, since copies under several names count
 /// as findings too. A copy that the cap leaves out is never dropped without a word: it is counted as a cap in Analysis limits and, as for any cap,
 /// gives a note for an advisory source and the incomplete-read finding for a gating one.
@@ -18,14 +18,26 @@ internal static class SarifIngestNameCopies
 {
     internal static List<Finding> Reported(IReadOnlyList<Finding> collected, IReadOnlyList<string> changedFiles, IngestConfig config, AnalysisLimits? limits, List<string> notes)
     {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var reported = collected
-            .SelectMany(f => SarifIngestSkill.UnderChangedNames(f, changedFiles))
-            .Where(f => seen.Add($"{f.Rule}|{f.File}|{f.Line}|{f.Message}|{f.IsSecret}|{f.AlwaysGates}"))
-            .ToList();
+        var reported = MostSevereOfEachKey(collected.SelectMany(f => SarifIngestSkill.UnderChangedNames(f, changedFiles)));
         foreach (var source in config.Sources)
             reported = HeldToCap(reported, source, config.Sources, limits, notes);
         return reported;
+    }
+
+    // One pass: per deduplication key, the most severe copy (the first of them on a tie), at the place of the key's first copy. The order of the
+    // keys is kept, so each source stays most severe first and no finding moves across sources.
+    private static List<Finding> MostSevereOfEachKey(IEnumerable<Finding> copies)
+    {
+        var best = new Dictionary<(string, string, int?, string, bool, bool), (int Position, Finding Copy)>();
+        foreach (var copy in copies)
+        {
+            var key = (copy.Rule, copy.File, copy.Line, copy.Message, copy.IsSecret, copy.AlwaysGates);
+            if (!best.TryGetValue(key, out var kept))
+                best[key] = (best.Count, copy);
+            else if (copy.Severity > kept.Copy.Severity)
+                best[key] = (kept.Position, copy);
+        }
+        return best.Values.OrderBy(v => v.Position).Select(v => v.Copy).ToList();
     }
 
     private static List<Finding> HeldToCap(List<Finding> findings, IngestSource source, IReadOnlyList<IngestSource> sources, AnalysisLimits? limits, List<string> notes)

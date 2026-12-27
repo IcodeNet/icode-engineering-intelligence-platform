@@ -24,7 +24,9 @@ public class SarifIngestSkillTests : IDisposable
         return new SarifIngestSkill(dir ?? (() => _ws.Ingest)).Evaluate(context);
     }
 
-    private IReadOnlyList<AnalysisLimit> RunForLimits(string policyYaml, string[] changed)
+    private IReadOnlyList<AnalysisLimit> RunForLimits(string policyYaml, string[] changed) => RunWithLimits(policyYaml, changed).Limits;
+
+    private (IReadOnlyList<Finding> Findings, IReadOnlyList<AnalysisLimit> Limits) RunWithLimits(string policyYaml, string[] changed)
     {
         var context = new ReviewContext
         {
@@ -32,8 +34,8 @@ public class SarifIngestSkillTests : IDisposable
             PolicyPath = _ws.WritePolicy(policyYaml),
             ChangedFiles = changed
         };
-        new SarifIngestSkill(() => _ws.Ingest).Evaluate(context);
-        return context.Limits.Snapshot();
+        var findings = new SarifIngestSkill(() => _ws.Ingest).Evaluate(context);
+        return (findings, context.Limits.Snapshot());
     }
 
     private static List<Finding> Ingested(IReadOnlyList<Finding> findings) =>
@@ -1094,9 +1096,12 @@ public class SarifIngestSkillTests : IDisposable
         _ws.WriteIngest("scan.sarif", Sarif(Result("R1", "error", SarifWriter.ArtifactUri(lossy), 2)));
         var policy = $"ingest:\n  - name: scan\n    path: scan.sarif\n    maxFindings: 1\n    advisory: {(advisory ? "true" : "false")}\n";
 
-        var findings = Run(policy, [lossy, "src/a%41%FF.js"]);
+        var (findings, limits) = RunWithLimits(policy, [lossy, "src/a%41%FF.js"]);
 
         Assert.Single(findings, f => f.Rule == "scan.R1");
+        var limit = Assert.Single(limits);
+        Assert.Equal(("SarifIngest", "cap", (int?)1), (limit.Area, limit.Kind, limit.Count));
+        Assert.Equal("Source 'scan': 2 findings are in scope once each result is reported under every changed name it may be about; only the most severe 1 are reported (maxFindings), and 1 are not.", limit.Detail);
         if (advisory)
             Assert.Contains(Notes(findings), n => n.Contains("maxFindings", StringComparison.Ordinal) && n.Contains("every changed name", StringComparison.Ordinal));
         else
@@ -1135,5 +1140,103 @@ public class SarifIngestSkillTests : IDisposable
         var (statused, _) = BaselineStore.Apply(findings, baseline);
         var gate = new GateConfig { FailThreshold = Severity.Major, AdvisoryOnly = false, NewFindingsOnly = true };
         Assert.False(GateLogic.Passes(statused, gate));
+    }
+
+    // One source reports the same rule on the same line twice, at different SARIF levels: warning (Minor) first, then error (Major). The copies are
+    // merged into one finding, and the one kept is the most severe, whatever the order the scanner wrote them in.
+    [Theory]
+    [InlineData("warning", "error")]
+    [InlineData("error", "warning")]
+    public void DuplicateResultsAtDifferentLevels_KeepTheMostSevere(string first, string second)
+    {
+        _ws.WriteIngest("a.sarif", Sarif(Result("R1", first, "src/a.cs", 3) + "," + Result("R1", second, "src/a.cs", 3)));
+
+        var findings = Run("ingest:\n  - name: scan\n    path: a.sarif\n    scope: all\n", []);
+
+        var finding = Assert.Single(Ingested(findings));
+        Assert.Equal(Severity.Major, finding.Severity);
+    }
+
+    // A file name or a message may hold a "|". Results that differ in where it falls are different results: "src/a" line 1 with the message "2|m"
+    // and "src/a|1" line 2 with the message "m" are both reported.
+    [Fact]
+    public void ResultsThatDifferOnlyAroundAPipe_AreBothReported()
+    {
+        _ws.WriteIngest("a.sarif", Sarif(Result("R1", "error", "src/a", 1, "2|m") + "," + Result("R1", "error", "src/a|1", 2, "m")));
+
+        var findings = Run("ingest:\n  - name: scan\n    path: a.sarif\n    scope: all\n", []);
+
+        Assert.Equal(new[] { ("src/a", (int?)1, "2|m"), ("src/a|1", (int?)2, "m") }, Ingested(findings).Select(f => (f.File, f.Line, f.Message)).OrderBy(t => t.File, StringComparer.Ordinal).ToArray());
+    }
+
+    // A secret copy and a plain copy of one result are different findings, so both are reported, whatever their levels.
+    [Fact]
+    public void ASecretAndAPlainCopyOfOneResult_AreBothReported()
+    {
+        var secret = Result("R1", "warning", "src/a.cs", 3).TrimEnd('}') + ",\"properties\":{\"tags\":[\"secret\"]}}";
+        _ws.WriteIngest("a.sarif", Sarif(secret + "," + Result("R1", "error", "src/a.cs", 3)));
+
+        var findings = Run("ingest:\n  - name: scan\n    path: a.sarif\n    scope: all\n", []);
+
+        Assert.Equal(new[] { (false, Severity.Major), (true, Severity.Minor) }, Ingested(findings).Select(f => (f.IsSecret, f.Severity)).OrderBy(t => t.IsSecret).ToArray());
+    }
+
+    private static readonly IngestConfig ScanConfig = new() { Sources = [new IngestSource { Name = "scan", Pattern = "a.sarif" }] };
+
+    private static Finding Copy(Severity severity, string rule = "scan.R1", string file = "src/a.cs", int line = 3, string message = "m") =>
+        new() { Id = $"SarifIngest-{rule}", Rule = rule, Severity = severity, Message = message, File = file, Line = line, Category = "Ingest" };
+
+    // Copies that meet only when one result is reported under several changed file names are merged too, and the most severe one is kept.
+    [Fact]
+    public void DuplicateCopiesUnderChangedNames_KeepTheMostSevere()
+    {
+        var reported = SarifIngestNameCopies.Reported([Copy(Severity.Minor), Copy(Severity.Major)], ["src/a.cs"], ScanConfig, null, []);
+
+        Assert.Equal(Severity.Major, Assert.Single(reported).Severity);
+    }
+
+    // Of copies at the same severity, the first is kept.
+    [Fact]
+    public void DuplicateCopiesAtTheSameSeverity_KeepTheFirst()
+    {
+        var first = Copy(Severity.Major) with { Suggestion = "first" };
+        var second = Copy(Severity.Major) with { Suggestion = "second" };
+
+        var reported = SarifIngestNameCopies.Reported([first, second], ["src/a.cs"], ScanConfig, null, []);
+
+        Assert.Equal("first", Assert.Single(reported).Suggestion);
+    }
+
+    // The key holds every part on its own, so a "|" in a file name or message cannot make two copies look the same.
+    [Fact]
+    public void CopiesThatDifferOnlyAroundAPipe_AreBothReported()
+    {
+        var reported = SarifIngestNameCopies.Reported(
+            [Copy(Severity.Major, file: "src/a", line: 1, message: "2|m"), Copy(Severity.Major, file: "src/a|1", line: 2, message: "m")], ["src/a", "src/a|1"], ScanConfig, null, []);
+
+        Assert.Equal(2, reported.Count);
+    }
+
+    // A secret copy and a plain copy of one result are both reported.
+    [Fact]
+    public void ASecretAndAPlainCopy_AreBothReported()
+    {
+        var reported = SarifIngestNameCopies.Reported([Copy(Severity.Minor) with { IsSecret = true }, Copy(Severity.Major)], ["src/a.cs"], ScanConfig, null, []);
+
+        Assert.Equal(new[] { (true, Severity.Minor), (false, Severity.Major) }, reported.Select(f => (f.IsSecret, f.Severity)).ToArray());
+    }
+
+    // Merging keeps the order the findings come in: each source's results most severe first, then its incomplete-read finding, source by source.
+    // A Major result of a later source does not move ahead of a Minor result or the incomplete-read finding of an earlier one.
+    [Fact]
+    public void MergingCopies_KeepsTheOrderOfTheOtherFindings()
+    {
+        var config = new IngestConfig { Sources = [new IngestSource { Name = "scan", Pattern = "a.sarif" }, new IngestSource { Name = "lint", Pattern = "b.sarif" }] };
+        var incomplete = SarifIngest.IncompleteSourceFinding(config.Sources[0], ["a problem"]);
+        Finding[] collected = [Copy(Severity.Major, message: "a"), Copy(Severity.Minor, message: "b"), incomplete, Copy(Severity.Major, "lint.R2", message: "c"), Copy(Severity.Minor, "lint.R2", message: "d")];
+
+        var reported = SarifIngestNameCopies.Reported(collected, ["src/a.cs"], config, null, []);
+
+        Assert.Equal(new[] { "scan.R1 a", "scan.R1 b", "scan.ingest-incomplete", "lint.R2 c", "lint.R2 d" }, reported.Select(f => f.AlwaysGates ? f.Rule : $"{f.Rule} {f.Message}").ToArray());
     }
 }
