@@ -58,6 +58,11 @@ on:
         required: false
         default: ""
         type: string
+      post-comment:
+        description: "If true (default), post the report as the sticky pull request comment. False writes it to the job summary and to the <artifact-prefix>-comment artefact instead, posts no comment, and deletes an earlier comment that carries this review's marker (comment-key), so a second review of the same pull request, such as a self-test, adds no comment of its own. Needs engine reviewhost."
+        required: false
+        default: true
+        type: boolean
       sarif-category:
         description: "Code Scanning category of the SARIF upload (SARIF is the results file format that Code Scanning reads; the upload shows the findings as annotations on the diff). Code Scanning keeps one analysis per category and commit, so two reviews of one pull request that upload in the same category replace each other's annotations; give each its own. Default eip-review. Letters, digits, '.', '_', '-' and '/', at most 100 characters; any other value fails the run early."
         required: false
@@ -1428,7 +1433,7 @@ jobs:
 
       - name: List pull request comments for Setup status
         id: setupcomments
-        if: ${{ github.event.pull_request.number != null && github.event.pull_request.head.repo.fork == false && steps.setupstatus.outputs.needs-attention != '' && steps.setupstatus.outputs.needs-attention != '0' && always() }}
+        if: ${{ github.event.pull_request.number != null && github.event.pull_request.head.repo.fork == false && inputs.post-comment && steps.setupstatus.outputs.needs-attention != '' && steps.setupstatus.outputs.needs-attention != '0' && always() }}
         continue-on-error: true
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
@@ -1453,7 +1458,7 @@ jobs:
       # Single sticky comment: update the oldest comment with this review's marker (comment-key) and delete any others so only one
       # remains. The script runs from the EIP checkout, not from the pull request.
       - name: Upsert sticky PR comment
-        if: ${{ github.event.pull_request.number != null && github.event.pull_request.head.repo.fork == false && always() }}
+        if: ${{ github.event.pull_request.number != null && github.event.pull_request.head.repo.fork == false && inputs.post-comment && always() }}
         env:
           EIP_COMMENT_KEY: ${{ inputs.comment-key }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -1461,6 +1466,29 @@ jobs:
           script: |
             const upsert = require(process.env.GITHUB_WORKSPACE + "/.eip-repo/.github/scripts/upsert-sticky-comment.js");
             await upsert({ github, context, core, key: process.env.EIP_COMMENT_KEY, bodyPath: "pr-comment.md" });
+
+      # post-comment false: the comment body is kept as an artefact (it is in the job summary too) and no comment is posted.
+      - name: Upload comment body artifact
+        if: ${{ !inputs.post-comment && always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact-prefix }}-comment
+          path: pr-comment.md
+          retention-days: ${{ inputs.artifact-retention-days }}
+          if-no-files-found: ignore
+
+      # post-comment false: an earlier comment with this review's marker (from a run before the input was set) is deleted, so the
+      # pull request keeps only the comments of the reviews that post one. Comments of other reviews and of people are never touched.
+      - name: Delete this review's earlier PR comment
+        if: ${{ github.event.pull_request.number != null && github.event.pull_request.head.repo.fork == false && !inputs.post-comment && always() }}
+        continue-on-error: true
+        env:
+          EIP_COMMENT_KEY: ${{ inputs.comment-key }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const remove = require(process.env.GITHUB_WORKSPACE + "/.eip-repo/.github/scripts/delete-sticky-comment.js");
+            await remove({ github, context, key: process.env.EIP_COMMENT_KEY });
 
       # Opt-in (suggestions input and review.suggestions.enabled in the base policy). Posts the fixes in findings.json as suggestion comments in
       # one review. The script runs from the EIP checkout, not from the pull request, and reads the host's findings.json. It posts nothing for a fork
