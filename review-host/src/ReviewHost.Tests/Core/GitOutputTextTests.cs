@@ -151,4 +151,24 @@ public class GitOutputTextTests
     {
         Assert.Equal(shown, GitQuotedPath.DisplayForm(lossy));
     }
+
+    // A glob that hides a file matches a name that is not valid UTF-8 only when it matches both readings. src/** matches only its display form,
+    // "src/bad<U+FFFD>.js" (the name as written starts with a quote), so it neither puts the file in a scope area nor removes it from a custom rule.
+    [Fact]
+    public void AScopeAreaOrACustomRuleExclude_ThatMatchesOnlyTheDisplayForm_DoesNotHideTheFile()
+    {
+        const string lossy = "\"src/bad\\377.js\"";
+        var srcOnly = new List<System.Text.RegularExpressions.Regex> { CustomRuleGlob.ToRegex("src/**") };
+        var everything = new List<System.Text.RegularExpressions.Regex> { CustomRuleGlob.ToRegex("**") };
+        var rule = new CustomRule { Id = "acme-rule", Pattern = new System.Text.RegularExpressions.Regex("x"), Exclude = srcOnly };
+        var ruleForAll = new CustomRule { Id = "acme-rule", Pattern = new System.Text.RegularExpressions.Regex("x"), Exclude = everything };
+
+        Assert.False(ReviewHost.Skills.PrScopeCheck.IsInScope(srcOnly, lossy));
+        Assert.True(rule.AppliesTo(lossy));
+        // A glob that matches both readings still applies, as for any name.
+        Assert.True(ReviewHost.Skills.PrScopeCheck.IsInScope(everything, lossy));
+        Assert.False(ruleForAll.AppliesTo(lossy));
+        Assert.True(ReviewHost.Skills.PrScopeCheck.IsInScope(srcOnly, "src/caf\u00e9.js"));
+        Assert.False(rule.AppliesTo("src/caf\u00e9.js"));
+    }
 }

@@ -135,7 +135,7 @@ public class DiffServiceGitTests : IDisposable
 
     /// <summary>
     /// Writes <paramref name="content"/> to a file whose name is given as a shell <c>printf</c> format with octal escapes, so its bytes need not be
-    /// valid UTF-8. False when the file system refuses such a name (macOS APFS, for example, may), so the test can be skipped there.
+    /// valid UTF-8. False when it could not be made; a test that needs one is a <see cref="RawNameFactAttribute"/>, skipped where such a name cannot be made.
     /// </summary>
     private bool TryWriteRawName(string printfName, string content)
     {
@@ -169,13 +169,10 @@ public class DiffServiceGitTests : IDisposable
         return true;
     }
 
-    [Fact]
+    [RawNameFact]
     public void ANameThatIsNotValidUtf8_AndItsReplacementCharacterTwin_HaveSeparateKeys_AndTheListKeyIsTheDiffKey()
     {
-        if (OperatingSystem.IsWindows())
-            return; // A name that is not valid UTF-8 cannot be made on Windows; CI runs on Linux.
-        if (!CommitLossyFile("lossy line\n", out var baseSha, out _))
-            return; // The file system refuses a name that is not valid UTF-8.
+        Assert.True(CommitLossyFile("lossy line\n", out var baseSha, out _), "sh and printf could not make the file whose name is not valid UTF-8.");
         Write(TwinName, "c\nsafe\na\nb\nkey " + FakeKey + "\ntwin line\n");
         Git("commit", "-q", "-am", "twin");
         var headSha = Git("rev-parse", "HEAD");
@@ -191,13 +188,10 @@ public class DiffServiceGitTests : IDisposable
         Assert.Contains(LossyKey, DiffService.Filter(_root, changed).Kept);
     }
 
-    [Fact]
+    [RawNameFact]
     public void SecretScanRecovery_ForANameThatIsNotValidUtf8_ScansItsAddedLines_NeverReadsTheTwin_AndRecordsTheLimit()
     {
-        if (OperatingSystem.IsWindows())
-            return; // A name that is not valid UTF-8 cannot be made on Windows; CI runs on Linux.
-        if (!CommitLossyFile("safe\nkey " + FakeKey + "\n", out var baseSha, out var headSha))
-            return; // The file system refuses a name that is not valid UTF-8.
+        Assert.True(CommitLossyFile("safe\nkey " + FakeKey + "\n", out var baseSha, out var headSha), "sh and printf could not make the file whose name is not valid UTF-8.");
         // The diff from git, cut off: its hunk header promises a line more than it holds, so the scan cannot follow it and tries to read the file whole.
         var diff = DiffService.GetUnifiedDiff(_root, baseSha, headSha)!;
         Assert.Contains("@@ -0,0 +1,2 @@", diff);
@@ -219,18 +213,15 @@ public class DiffServiceGitTests : IDisposable
         Assert.Contains("not valid UTF-8", limit.Detail, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [RawNameFact]
     public void QuoteBytes_WritesANameAsGitQuotesIt()
     {
-        if (OperatingSystem.IsWindows())
-            return; // These names cannot be made on Windows; CI runs on Linux.
         Git("init", "-q");
         // Each name as a printf format: a byte that is not valid UTF-8, a valid non-ASCII letter, control characters, a quote, a backslash, DEL, a space.
         string[] formats = ["q/bad\\377.js", "q/caf\\303\\251.js", "q/t\\tn\\nr\\rv\\vf\\fa\\ab\\b.js", "q/c\\001\\037.js", "q/q\\\"b\\\\\\\\.js", "q/del\\177.js", "q/mix \\303\\251\\200.js"];
         foreach (var format in formats)
         {
-            if (!TryWriteRawName(format, "x\n"))
-                return; // The file system refuses one of the names.
+            Assert.True(TryWriteRawName(format, "x\n"), $"sh and printf could not make the file '{format}'.");
         }
         Git("add", "-A");
 
