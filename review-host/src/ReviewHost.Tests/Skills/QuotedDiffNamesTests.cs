@@ -77,6 +77,14 @@ public class QuotedDiffNamesTests
 
     [Theory]
     [MemberData(nameof(QuotedNames))]
+    public void ComponentComplexity_KeysAQuotedName_AsTheDiffReaderDoes(string quoted, string key)
+    {
+        var (_, _, _, contributions) = ReviewHost.Skills.Dimensions.ComponentComplexityAnalyzer.AnalyzeDiffComplexitySignalsWithLocations(Scored(quoted));
+        Assert.Equal(key, Assert.Single(contributions).File);
+    }
+
+    [Theory]
+    [MemberData(nameof(QuotedNames))]
     public void CallViewChangedLines_KeyAQuotedName_AsTheDiffReaderDoes(string quoted, string key)
     {
         var lines = ReviewHost.Skills.CallGraph.ChangeCallViewBuilder.ChangedLines(Scored(quoted));
@@ -95,6 +103,7 @@ public class QuotedDiffNamesTests
         Assert.Equal(new[] { name }, ReviewHost.Skills.AstMetrics.DiffHunkParser.Parse(diff).Keys);
         Assert.Equal(name, Assert.Single(ReviewHost.Skills.Dimensions.CognitiveComplexityAnalyzer.ComputeCognitiveComplexityWithLocations(diff).PerFile).File);
         Assert.Equal(name, Assert.Single(ReviewHost.Skills.Dimensions.NestingDepthAnalyzer.ComputeMaxNestingDepthWithLocations(diff).PerFile).File);
+        Assert.Equal(name, Assert.Single(ReviewHost.Skills.Dimensions.ComponentComplexityAnalyzer.AnalyzeDiffComplexitySignalsWithLocations(diff).Contributions).File);
         Assert.Equal(new[] { name }, ReviewHost.Skills.CallGraph.ChangeCallViewBuilder.ChangedLines(diff).Keys);
     }
 
@@ -150,5 +159,7 @@ public class QuotedDiffNamesTests
         Assert.Equal(new[] { "src/x.cs", "src/y.cs" }, cognitive.Keys.Order(StringComparer.Ordinal));
         var nesting = ReviewHost.Skills.Dimensions.NestingDepthAnalyzer.ComputeMaxNestingDepthWithLocations(diff).PerFile.ToDictionary(f => f.File);
         Assert.Equal((2, 2), (nesting["src/x.cs"].MaxDepth, nesting["src/x.cs"].Line));
+        var signals = ReviewHost.Skills.Dimensions.ComponentComplexityAnalyzer.AnalyzeDiffComplexitySignalsWithLocations(diff).Contributions;
+        Assert.Equal(new[] { "src/x.cs", "src/y.cs" }, signals.Select(c => c.File).Distinct().Order(StringComparer.Ordinal));
     }
 }

@@ -18,7 +18,7 @@ internal enum DiffLineKind
 
 /// <summary>
 /// Follows the file and the new-file line number of a unified diff, one line at a time, for the readers that need them: the AST metrics hunk
-/// ranges and the PR risk dimensions that score added code (cognitive complexity and nesting depth). A <c>+++</c> header names the file as
+/// ranges and the PR risk dimensions that score added code (cognitive complexity, nesting depth, and the conditional and branching counts). A <c>+++</c> header names the file as
 /// <see cref="UnifiedDiffLines"/> keys it (<see cref="GitQuotedPath.NewHeaderPath"/>): a name git writes in quotes is decoded, a name that is not
 /// valid UTF-8 keeps the quoted text, and <c>/dev/null</c> gives no file. A <c>@@</c> header sets the line number to its new-file start, or 1 when it
 /// does not read, and its old and new line counts (1 when left out) are followed: while either is above zero a line is part of the hunk, so an
