@@ -281,19 +281,20 @@ public class InterfaceChangeRiskAnalyzerTests
     }
 
     // Python: private helpers (a leading _) and dunders are not counted, at module level or as methods; public module-level def, async def and class
-    // count with their name (for __all__), and public methods (indented def or async def) count with no name, as __all__ lists module-level names only.
+    // count with their name (for __all__), and public methods and nested classes (indented def, async def or class) count with no name, as __all__
+    // lists module-level names only.
     [Fact]
     public void Python_CountsPublicModuleLevelNamesAndPublicMethods()
     {
         var diff = FileDiff("src/acme_orders/api.py", 1,
             "def _helper():", "def __private():", "class _Hidden:", "    def _method(self):", "    def __init__(self):", "    def __eq__(self, other):",
             "    class Inner:", "    def submit(self):", "    async def refresh(self):",
-            "def create_order(order):", "async def fetch_order(order_id):", "class OrderClient:");
+            "def create_order(order):", "async def fetch_order(order_id):", "class OrderClient:", "    class _Cache:", "        class Page:");
 
         var changes = Changes(diff);
 
-        Assert.Equal(new string?[] { null, null, "create_order", "fetch_order", "OrderClient" }, changes.Select(c => c.Name));
-        Assert.Equal(new int?[] { 8, 9, 10, 11, 12 }, changes.Select(c => c.Line));
+        Assert.Equal(new string?[] { null, null, null, "create_order", "fetch_order", "OrderClient", null }, changes.Select(c => c.Name));
+        Assert.Equal(new int?[] { 7, 8, 9, 10, 11, 12, 14 }, changes.Select(c => c.Line));
     }
 
     // Public methods are not filtered by __all__: a class's methods are its interface whether or not the module lists the class.
@@ -378,8 +379,8 @@ public class InterfaceChangeRiskAnalyzerTests
 
     [Theory]
     [InlineData("__all__ = ['a', \"b\"]\n", "a,b")]
-    [InlineData("__all__: list[str] = (\n  'a',\n  'b',  # note\n)\n__all__ += ['c']\n", "a,b,c")]
-    [InlineData("__all__ = []\n__all__.extend(['d'])\n", "d")]
+    [InlineData("__all__: list[str] = (\n  'a',\n  'b',  # note\n)\n", "a,b")]
+    [InlineData("__all__ = []\n", "")]
     // A bracket in a comment inside the list is not the list's end: comments are ignored, so the names are read in full.
     [InlineData("__all__ = [  # see [docs]\n    'a',\n    'b',\n]\n", "a,b")]
     // __all__ text in a docstring or other triple-quoted string is ignored.
@@ -389,6 +390,17 @@ public class InterfaceChangeRiskAnalyzerTests
     // Any statement on __all__ that is not read in full leaves the list unknown.
     [InlineData("__all__ = ['a']\n__all__ += _extra\n", null)]
     [InlineData("__all__ = ['a']\n__all__.append('b')\n", null)]
+    // Only a plain assignment is read: any other use of __all__, anywhere on a line, leaves the list unknown.
+    [InlineData("__all__ = ['a']\n__all__ += ['b']\n", null)]
+    [InlineData("__all__ = []\n__all__.extend(['d'])\n", null)]
+    [InlineData("__all__ = ['a']\nx = 1; __all__ += hidden\n", null)]
+    [InlineData("__all__ = ['a']\ndel __all__\n", null)]
+    [InlineData("__all__ = ['a']\nglobals()[\"__all__\"].append('b')\n", null)]
+    [InlineData("__all__ = ['a']\nif not names: globals()['__all__'] = names\n", null)]
+    // A triple-quoted string inside the list may hold a name, so the list is not read.
+    [InlineData("__all__ = [\"a\", \"\"\"b\"\"\"]\n", null)]
+    [InlineData("__all__ = [\n    'a',\n    \'\'\'b\'\'\',\n]\n", null)]
+    [InlineData("__all__ = ['a', r\"\"\"b\"\"\"]\n", null)]
     [InlineData("__all__ = ['a'] + other.__all__\n", null)]
     [InlineData("__all__ = ['a']; __all__ += ['b']\n", null)]
     [InlineData("__all__ = ['a']\nif TYPE_CHECKING:\n    __all__ += ['b']\n", null)]

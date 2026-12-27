@@ -11,7 +11,7 @@ The inspection engine and its place in the PR workflow.
 - Review Host runtime, finding contract and gate logic
 - Diff- and changed-file-scoped review context
 - Parallel plugin runtime with failure isolation and timeouts
-- Architecture boundary, secret scan, test expectation and PR risk plugins (the interface change signal skips test files and, in Python, counts only public module-level names, respecting `__all__`)
+- Architecture boundary, secret scan, test expectation and PR risk plugins (the interface change signal skips test files and, in Python, counts only public names, respecting `__all__` for module-level ones)
 - Secret pattern pack: 21 named provider patterns with their own severity and description, and a dedicated scanner through `ingest` as the recommended control, whose results are secret findings like `SecretScan` ([Secret scan](wiki/Secret-scan.md))
 - Reusable GitHub Actions workflow on the merge ref, artefact upload and a single sticky PR comment
 - Hardening: size limits, binary skip, pinned actions, fork safety (including a `workflow_run` publisher for the fork pull request comment, [Fork pull requests](wiki/Fork-pull-requests.md)), artefacts on failure
