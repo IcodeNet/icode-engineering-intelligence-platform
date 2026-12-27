@@ -54,7 +54,7 @@ Legend: **Yes** = described in the linked source; **Part** = partly; **n/f** = n
 
 ### Sources
 
-All read in December 2026:
+Read in December 2026, except where a source says it comes from search results only:
 
 - [S1] SonarQube Server 2026.1 LTA (Long-Term Active, SonarSource's long-term support release), what's new: <https://www.sonarsource.com/products/sonarqube/whats-new/2026-1/>; and 2026.6 release notes (MCP sign-in, new secret shapes such as GitHub App tokens): <https://docs.sonarsource.com/sonarqube-server/2026.6/server-update-and-maintenance/release-notes>
 - [S2] SonarQube Cloud, introduction to quality gates (the default gate: coverage on new code at least 80%, duplication on new code at most 3%, ignored below 20 new lines): <https://docs.sonarsource.com/sonarqube-cloud/standards/managing-quality-gates/introduction-to-quality-gates>. The page carries no date; it is the current version.
@@ -72,6 +72,11 @@ All read in December 2026:
 - [Q1] Qodo 3.1, October 2026 (automatic deactivation of rules that teams ignore, analytics of findings and acceptance): <https://qodo.ai/blog/latest-updates-to-qodo-october-2026>
 - [R1] CodeRabbit changelog, August to December 2026 (pre-merge checks as Markdown files, learnings, autofix, hosted MCP server, triage): <https://docs.coderabbit.ai/changelog>
 - [R2] CodeRabbit pre-merge checks, March 2026 (title, description, linked issue and scope checks; custom checks in plain English; warning or error mode): <https://coderabbit.ai/blog/pre-merge-checks-built-in-and-custom-pr-enforced>
+- [R3] CodeRabbit Explain, formerly Change Stack (a pull request as layers in a reading order, with chat and review actions; from search results, not read): <https://docs.coderabbit.ai/explain>
+- [R4] CodeRabbit Verify (test scenarios written from a pull request and run in a sandbox; beta; from search results, not read): <https://docs.coderabbit.ai/verify>
+- [R5] CodeRabbit Finishing Touches (fix review findings, resolve conflicts, generate unit tests and docstrings, custom recipes; from search results, not read): <https://docs.coderabbit.ai/finishing-touches>
+- [R6] CodeRabbit merge risk (a risk level with its reason on each pull request; from search results, not read): <https://docs.coderabbit.ai/pr-reviews/merge-risk>
+- [R7] CodeRabbit Security architecture review (design-level security risk; from search results, not read): <https://docs.coderabbit.ai/security/architecture-review>
 - [B1] Cursor Bugbot learning, April 2026 (rules learned from reactions, replies and reviewer comments, disabled when the signal turns negative): <https://cursor.com/blog/bugbot-learning>
 - [A1] Amp news, Agentic Review, 18 December 2025 (a review agent in its own panel, a summary of the changes per file and overall, a recommended order in which to review the files): <https://ampcode.com/news/agentic-code-review>
 
@@ -181,6 +186,92 @@ Ranked by value to a buyer for the effort, favouring features that run offline i
 - **How it fits.** The Review Host can already run locally; a server mode would wrap it with no network access.
 - **Risk.** High effort and a new attack surface (an agent passing untrusted input), so it needs a design note first. An agent that changes code from these results may take only the findings that [Auto-fix eligibility](wiki/Auto-fix-eligibility.md) allows.
 
+## CodeRabbit parity, ranked
+
+The owner asked on 27 December 2026 that EIP be at least as useful as CodeRabbit on each area of its pull request comment that the owner listed, and that every gap below be built. This section lists each area, says where EIP stands, and ranks the gaps the same way as the list above (value for the effort, offline first). AI-assisted features stay behind EIP's AI switch and show "not checked" when AI is off, so EIP keeps working with no model.
+
+**Already equal or ahead:** a merge risk level with its reason, estimated review effort, a review of only the commits since the last review, and a "Prompt for AI agents" block per finding. EIP is also ahead on a deterministic merge gate, an organisation policy that a pull request cannot weaken, the secret scan, action pinning, dependency and licence review, the AI use inventory, changed-line coverage, SARIF in and out, and running in the buyer's own CI with no rate limit. An MCP server is not yet built; it is feature 12 above.
+
+### 13. One comment and a short top (S)
+
+- **What it is.** One EIP comment per pull request, opening with the risk badge and a two-line reason, then folded sections with a count in each summary line (findings, walkthrough, pre-merge checks, since last review). The full report appears once.
+- **Who has it.** CodeRabbit's comment opens with merge risk and folds the rest [R6].
+- **How it fits.** A change to the report layout and golden tests; this repository's self-test stops posting its own comment.
+
+### 14. Security surface rating (S)
+
+- **What it is.** A deterministic Low, Medium or High rating with one line per signal: paths about auth, crypto, secrets or permissions; workflow `permissions:` or `secrets:` changes; a new network call or process start; a new dependency; CODEOWNERS or policy changes; unpinned actions.
+- **Who has it.** CodeRabbit's "Security architecture risk" line, from its security architecture review [R7].
+- **How it fits.** Built from signals EIP already computes, plus a few path and pattern rules; a folded line near the top.
+
+### 15. Change type and severity of the issue fixed (S)
+
+- **What it is.** A label such as "Bug fix · severity of the issue fixed: Low", from the title, the linked issue and the files changed, with "not sure" when the signals disagree.
+- **How it fits.** Deterministic rules first (conventional-commit prefixes, issue labels, test-only or docs-only changes); an AI reading only when AI is on.
+
+### 16. Related pull requests and issues (M)
+
+- **What it is.** The pull requests and issues that touched the same functions recently, including the one that most likely brought in the code this pull request fixes (from `git blame` on the changed lines).
+- **How it fits.** Git history and the GitHub API in the workflow, capped and offline-safe (git only when the API is not available).
+
+### 17. Walkthrough in prose (M)
+
+- **What it is.** A few plain sentences per area saying what changed and why, above today's table.
+- **How it fits.** A deterministic summary from the change call view first; an AI-written paragraph behind the AI switch.
+
+### 18. Sequence diagram (M)
+
+- **What it is.** A Mermaid diagram of the calls the change adds or alters, when it crosses several components.
+- **How it fits.** Built from the change call view EIP already has; shown only when it has at least three steps.
+
+### 19. Pre-merge checks and the linked issue check (M)
+
+- **What it is.** A list of checks with pass, fail or "not checked" and one line of why: title, description against the template, docstring coverage on changed functions, and whether the pull request does what its linked issue asks. Custom checks in plain English are feature 10.
+- **Who has it.** CodeRabbit pre-merge checks [R2].
+- **How it fits.** Title, template and docstring coverage are deterministic; the issue check needs AI and says "not checked" without it.
+
+### 20. Line comments with a suggested fix (M)
+
+- **What it is.** A review comment on the line, with severity, a category and, where EIP can produce one safely, a GitHub suggestion block.
+- **How it fits.** Uses the fix patches EIP already validates, only for findings that [Auto-fix eligibility](wiki/Auto-fix-eligibility.md) allows.
+
+### 21. Replies in review threads (M)
+
+- **What it is.** When a later commit fixes a finding, EIP replies "fixed in commit abc" and resolves its own thread; when an author replies, EIP answers or withdraws a finding it can show was wrong.
+- **How it fits.** Fingerprints already say which findings are fixed between runs; replies need a small comment step in the workflow.
+
+### 22. Learning from replies (M)
+
+- **What it is.** A dismissal or an accepted reply recorded in a reviewed file on the default branch, so the same finding is not raised again where people agreed it does not apply.
+- **How it fits.** Builds on feature 7 (noisy rules) and the decisions file; never read from the pull request's own branch.
+
+### 23. Chat commands (M)
+
+- **What it is.** More `/eip` commands in pull request comments beyond `/eip explain`, such as re-run, explain a rule, or show what changed since the last review.
+
+### 24. Finishing touches (L)
+
+- **What it is.** Tick boxes or commands that fix eligible findings, generate tests or add docstrings, as a separate pull request.
+- **Who has it.** CodeRabbit Finishing Touches [R5].
+- **How it fits.** Only within [Auto-fix eligibility](wiki/Auto-fix-eligibility.md), with tests run in an isolated copy and no automatic merge; needs a design note first.
+
+### 25. Self-checking AI findings (L)
+
+- **What it is.** Before posting an AI finding, EIP runs a read-only check in the checkout (a search, a test or a type check) to confirm it, and drops what it cannot confirm.
+- **How it fits.** Behind the AI switch, with a time and command allow-list; needs a design note.
+
+### 26. An explain page for a pull request (L)
+
+- **What it is.** A page that walks a reviewer through the change in a suggested order, with the findings beside the code.
+- **Who has it.** CodeRabbit Explain [R3].
+- **How it fits.** A static HTML artefact built from the walkthrough, the review order (feature 11) and the findings, so it works with no hosted service.
+
+### 27. Generated tests run in a sandbox (L)
+
+- **What it is.** Test scenarios written from the change and run against the pull request's code, with the results posted.
+- **Who has it.** CodeRabbit Verify, in beta [R4].
+- **How it fits.** Needs the buyer's own test environment and AI. It comes after features 24 and 25, which it builds on.
+
 ---
 
 ## Proposed order of small pull requests
@@ -196,5 +287,13 @@ Ranked by value to a buyer for the effort, favouring features that run offline i
 9. Code health decline for functions matched by name (feature 6).
 10. Recommended review order in the walkthrough (feature 11).
 11. Design notes for duplication, co-change, plain-English checks and the MCP server (features 8, 9, 10 and 12) before any code.
+12. One comment and a short top (feature 13).
+13. Security surface rating (feature 14).
+14. Change type and severity, then related pull requests and issues (features 15 and 16).
+15. Pre-merge checks and the linked issue check (feature 19, with feature 10).
+16. Walkthrough in prose and the sequence diagram (features 17 and 18, with feature 11).
+17. Line comments with suggested fixes, then replies in review threads (features 20 and 21).
+18. Learning from replies and more chat commands (features 22 and 23).
+19. Finishing touches, self-checking AI findings, the explain page and generated tests (features 24 to 27): each one starts with a short design note in the same pull request series, and is then built.
 
 When one of these is delivered, [the roadmap](roadmap.md) is updated in the same pull request.

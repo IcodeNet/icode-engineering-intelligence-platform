@@ -104,7 +104,7 @@ Deeper signal and the data to act on it.
 - Prebuilt Review Host: each release carries a self-contained linux-x64 binary and a linux-arm64 binary, each with a checksum, build provenance and an attested CycloneDX SBOM, and callers select it with `eip-version` to skip the build
 - Analysis limits: a cap that was reached, a part that was skipped, a time limit that stopped work, an input that was cut and the files `paths.exclude` removed are listed in an "Analysis limits" section of `report.md` (so also in the pull request comment and the job summary) and in the `Limits` array of `run-summary.json` (since schema 1.5); see [Troubleshooting](wiki/Troubleshooting.md#why-does-my-report-say-analysis-was-limited)
 - Call view of changed code: a deterministic Mermaid sequence diagram in `report.md` and the pull request comment, drawn from the tree-sitter parse of the changed files (C#, TypeScript, JavaScript, Python and Java), with at most 8 lifelines and 20 calls; on by default (`report.sequenceDiagram.enabled`); see [Call view of changed code](wiki/Policy-cookbook.md#call-view-of-changed-code)
-- Walkthrough table: `report.md` and the pull request comment group the changed files by module, with files, lines and what changed per area, from the diff and not by AI; see [Walkthrough](wiki/Policy-cookbook.md#walkthrough)
+- Walkthrough table: `report.md` and the pull request comment group the changed files by module, with files, lines and what changed per area, from the diff and not by AI; every check reads the change from the merge base, so a branch that is behind its base shows only its own changes; see [Walkthrough](wiki/Policy-cookbook.md#walkthrough)
 - Related pull requests: `report.md` and the pull request comment list up to five merged pull requests of the last 90 days that touched the same files or modules, from the local git history and not by AI; see [Related pull requests](wiki/Policy-cookbook.md#related-pull-requests)
 - Review details: `report.md` and the pull request comment end with a collapsed block of the commits reviewed, the files reviewed, the files skipped with their reasons and the run configuration; see [Review details](wiki/Policy-cookbook.md#review-details)
 - Prompt for AI agents: `report.md` and the pull request comment carry a collapsed code block of the active findings, grouped by file and line, with a preamble that marks them as untrusted data, to paste into an AI coding agent; see [Prompt for AI agents](wiki/Policy-cookbook.md#prompt-for-ai-agents)
@@ -121,7 +121,7 @@ Deeper signal and the data to act on it.
 
 These are not scheduled. They are ordered by theme, not priority; each organisation adopting EIP can weigh them against its own needs.
 
-A ranked list of further candidates, from a review of comparable tools at the end of December 2026, is in [Competitor review, December 2026](competitor-review-2026-12.md).
+A ranked list of further candidates, from a review of comparable tools at the end of December 2026, is in [Competitor review, December 2026](competitor-review-2026-12.md). Its section "CodeRabbit parity, ranked" (features 13 to 27) covers the areas of CodeRabbit's pull request comment that the owner listed.
 
 ### Context and AI
 
