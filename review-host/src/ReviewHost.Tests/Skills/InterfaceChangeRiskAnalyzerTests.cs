@@ -386,6 +386,28 @@ public class InterfaceChangeRiskAnalyzerTests
     // __all__ text in a docstring or other triple-quoted string is ignored.
     [InlineData("\"\"\"Orders.\n\n__all__ = ['hidden']\n\"\"\"\n__all__ = ['a']\n", "a")]
     [InlineData("'''\n__all__ += _extra\n'''\n__all__ = ['a']\n", "a")]
+    // __all__ in a comment is ignored, so it does not make the list unknown.
+    [InlineData("# __all__ += hidden\n__all__ = ['a']\n", "a")]
+    // A trailing comma and comments between the items are allowed.
+    [InlineData("__all__ = ['a', 'b',]\n", "a,b")]
+    [InlineData("__all__ = [\n    'a',  # first\n    # the next one\n    'b',\n]\n", "a,b")]
+    // Python joins string literals with no comma between them into one name, so the list is not read.
+    [InlineData("__all__ = ['create_' 'order']\n", null)]
+    [InlineData("__all__ = [\n    'a'\n    'b',\n]\n", null)]
+    [InlineData("__all__ = [\n    'a'  # no comma\n    'b',\n]\n", null)]
+    // ('a') is the string 'a', not a tuple: a tuple needs a comma outside the strings. An empty () is a tuple.
+    [InlineData("__all__ = ('a')\n", null)]
+    [InlineData("__all__ = (\n    'a'\n)\n", null)]
+    [InlineData("__all__ = ('a,b')\n", null)]
+    [InlineData("__all__ = ('a',)\n", "a")]
+    [InlineData("__all__ = ()\n", "")]
+    // A comma inside a string is part of the name, not a separator: PythonAll_CommaInsideStringStaysInOneName checks the exact names.
+    // A leading comma and two commas in a row are not valid Python, so the list is not read.
+    [InlineData("__all__ = [,]\n", null)]
+    [InlineData("__all__ = [,'a']\n", null)]
+    [InlineData("__all__ = ['a',,'b']\n", null)]
+    // Windows line endings.
+    [InlineData("__all__ = [\r\n    'a',\r\n    'b',\r\n]\r\n", "a,b")]
     [InlineData("\"\"\"Only a docstring: __all__ = ['a']\"\"\"\n", null)]
     // Any statement on __all__ that is not read in full leaves the list unknown.
     [InlineData("__all__ = ['a']\n__all__ += _extra\n", null)]
@@ -413,6 +435,7 @@ public class InterfaceChangeRiskAnalyzerTests
     [InlineData("__all__ = [name for name in dir()]\n", null)]
     [InlineData("__all__ = BASE + ['a']\n", null)]
     [InlineData("def f():\n    __all__ = ['a']\n", null)]
+    [InlineData("if TYPE_CHECKING:\n    __all__ = ['a']\n", null)]
     [InlineData("x = 1\n", null)]
     // A # inside a string is not a comment, and a string in a comment is not a name.
     [InlineData("__all__ = ['a#b']  # 'c'\n", "a#b")]
@@ -421,5 +444,19 @@ public class InterfaceChangeRiskAnalyzerTests
         var names = PythonAllNames.Parse(source);
 
         Assert.Equal(expected, names == null ? null : string.Join(',', names.Order(StringComparer.Ordinal)));
+    }
+
+    // A comma inside a string is part of the name, not a separator. The names are compared one by one, because joining
+    // them with commas would make the one name a,b look the same as the two names a and b.
+    [Fact]
+    public void PythonAll_CommaInsideStringStaysInOneName()
+    {
+        var single = PythonAllNames.Parse("__all__ = ['a,b']\n");
+        Assert.NotNull(single);
+        Assert.Equal("a,b", Assert.Single(single));
+
+        var two = PythonAllNames.Parse("__all__ = ['a, b', 'c']\n");
+        Assert.NotNull(two);
+        Assert.Equal(["a, b", "c"], two.Order(StringComparer.Ordinal));
     }
 }

@@ -426,6 +426,19 @@ public sealed class SarifIngestCollectSnapshotTests : IDisposable
             """, Collect(Advisory("a.sarif"), []));
     }
 
+    // SARIF lines start at 1, so a startLine of 0 is not read as a line: that result has no line, like a result with no region, and the two are one
+    // result. A result with no line is kept apart from one on line 1, the first line there is.
+    [Fact]
+    public void AResultOnLineZero_HasNoLine_AndIsKeptApartFromLineOne()
+    {
+        _ws.WriteIngest("a.sarif", Sarif(string.Join(",", Result("R1", "warning", "a.cs", null), Result("R1", "error", "a.cs", 0), Result("R1", "warning", "a.cs", 1))));
+        Pin("""
+            finding SarifIngest-scan.R1 | scan.R1 | Major | a.cs | - | Ingest | adv=1 noInline=0 secret=0 gates=0 | m | -
+            finding SarifIngest-scan.R1 | scan.R1 | Minor | a.cs | 1 | Ingest | adv=1 noInline=0 secret=0 gates=0 | m | -
+
+            """, Collect(Advisory("a.sarif"), []));
+    }
+
     [Fact]
     public void MaxFindings_AtTheCap_ReportsAll_AndOneOver_KeepsTheMostSevere()
     {

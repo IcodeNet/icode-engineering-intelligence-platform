@@ -9,7 +9,7 @@ namespace ReviewHost.Skills;
 
 /// <summary>
 /// Puts each collected result under the changed names it may be about (<see cref="SarifIngestSkill.UnderChangedNames"/>), keeps one copy per name of
-/// findings with the same rule, file, line and message, the most severe (never merging EIP's incomplete-read finding, which has <see cref="Finding.AlwaysGates"/>, with a
+/// findings with the same rule, file, line, message and secret flag, the most severe (never merging EIP's incomplete-read finding, which has <see cref="Finding.AlwaysGates"/>, with a
 /// scanner result), and holds each source to its <c>maxFindings</c> again, since copies under several names count
 /// as findings too. A copy that the cap leaves out is never dropped without a word: it is counted as a cap in Analysis limits and, as for any cap,
 /// gives a note for an advisory source and the incomplete-read finding for a gating one.

@@ -1183,7 +1183,7 @@ public class SarifIngestSkillTests : IDisposable
 
     private static readonly IngestConfig ScanConfig = new() { Sources = [new IngestSource { Name = "scan", Pattern = "a.sarif" }] };
 
-    private static Finding Copy(Severity severity, string rule = "scan.R1", string file = "src/a.cs", int line = 3, string message = "m") =>
+    private static Finding Copy(Severity severity, string rule = "scan.R1", string file = "src/a.cs", int? line = 3, string message = "m") =>
         new() { Id = $"SarifIngest-{rule}", Rule = rule, Severity = severity, Message = message, File = file, Line = line, Category = "Ingest" };
 
     // Copies that meet only when one result is reported under several changed file names are merged too, and the most severe one is kept.
@@ -1205,6 +1205,27 @@ public class SarifIngestSkillTests : IDisposable
         var reported = SarifIngestNameCopies.Reported([first, second], ["src/a.cs"], ScanConfig, null, []);
 
         Assert.Equal("first", Assert.Single(reported).Suggestion);
+    }
+
+    // A more severe later copy takes the place of its key's first copy, not the place where it comes: with two keys, the Major second copy of the
+    // first key is reported first, ahead of the second key.
+    [Fact]
+    public void AMoreSevereLaterCopy_TakesThePlaceOfItsKeysFirstCopy()
+    {
+        Finding[] collected = [Copy(Severity.Minor, message: "a"), Copy(Severity.Minor, message: "b"), Copy(Severity.Major, message: "a")];
+
+        var reported = SarifIngestNameCopies.Reported(collected, ["src/a.cs"], ScanConfig, null, []);
+
+        Assert.Equal(new[] { ("a", Severity.Major), ("b", Severity.Minor) }, reported.Select(f => (f.Message, f.Severity)).ToArray());
+    }
+
+    // A copy with no line and a copy on line 0 have different keys, so both are reported: the key holds the line as it is, with no line kept apart from every number.
+    [Fact]
+    public void ACopyWithNoLine_AndACopyOnLineZero_AreBothReported()
+    {
+        var reported = SarifIngestNameCopies.Reported([Copy(Severity.Minor, line: null), Copy(Severity.Major, line: 0)], ["src/a.cs"], ScanConfig, null, []);
+
+        Assert.Equal(new[] { ((int?)null, Severity.Minor), (0, Severity.Major) }, reported.Select(f => (f.Line, f.Severity)).ToArray());
     }
 
     // The key holds every part on its own, so a "|" in a file name or message cannot make two copies look the same.

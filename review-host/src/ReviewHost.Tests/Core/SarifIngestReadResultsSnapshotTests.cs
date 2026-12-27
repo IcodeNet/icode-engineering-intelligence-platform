@@ -11,7 +11,8 @@ namespace ReviewHost.Tests.Core;
 /// Characterisation tests of the private <c>SarifIngest.ReadResults</c> and of <see cref="SarifIngest.NormalizeLocation"/>. Each test pins the exact
 /// output for good and bad input: every result in its order with its rule id, level, message, location and line and secret mark, and the truncated
 /// flag; and the kind and file of every location. They hold the behaviour still while the two methods are split into helpers, so a change to a
-/// fallback, a check, a cap or an order fails one of them. <c>ReadResults</c> is private and is called through reflection, by name and signature.
+/// fallback, a check, a cap or an order fails one of them. <c>ReadResults</c> is private and is called through reflection, found by its name
+/// only (it must stay the one private static method of that name).
 /// </summary>
 public sealed class SarifIngestReadResultsSnapshotTests
 {
