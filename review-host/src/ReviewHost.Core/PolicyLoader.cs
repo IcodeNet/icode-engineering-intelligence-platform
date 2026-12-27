@@ -210,6 +210,13 @@ public static class PolicyLoader
         ("dashboard", "details", true),
     ];
 
+    /// <summary>The <c>report.&lt;name&gt;.enabled</c> switches and their defaults, in the order their boolean warnings are listed.</summary>
+    private static readonly (string Name, bool Default)[] ReportBooleanSwitches =
+    [
+        ("reviewEffort", true), ("walkthrough", true), ("relatedPullRequests", true), ("preMergeChecks", true), ("checkRuns", false),
+        ("mergeRisk", true), ("securitySurface", true), ("reviewDetails", true), ("agentPrompt", true), ("sinceLastReview", true)
+    ];
+
     /// <summary>
     /// Returns one warning per policy boolean whose value is present but not a recognised boolean, for example
     /// <c>secretScan.enabled: 'off-ish' is not a boolean; using true</c>. The loaders apply the documented
@@ -248,26 +255,14 @@ public static class PolicyLoader
         if (GetSection(root, "ai") is { } aiSection && AsMap(aiSection, "autofix") is { } autofix)
             Check(autofix, "ai.autofix.", "enabled", false);
 
-        if (GetSection(root, "report") is { } reportSection && AsMap(reportSection, "reviewEffort") is { } reviewEffort)
-            Check(reviewEffort, "report.reviewEffort.", "enabled", true);
-        if (GetSection(root, "report") is { } walkthroughReport && AsMap(walkthroughReport, "walkthrough") is { } walkthrough)
-            Check(walkthrough, "report.walkthrough.", "enabled", true);
-        if (GetSection(root, "report") is { } relatedReport && AsMap(relatedReport, "relatedPullRequests") is { } related)
-            Check(related, "report.relatedPullRequests.", "enabled", true);
-        if (GetSection(root, "report") is { } checksReport && AsMap(checksReport, "preMergeChecks") is { } checksMap)
-            Check(checksMap, "report.preMergeChecks.", "enabled", true);
-        if (GetSection(root, "report") is { } checkRunsReport && AsMap(checkRunsReport, "checkRuns") is { } checkRunsMap)
-            Check(checkRunsMap, "report.checkRuns.", "enabled", false);
-        if (GetSection(root, "report") is { } mergeRiskReport && AsMap(mergeRiskReport, "mergeRisk") is { } mergeRiskMap)
-            Check(mergeRiskMap, "report.mergeRisk.", "enabled", true);
-        if (GetSection(root, "report") is { } surfaceReport && AsMap(surfaceReport, "securitySurface") is { } surfaceMap)
-            Check(surfaceMap, "report.securitySurface.", "enabled", true);
-        if (GetSection(root, "report") is { } detailsReport && AsMap(detailsReport, "reviewDetails") is { } detailsMap)
-            Check(detailsMap, "report.reviewDetails.", "enabled", true);
-        if (GetSection(root, "report") is { } promptReport && AsMap(promptReport, "agentPrompt") is { } promptMap)
-            Check(promptMap, "report.agentPrompt.", "enabled", true);
-        if (GetSection(root, "report") is { } sinceReport && AsMap(sinceReport, "sinceLastReview") is { } sinceMap)
-            Check(sinceMap, "report.sinceLastReview.", "enabled", true);
+        if (GetSection(root, "report") is { } reportSection)
+        {
+            foreach (var (name, defaultValue) in ReportBooleanSwitches)
+            {
+                if (AsMap(reportSection, name) is { } switchMap)
+                    Check(switchMap, $"report.{name}.", "enabled", defaultValue);
+            }
+        }
 
         if (GetSection(root, "templates") is { } templatesSection && AsMap(templatesSection, "issueForms") is { } issueFormsMap)
             Check(issueFormsMap, "templates.issueForms.", "enabled", false);

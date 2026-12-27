@@ -193,29 +193,7 @@ public static class ArtifactWriter
         // The walkthrough of the changed files by area (report.walkthrough.enabled), between markers so that the comment can show it after the findings table.
         WalkthroughMarkdown.AppendSection(lines, walkthrough);
 
-        if (metadata?.PrRiskMetrics != null)
-        {
-            lines.Add("<details>");
-            lines.Add("<summary><strong>Dimensions</strong></summary>");
-            lines.Add("");
-            lines.Add($"**Risk tier:** {MarkdownText.Escape(metadata.PrRiskMetrics.RiskTier)}");
-            if (metadata.PrRiskMetrics.RiskScore.HasValue)
-                lines.Add($"**Risk score:** {metadata.PrRiskMetrics.RiskScore}/100");
-            lines.Add("");
-            if (metadata.PrRiskMetrics.DimensionScores.Count > 0)
-            {
-                lines.Add("| Dimension | Score | Level | Summary |");
-                lines.Add("|-----------|-------|-------|---------|");
-                foreach (var d in metadata.PrRiskMetrics.DimensionScores)
-                {
-                    var levelCell = FormatDimensionLevel(d.Level);
-                    lines.Add($"| {MarkdownText.EscapeTableCell(d.Name)} | {d.RawScore:F2} | {levelCell} | {MarkdownText.EscapeTableCell(d.Summary)} |");
-                }
-                lines.Add("");
-            }
-            lines.Add("</details>");
-            lines.Add("");
-        }
+        AppendDimensions(lines, metadata?.PrRiskMetrics);
 
         // The call view of the changed code (report.sequenceDiagram.enabled): display-only, drawn from the parsed source.
         CallViewMermaid.AppendSection(lines, callView);
@@ -224,6 +202,47 @@ public static class ArtifactWriter
         AppendAnalysisLimits(lines, limits);
         AppendAnnotationNote(lines, annotations);
 
+        AppendFindings(lines, findings, metadata, activeCount);
+
+        // The findings as one code block to paste into an AI coding agent (report.agentPrompt): just before the review details.
+        AgentPromptMarkdown.AppendSection(lines, findings, agentPrompt);
+
+        // What the run reviewed (report.reviewDetails): the last block of report.md, so the comment ends with it too.
+        ReviewDetailsMarkdown.AppendSection(lines, reviewDetails);
+
+        File.WriteAllText(path, string.Join(Environment.NewLine, lines));
+    }
+
+    /// <summary>The collapsed "Dimensions" block of the PR risk: the tier, the score and one row per dimension. Nothing when PR risk did not run.</summary>
+    private static void AppendDimensions(List<string> lines, PrRiskMetricsSummary? risk)
+    {
+        if (risk == null)
+            return;
+        lines.Add("<details>");
+        lines.Add("<summary><strong>Dimensions</strong></summary>");
+        lines.Add("");
+        lines.Add($"**Risk tier:** {MarkdownText.Escape(risk.RiskTier)}");
+        if (risk.RiskScore.HasValue)
+            lines.Add($"**Risk score:** {risk.RiskScore}/100");
+        lines.Add("");
+        if (risk.DimensionScores.Count > 0)
+        {
+            lines.Add("| Dimension | Score | Level | Summary |");
+            lines.Add("|-----------|-------|-------|---------|");
+            foreach (var d in risk.DimensionScores)
+            {
+                var levelCell = FormatDimensionLevel(d.Level);
+                lines.Add($"| {MarkdownText.EscapeTableCell(d.Name)} | {d.RawScore:F2} | {levelCell} | {MarkdownText.EscapeTableCell(d.Summary)} |");
+            }
+            lines.Add("");
+        }
+        lines.Add("</details>");
+        lines.Add("");
+    }
+
+    /// <summary>The collapsed findings list, every finding with its severity, rule, place, message, suggestion, dismissal, id and docs; or "No findings.".</summary>
+    private static void AppendFindings(List<string> lines, IReadOnlyList<Finding> findings, ArtifactMetadata? metadata, int activeCount)
+    {
         if (findings.Count == 0)
         {
             lines.Add("No findings.");
@@ -254,14 +273,6 @@ public static class ArtifactWriter
             }
             lines.Add("</details>");
         }
-
-        // The findings as one code block to paste into an AI coding agent (report.agentPrompt): just before the review details.
-        AgentPromptMarkdown.AppendSection(lines, findings, agentPrompt);
-
-        // What the run reviewed (report.reviewDetails): the last block of report.md, so the comment ends with it too.
-        ReviewDetailsMarkdown.AppendSection(lines, reviewDetails);
-
-        File.WriteAllText(path, string.Join(Environment.NewLine, lines));
     }
 
     /// <summary>True for a finding that a recorded dismissal of the baseline decisions file suppresses.</summary>
