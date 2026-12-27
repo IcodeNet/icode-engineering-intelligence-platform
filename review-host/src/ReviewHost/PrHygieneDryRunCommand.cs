@@ -174,6 +174,25 @@ public static class PrHygieneDryRunCommand
 
         var table = PreMergeChecksBuilder.Build(config, findings, title, "success", gate, null, lookup, templateChecked, declaration?.State)
             ?? new PreMergeCheckList([]);
+        var rows = DryRunRows(table, lookup, declaration, scopeMayBeInIssue, templateNeedsGit, notRun);
+
+        MarkDocstringsNotRun(rows, notRun);
+
+        // The limits that the check records for the parts above are explained in notRun; any other limit is shown as it is.
+        var other = limits.Snapshot()
+            .Where(l => l.Area is not (PrHygieneSkill.LinkedIssueLimitArea or PrHygieneSkill.ScopeLimitArea or PrHygieneSkill.DescriptionTemplateLimitArea))
+            .Select(l => $"{l.Area}: {l.Detail}")
+            .ToList();
+        return new DryRunResult(config, gate, findings, new PreMergeCheckList(rows), notRun, other);
+    }
+
+    /// <summary>
+    /// The rows of the table as a dry run shows them: a row that needs what a dry run does not have (a linked issue it did not read, the changed files, the
+    /// repository's own pull request template) says so, and each such row adds its explanation to <paramref name="notRun"/>.
+    /// </summary>
+    private static List<PreMergeCheck> DryRunRows(PreMergeCheckList table, LinkedIssueLookup lookup, PrScopeDeclaration? declaration, bool scopeMayBeInIssue,
+        bool templateNeedsGit, List<string> notRun)
+    {
         var rows = new List<PreMergeCheck>();
         foreach (var row in table.Checks)
         {
@@ -201,15 +220,7 @@ public static class PrHygieneDryRunCommand
                     break;
             }
         }
-
-        MarkDocstringsNotRun(rows, notRun);
-
-        // The limits that the check records for the parts above are explained in notRun; any other limit is shown as it is.
-        var other = limits.Snapshot()
-            .Where(l => l.Area is not (PrHygieneSkill.LinkedIssueLimitArea or PrHygieneSkill.ScopeLimitArea or PrHygieneSkill.DescriptionTemplateLimitArea))
-            .Select(l => $"{l.Area}: {l.Detail}")
-            .ToList();
-        return new DryRunResult(config, gate, findings, new PreMergeCheckList(rows), notRun, other);
+        return rows;
     }
 
     // The docstring check reads the changed functions from the diff, which a dry run does not have, so its row is not run whatever the check found.

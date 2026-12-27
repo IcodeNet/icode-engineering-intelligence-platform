@@ -229,74 +229,103 @@ public static class PolicyLoader
             return warnings;
         var root = DeserializeRoot(policyPath);
 
-        void Check(Dictionary<object, object> dict, string path, string key, bool defaultValue)
-        {
-            // A map or list is a wrong-type problem that PolicyValidator reports once; it is not boolean text.
-            if (dict.TryGetValue(key, out var value) && value is not null and not string && value is System.Collections.IEnumerable)
-                return;
-            var raw = GetString(dict, key);
-            if (raw == null)
-                return;
-            ParseBool(raw, defaultValue, out var recognised);
-            if (!recognised)
-                warnings.Add($"{SanitiseForMessage(path)}{key}: '{SanitiseForMessage(raw)}' is not a boolean; using {(defaultValue ? "true" : "false")}");
-        }
+        AddSectionBooleanWarnings(root, warnings);
+        AddSwitchBooleanWarnings(root, warnings);
+        AddReportBooleanWarnings(root, warnings);
+        if (GetSection(root, "templates") is { } templatesSection && AsMap(templatesSection, "issueForms") is { } issueFormsMap)
+            AddBooleanWarning(warnings, issueFormsMap, "templates.issueForms.", "enabled", false);
+        AddPrHygieneBooleanWarnings(root, warnings);
+        AddPluginBooleanWarnings(root, warnings);
+        AddAnalyzerBooleanWarnings(root, warnings);
+        return warnings;
+    }
 
+    /// <summary>Adds the warning for <paramref name="key"/> of <paramref name="dict"/> when its value is present but not a recognised boolean (<see cref="GetBooleanWarnings"/>).</summary>
+    private static void AddBooleanWarning(List<string> warnings, Dictionary<object, object> dict, string path, string key, bool defaultValue)
+    {
+        // A map or list is a wrong-type problem that PolicyValidator reports once; it is not boolean text.
+        if (dict.TryGetValue(key, out var value) && value is not null and not string && value is System.Collections.IEnumerable)
+            return;
+        var raw = GetString(dict, key);
+        if (raw == null)
+            return;
+        ParseBool(raw, defaultValue, out var recognised);
+        if (!recognised)
+            warnings.Add($"{SanitiseForMessage(path)}{key}: '{SanitiseForMessage(raw)}' is not a boolean; using {(defaultValue ? "true" : "false")}");
+    }
+
+    /// <summary>The boolean warnings of the top-level section keys (<see cref="BooleanKeys"/>).</summary>
+    private static void AddSectionBooleanWarnings(Dictionary<string, object> root, List<string> warnings)
+    {
         foreach (var (sectionName, key, def) in BooleanKeys)
         {
             var section = GetSection(root, sectionName);
             if (section != null)
-                Check(section, sectionName + ".", key, IsFailClosed(sectionName, key) ? false : def);
+                AddBooleanWarning(warnings, section, sectionName + ".", key, IsFailClosed(sectionName, key) ? false : def);
         }
+    }
 
+    /// <summary>The boolean warnings of <c>review.suggestions.enabled</c> and <c>ai.autofix.enabled</c>.</summary>
+    private static void AddSwitchBooleanWarnings(Dictionary<string, object> root, List<string> warnings)
+    {
         if (GetSection(root, "review") is { } review && review.TryGetValue("suggestions", out var suggestionsNode) && suggestionsNode is Dictionary<object, object> suggestions)
-            Check(suggestions, "review.suggestions.", "enabled", false);
+            AddBooleanWarning(warnings, suggestions, "review.suggestions.", "enabled", false);
 
         if (GetSection(root, "ai") is { } aiSection && AsMap(aiSection, "autofix") is { } autofix)
-            Check(autofix, "ai.autofix.", "enabled", false);
+            AddBooleanWarning(warnings, autofix, "ai.autofix.", "enabled", false);
+    }
 
-        if (GetSection(root, "report") is { } reportSection)
+    /// <summary>The boolean warnings of the <c>report.&lt;name&gt;.enabled</c> switches (<see cref="ReportBooleanSwitches"/>).</summary>
+    private static void AddReportBooleanWarnings(Dictionary<string, object> root, List<string> warnings)
+    {
+        if (GetSection(root, "report") is not { } reportSection)
+            return;
+        foreach (var (name, defaultValue) in ReportBooleanSwitches)
         {
-            foreach (var (name, defaultValue) in ReportBooleanSwitches)
-            {
-                if (AsMap(reportSection, name) is { } switchMap)
-                    Check(switchMap, $"report.{name}.", "enabled", defaultValue);
-            }
+            if (AsMap(reportSection, name) is { } switchMap)
+                AddBooleanWarning(warnings, switchMap, $"report.{name}.", "enabled", defaultValue);
         }
+    }
 
-        if (GetSection(root, "templates") is { } templatesSection && AsMap(templatesSection, "issueForms") is { } issueFormsMap)
-            Check(issueFormsMap, "templates.issueForms.", "enabled", false);
-
-        if (GetSection(root, "prHygiene") is { } prHygiene)
+    /// <summary>The boolean warnings of the <c>prHygiene</c> rules: each rule's <c>enabled</c>, then the other boolean keys of <c>linkedIssue</c>, <c>scope</c> and <c>overrides</c>.</summary>
+    private static void AddPrHygieneBooleanWarnings(Dictionary<string, object> root, List<string> warnings)
+    {
+        if (GetSection(root, "prHygiene") is not { } prHygiene)
+            return;
+        foreach (var rule in new[] { "title", "description", "linkedWorkItem", "linkedIssue", "scope", "docstrings" })
         {
-            foreach (var rule in new[] { "title", "description", "linkedWorkItem", "linkedIssue", "scope", "docstrings" })
-            {
-                if (AsMap(prHygiene, rule) is { } ruleMap)
-                    Check(ruleMap, $"prHygiene.{rule}.", "enabled", false);
-            }
-            if (AsMap(prHygiene, "linkedIssue") is { } linkedIssueMap)
-            {
-                Check(linkedIssueMap, "prHygiene.linkedIssue.", "allowClosedCompleted", false);
-                Check(linkedIssueMap, "prHygiene.linkedIssue.", "requireClosingReference", true);
-            }
-            if (AsMap(prHygiene, "scope") is { } scopeMap)
-                Check(scopeMap, "prHygiene.scope.", "requireDeclared", false);
-            if (AsMap(prHygiene, "overrides") is { } overridesMap)
-                Check(overridesMap, "prHygiene.overrides.", "enabled", false);
+            if (AsMap(prHygiene, rule) is { } ruleMap)
+                AddBooleanWarning(warnings, ruleMap, $"prHygiene.{rule}.", "enabled", false);
         }
-
-        if (GetSection(root, "plugins") is { } plugins)
+        if (AsMap(prHygiene, "linkedIssue") is { } linkedIssueMap)
         {
-            foreach (var kv in plugins)
-            {
-                var name = kv.Key?.ToString();
-                if (string.IsNullOrWhiteSpace(name) || kv.Value is not Dictionary<object, object> entry)
-                    continue;
-                Check(entry, $"plugins.{name}.", "enabled", true);
-                Check(entry, $"plugins.{name}.", "advisoryOnly", false);
-            }
+            AddBooleanWarning(warnings, linkedIssueMap, "prHygiene.linkedIssue.", "allowClosedCompleted", false);
+            AddBooleanWarning(warnings, linkedIssueMap, "prHygiene.linkedIssue.", "requireClosingReference", true);
         }
+        if (AsMap(prHygiene, "scope") is { } scopeMap)
+            AddBooleanWarning(warnings, scopeMap, "prHygiene.scope.", "requireDeclared", false);
+        if (AsMap(prHygiene, "overrides") is { } overridesMap)
+            AddBooleanWarning(warnings, overridesMap, "prHygiene.overrides.", "enabled", false);
+    }
 
+    /// <summary>The boolean warnings of <c>plugins.&lt;name&gt;.enabled</c> and <c>plugins.&lt;name&gt;.advisoryOnly</c>.</summary>
+    private static void AddPluginBooleanWarnings(Dictionary<string, object> root, List<string> warnings)
+    {
+        if (GetSection(root, "plugins") is not { } plugins)
+            return;
+        foreach (var kv in plugins)
+        {
+            var name = kv.Key?.ToString();
+            if (string.IsNullOrWhiteSpace(name) || kv.Value is not Dictionary<object, object> entry)
+                continue;
+            AddBooleanWarning(warnings, entry, $"plugins.{name}.", "enabled", true);
+            AddBooleanWarning(warnings, entry, $"plugins.{name}.", "advisoryOnly", false);
+        }
+    }
+
+    /// <summary>The boolean warnings of <c>prRisk.dimensions.analyzers.&lt;name&gt;.enabled</c>.</summary>
+    private static void AddAnalyzerBooleanWarnings(Dictionary<string, object> root, List<string> warnings)
+    {
         var prRisk = GetSection(root, "prRisk");
         if (prRisk != null && prRisk.TryGetValue("dimensions", out var dims) && dims is Dictionary<object, object> dimMap
             && dimMap.TryGetValue("analyzers", out var an) && an is Dictionary<object, object> analyzers)
@@ -305,10 +334,9 @@ public static class PolicyLoader
             {
                 var name = kv.Key?.ToString();
                 if (!string.IsNullOrWhiteSpace(name) && kv.Value is Dictionary<object, object> entry)
-                    Check(entry, $"prRisk.dimensions.analyzers.{name}.", "enabled", true);
+                    AddBooleanWarning(warnings, entry, $"prRisk.dimensions.analyzers.{name}.", "enabled", true);
             }
         }
-        return warnings;
     }
 
     private static string? GetString(Dictionary<object, object> dict, string key)
@@ -1280,91 +1308,10 @@ public static class PolicyLoader
             return new PrHygieneConfig();
 
         var warnings = new List<string>();
-        var title = new PrTitleRule();
-        if (AsMap(section, "title") is { } t && ReadHygieneMode(t, "prHygiene.title", warnings) is (true, var titleMode))
-        {
-            Regex? pattern = null;
-            if (GetString(t, "pattern") is { } patternText && patternText.Length > 0)
-                pattern = ReadHygienePattern(patternText, "prHygiene.title.pattern", warnings);
-            title = new PrTitleRule
-            {
-                Enabled = true,
-                Mode = titleMode,
-                MinLength = ReadMinLength(t, "prHygiene.title", PrHygieneLimits.DefaultTitleMinLength, warnings),
-                Pattern = pattern,
-                Severity = ReadHygieneSeverity(t, "prHygiene.title", warnings)
-            };
-        }
-
-        var description = new PrDescriptionRule();
-        if (AsMap(section, "description") is { } d && ReadHygieneMode(d, "prHygiene.description", warnings) is (true, var descriptionMode))
-        {
-            var lines = new List<string>();
-            var raw = GetList(d, "requiredLines") ?? new List<object>();
-            for (var i = 0; i < raw.Count; i++)
-            {
-                if (i >= PrHygieneLimits.MaxRequiredLines)
-                {
-                    warnings.Add($"prHygiene.description.requiredLines: more than {PrHygieneLimits.MaxRequiredLines} lines; the lines from number {PrHygieneLimits.MaxRequiredLines + 1} onward are ignored");
-                    break;
-                }
-                var line = TextNormaliser.StripUnsafeCharacters(raw[i]?.ToString()).Trim();
-                if (line.Length == 0)
-                    warnings.Add($"prHygiene.description.requiredLines[{i}]: empty; ignored");
-                else if (line.Length > PrHygieneLimits.MaxRequiredLineLength)
-                    warnings.Add($"prHygiene.description.requiredLines[{i}]: longer than {PrHygieneLimits.MaxRequiredLineLength} characters; ignored");
-                else
-                    lines.Add(line);
-            }
-            description = new PrDescriptionRule
-            {
-                Enabled = true,
-                Mode = descriptionMode,
-                MinLength = ReadMinLength(d, "prHygiene.description", PrHygieneLimits.DefaultDescriptionMinLength, warnings),
-                RequiredLines = lines,
-                Template = ReadDescriptionTemplate(d, warnings),
-                Severity = ReadHygieneSeverity(d, "prHygiene.description", warnings)
-            };
-        }
-
-        var linked = new PrLinkedWorkItemRule();
-        if (AsMap(section, "linkedWorkItem") is { } w && ReadHygieneMode(w, "prHygiene.linkedWorkItem", warnings) is (true, var linkedMode))
-        {
-            var patterns = new List<Regex>();
-            var raw = GetList(w, "patterns") ?? new List<object>();
-            for (var i = 0; i < raw.Count; i++)
-            {
-                if (i >= PrHygieneLimits.MaxPatterns)
-                {
-                    warnings.Add($"prHygiene.linkedWorkItem.patterns: more than {PrHygieneLimits.MaxPatterns} patterns; the patterns from number {PrHygieneLimits.MaxPatterns + 1} onward are ignored");
-                    break;
-                }
-                if (ReadHygienePattern(raw[i]?.ToString() ?? "", $"prHygiene.linkedWorkItem.patterns[{i}]", warnings) is { } regex)
-                    patterns.Add(regex);
-            }
-            linked = new PrLinkedWorkItemRule
-            {
-                Enabled = true,
-                Mode = linkedMode,
-                Patterns = patterns,
-                Severity = ReadHygieneSeverity(w, "prHygiene.linkedWorkItem", warnings)
-            };
-        }
-
-        var linkedIssue = new PrLinkedIssueRule();
-        if (AsMap(section, "linkedIssue") is { } li && ReadHygieneMode(li, "prHygiene.linkedIssue", warnings) is (true, var linkedIssueMode))
-        {
-            linkedIssue = new PrLinkedIssueRule
-            {
-                Enabled = true,
-                Mode = linkedIssueMode,
-                AllowedRepositories = ReadAllowedRepositories(li, warnings),
-                RequiredLabel = ReadRequiredLabel(li, warnings),
-                AllowClosedCompleted = GetBool(li, "allowClosedCompleted", false),
-                RequireClosingReference = GetBool(li, "requireClosingReference", true),
-                Severity = ReadHygieneSeverity(li, "prHygiene.linkedIssue", warnings)
-            };
-        }
+        var title = ReadTitle(section, warnings);
+        var description = ReadDescription(section, warnings);
+        var linked = ReadLinkedWorkItem(section, warnings);
+        var linkedIssue = ReadLinkedIssue(section, warnings);
 
         var scope = new PrScopeRule();
         if (AsMap(section, "scope") is { } sc && ReadHygieneMode(sc, "prHygiene.scope", warnings) is (true, var scopeMode))
@@ -1375,6 +1322,117 @@ public static class PolicyLoader
         var overrides = AsMap(section, "overrides") is { } ov ? ReadOverridesRule(ov, warnings) : new PrOverridesRule();
 
         return new PrHygieneConfig { Title = title, Description = description, LinkedWorkItem = linked, LinkedIssue = linkedIssue, Scope = scope, Docstrings = docstrings, Overrides = overrides, Warnings = warnings };
+    }
+
+    /// <summary>The <c>prHygiene.title</c> rule of the section: off when the key is absent or its mode leaves it off.</summary>
+    private static PrTitleRule ReadTitle(Dictionary<object, object> section, List<string> warnings)
+    {
+        if (AsMap(section, "title") is not { } t || ReadHygieneMode(t, "prHygiene.title", warnings) is not (true, var titleMode))
+            return new PrTitleRule();
+        Regex? pattern = null;
+        if (GetString(t, "pattern") is { } patternText && patternText.Length > 0)
+            pattern = ReadHygienePattern(patternText, "prHygiene.title.pattern", warnings);
+        return new PrTitleRule
+        {
+            Enabled = true,
+            Mode = titleMode,
+            MinLength = ReadMinLength(t, "prHygiene.title", PrHygieneLimits.DefaultTitleMinLength, warnings),
+            Pattern = pattern,
+            Severity = ReadHygieneSeverity(t, "prHygiene.title", warnings)
+        };
+    }
+
+    /// <summary>The <c>prHygiene.description</c> rule of the section: off when the key is absent or its mode leaves it off.</summary>
+    private static PrDescriptionRule ReadDescription(Dictionary<object, object> section, List<string> warnings)
+    {
+        if (AsMap(section, "description") is not { } d || ReadHygieneMode(d, "prHygiene.description", warnings) is not (true, var descriptionMode))
+            return new PrDescriptionRule();
+        var lines = ReadRequiredLines(d, warnings);
+        return new PrDescriptionRule
+        {
+            Enabled = true,
+            Mode = descriptionMode,
+            MinLength = ReadMinLength(d, "prHygiene.description", PrHygieneLimits.DefaultDescriptionMinLength, warnings),
+            RequiredLines = lines,
+            Template = ReadDescriptionTemplate(d, warnings),
+            Severity = ReadHygieneSeverity(d, "prHygiene.description", warnings)
+        };
+    }
+
+    /// <summary>
+    /// <c>prHygiene.description.requiredLines</c>: at most <see cref="PrHygieneLimits.MaxRequiredLines"/> lines, each with unsafe characters removed and trimmed;
+    /// an empty line or one longer than <see cref="PrHygieneLimits.MaxRequiredLineLength"/> is a note and is skipped.
+    /// </summary>
+    private static List<string> ReadRequiredLines(Dictionary<object, object> d, List<string> warnings)
+    {
+        var lines = new List<string>();
+        var raw = GetList(d, "requiredLines") ?? new List<object>();
+        for (var i = 0; i < raw.Count; i++)
+        {
+            if (i >= PrHygieneLimits.MaxRequiredLines)
+            {
+                warnings.Add($"prHygiene.description.requiredLines: more than {PrHygieneLimits.MaxRequiredLines} lines; the lines from number {PrHygieneLimits.MaxRequiredLines + 1} onward are ignored");
+                break;
+            }
+            var line = TextNormaliser.StripUnsafeCharacters(raw[i]?.ToString()).Trim();
+            if (line.Length == 0)
+                warnings.Add($"prHygiene.description.requiredLines[{i}]: empty; ignored");
+            else if (line.Length > PrHygieneLimits.MaxRequiredLineLength)
+                warnings.Add($"prHygiene.description.requiredLines[{i}]: longer than {PrHygieneLimits.MaxRequiredLineLength} characters; ignored");
+            else
+                lines.Add(line);
+        }
+        return lines;
+    }
+
+    /// <summary>The <c>prHygiene.linkedWorkItem</c> rule of the section: off when the key is absent or its mode leaves it off.</summary>
+    private static PrLinkedWorkItemRule ReadLinkedWorkItem(Dictionary<object, object> section, List<string> warnings)
+    {
+        if (AsMap(section, "linkedWorkItem") is not { } w || ReadHygieneMode(w, "prHygiene.linkedWorkItem", warnings) is not (true, var linkedMode))
+            return new PrLinkedWorkItemRule();
+        var patterns = ReadWorkItemPatterns(w, warnings);
+        return new PrLinkedWorkItemRule
+        {
+            Enabled = true,
+            Mode = linkedMode,
+            Patterns = patterns,
+            Severity = ReadHygieneSeverity(w, "prHygiene.linkedWorkItem", warnings)
+        };
+    }
+
+    /// <summary><c>prHygiene.linkedWorkItem.patterns</c>: at most <see cref="PrHygieneLimits.MaxPatterns"/> patterns; one that cannot be used is a note and is skipped.</summary>
+    private static List<Regex> ReadWorkItemPatterns(Dictionary<object, object> w, List<string> warnings)
+    {
+        var patterns = new List<Regex>();
+        var raw = GetList(w, "patterns") ?? new List<object>();
+        for (var i = 0; i < raw.Count; i++)
+        {
+            if (i >= PrHygieneLimits.MaxPatterns)
+            {
+                warnings.Add($"prHygiene.linkedWorkItem.patterns: more than {PrHygieneLimits.MaxPatterns} patterns; the patterns from number {PrHygieneLimits.MaxPatterns + 1} onward are ignored");
+                break;
+            }
+            if (ReadHygienePattern(raw[i]?.ToString() ?? "", $"prHygiene.linkedWorkItem.patterns[{i}]", warnings) is { } regex)
+                patterns.Add(regex);
+        }
+        return patterns;
+    }
+
+    /// <summary>The <c>prHygiene.linkedIssue</c> rule of the section: off when the key is absent or its mode leaves it off.</summary>
+    private static PrLinkedIssueRule ReadLinkedIssue(Dictionary<object, object> section, List<string> warnings)
+    {
+        if (AsMap(section, "linkedIssue") is not { } li || ReadHygieneMode(li, "prHygiene.linkedIssue", warnings) is not (true, var linkedIssueMode))
+            return new PrLinkedIssueRule();
+        return new PrLinkedIssueRule
+        {
+            Enabled = true,
+            Mode = linkedIssueMode,
+            AllowedRepositories = ReadAllowedRepositories(li, warnings),
+            RequiredLabel = ReadRequiredLabel(li, warnings),
+            AllowClosedCompleted = GetBool(li, "allowClosedCompleted", false),
+            RequireClosingReference = GetBool(li, "requireClosingReference", true),
+            Severity = ReadHygieneSeverity(li, "prHygiene.linkedIssue", warnings)
+        };
     }
 
     /// <summary>The <c>prHygiene.docstrings</c> rule of the section: off when the key is absent or its mode leaves it off.</summary>
