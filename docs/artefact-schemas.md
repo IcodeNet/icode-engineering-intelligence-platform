@@ -5,7 +5,7 @@ EIP's runs and reports write JSON artefacts that dashboards, follow-on workflows
 | Artefact | What it is | Schema file | Schema version |
 |----------|------------|-------------|----------------|
 | `findings.json` | Run metadata and every finding of the run, suppressed ones included | [`schemas/findings.schema.json`](../schemas/findings.schema.json) | 1.7 |
-| `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy, analysis limits, run cost, review effort, pre-merge checks, merge risk, template drift, overrides, security surface | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.15 |
+| `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy, analysis limits, run cost, review effort, pre-merge checks, merge risk, template drift, overrides, security surface | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.16 |
 | `routing.json` | Reviewers suggested from CODEOWNERS; written on every run, with an empty `suggestedReviewers` when CODEOWNERS yields no match | [`schemas/routing.schema.json`](../schemas/routing.schema.json) | 1.7 |
 | `baseline.json` | The v2 fingerprints of the active findings, published from the default branch and read as `EIP_BASELINE_PATH` | [`schemas/baseline.schema.json`](../schemas/baseline.schema.json) | 1.0 |
 | `dashboard-record.json` | One compact record of the run for a dashboard: counts, gate, risk, AI usage and, unless `dashboard.details` is false, one entry per finding ([Dashboard record](dashboard-record.md)) | [`schemas/dashboard-record.schema.json`](../schemas/dashboard-record.schema.json) | 1.2 |
@@ -170,13 +170,15 @@ The estimate reads the analysed files (after `paths.exclude`) and the diff. Docu
 
 | Signal | Points |
 |--------|--------|
-| `Lines`: lines added plus removed | 1 over 50, 2 over 200, 3 over 500, 4 over 1000, 5 over 2000 |
+| `Lines`: weighted lines (below) | 1 over 50, 2 over 200, 3 over 500, 4 over 1000, 5 over 2000 |
 | `Files`: counted files | 1 over 15, 2 over 30 |
 | `Modules`: distinct first two directory levels of the counted files (`src/orders`; the root is one module) | 1 over 3, 2 over 5 |
 | `Hotspot`: the PR risk hotspot churn dimension reached its threshold and a counted file changed | 1 |
 | `NoTests`: a file with a source code extension changed and no test file did (a dependency or CI-only change does not earn it) | 1 |
 
-The score is 1 for 0 points, 2 for 1 to 2, 3 for 3 to 4, 4 for 5 to 6 and 5 for 7 or more. The minutes are 5, plus 0.1 per changed line, plus 1 per counted file, rounded up to a multiple of 5 and at most 240. The minutes follow the lines and files, not the score, so a high score that comes from modules, a hotspot or a missing test can come with few minutes, and a long change with tests can score 3 with a long estimate. A test file is one that a stack of `testExpectation.stacks` recognises, or a file under a `test`, `tests`, `__tests__` or `spec` directory, or named `test_*`, `test-*`, `*.test.*` or `*.spec.*`. The weights are in `ReviewEffortWeights` in the Review Host.
+The weighted lines (since 1.16) are the source lines, plus a quarter (0.25) per test line, plus a fifth (0.2) per moved line. Most test lines are arrange and assert lines that repeat one pattern, so a reviewer reads them much faster than new logic. A moved line needs only a check that it arrived unchanged. A moved line is a removed line whose text, after trimming white space, is added again in a counted file of the same change (the same file or another one), and that added copy: one moved pair is two moved lines. A line that only changed its indentation counts as moved too. Blank lines and lines of fewer than 3 characters or with no letter or digit, such as `}` or `});`, never count as moved. When a text is removed more often than it is added, or the other way round, only as many copies as are on the smaller side are moved. Lines of files that do not count are not matched. A moved line of a test file weighs a fifth, not a quarter. Before 1.16 every changed line weighed 1.
+
+The score is 1 for 0 points, 2 for 1 to 2, 3 for 3 to 4, 4 for 5 to 6 and 5 for 7 or more. The minutes are 5, plus 0.1 per weighted line, plus 1 per counted file, rounded up to a multiple of 5 and at most 240; an exact multiple of 5 stays as it is. For example, 304 source lines and 566 test lines in 3 files are 304 + 0.25 × 566 = 445.5 weighted lines and 5 + 44.55 + 3 = 52.55 minutes, which is shown as 55. The minutes follow the lines and files, not the score, so a high score that comes from modules, a hotspot or a missing test can come with few minutes, and a long change with tests can score 3 with a long estimate. A test file is one that a stack of `testExpectation.stacks` recognises, or a file under a `test`, `tests`, `__tests__` or `spec` directory, or named `test_*`, `test-*`, `*.test.*` or `*.spec.*`. The weights are in `ReviewEffortWeights` in the Review Host.
 
 | Property | Meaning |
 |----------|---------|
@@ -184,12 +186,14 @@ The score is 1 for 0 points, 2 for 1 to 2, 3 for 3 to 4, 4 for 5 to 6 and 5 for 
 | `Minutes` | The estimated review time, a multiple of 5 from 5 to 240. |
 | `Points` | The sum of the points of `Drivers`. |
 | `LinesAdded`, `LinesRemoved` | The lines of the counted files. |
+| `SourceLines`, `TestLines`, `MovedLines` | The same lines split by kind (since 1.16): source lines weigh 1, test lines 0.25 and moved lines 0.2. The three add up to `LinesAdded + LinesRemoved`. |
+| `WeightedLines` | `SourceLines + 0.25 × TestLines + 0.2 × MovedLines`, a number with at most two decimals (since 1.16). The minutes and the `Lines` band read it. |
 | `Files`, `SkippedFiles` | The analysed files that count, and those that do not. |
 | `Modules` | The distinct modules of the counted files. |
 | `TestsChanged`, `Hotspot` | The two yes-or-no signals. `Hotspot` is `false` when PR risk did not run. |
-| `Drivers` | The signals that added points, most points first: `Signal` (`Lines`, `Files`, `Modules`, `Hotspot` or `NoTests`; a reader treats another value as unknown), `Points` and `Detail` (one sentence). Empty when no signal added a point. |
+| `Drivers` | The signals that added points, most points first: `Signal` (`Lines`, `Files`, `Modules`, `Hotspot` or `NoTests`; a reader treats another value as unknown), `Points` and `Detail` (one sentence). With test or moved lines, the `Lines` sentence names the weighted lines and the split, for example "445.5 weighted lines from 870 changed lines (+767 -103): 304 source lines, 566 test lines at a quarter." Empty when no signal added a point. |
 
-A reader of version 1.6 or earlier finds no `ReviewEffort` and treats it as absent.
+A reader of version 1.6 or earlier finds no `ReviewEffort` and treats it as absent. A reader of version 1.15 or earlier finds no `SourceLines`, `TestLines`, `MovedLines` or `WeightedLines`, and treats them as absent.
 
 ## Pre-merge checks
 
