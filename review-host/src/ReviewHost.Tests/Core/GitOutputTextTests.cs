@@ -171,4 +171,26 @@ public class GitOutputTextTests
         Assert.True(ReviewHost.Skills.PrScopeCheck.IsInScope(srcOnly, "src/caf\u00e9.js"));
         Assert.False(rule.AppliesTo("src/caf\u00e9.js"));
     }
+
+    // In the -z file list the file named with the quoted text "\377" is keyed /"\377", and the file with the byte 0xFF "\377", as in the diff.
+    [Fact]
+    public void NameList_KeysAFileNamedWithAQuotedText_ApartFromTheLossyName()
+    {
+        var names = GitOutputText.NameList(Bytes("\"\\377\"\0\\xff\0src/a.cs\0"));
+
+        Assert.Equal(new[] { "/\"\\377\"", "\"\\377\"", "src/a.cs" }, names);
+    }
+
+    // The key /"\377" has three readings: itself, the real name "\377", and the text that name read as when it was taken for a name kept as written.
+    // A glob that selects matches any; an exclude must match every one, so it never hides the file where it would not hide each reading.
+    [Fact]
+    public void AGlob_MatchesTheKeyOfAFileNamedWithAQuotedText_AsTheRealName()
+    {
+        const string key = "/\"\\377\"";
+
+        Assert.True(CustomRuleGlob.MatchesGitPath("\"*", key));
+        Assert.False(CustomRuleGlob.MatchesEveryReading("\"*", key));
+        Assert.False(PathExclusion.IsExcluded(["\"*"], key));
+        Assert.True(PathExclusion.IsExcluded(["**"], key));
+    }
 }

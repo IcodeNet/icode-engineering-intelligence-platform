@@ -45,7 +45,39 @@ public static class GitQuotedPath
     /// replacement character U+FFFD in place of each byte sequence that is not valid UTF-8, which is how the name reads as text; any other path as it is.
     /// The key of the file stays the name as written; only matching reads this form, so a glob such as <c>src/**</c> applies to <c>"src/bad\377.js"</c>.
     /// </summary>
-    public static string DisplayForm(string path) => IsLossy(path) ? Utf8.GetString(Decode(path)) : path;
+    public static string DisplayForm(string path)
+    {
+        if (IsLossy(path))
+            return Utf8.GetString(Decode(path));
+        return IsLookalike(path) ? path[1..] : path;
+    }
+
+    /// <summary>
+    /// The key of a file whose real name, valid UTF-8, reads as a name kept as written (<see cref="IsLossy"/>): a name that starts and ends with a double
+    /// quote and holds escapes that do not form text, such as <c>"\377"</c> with its quotes and backslash. Such a name is keyed with a <c>/</c> in front,
+    /// <c>/"\377"</c>: git never writes a path that starts with <c>/</c>, so the key is never another file's name, and the file whose name holds the byte
+    /// 0xFF keeps <c>"\377"</c>. Any other name is returned as it is.
+    /// </summary>
+    public static string KeyOfValidName(string name) => IsLossy(name) ? "/" + name : name;
+
+    /// <summary>True for a key made by <see cref="KeyOfValidName"/>: a <c>/</c> and then a name that reads as a name kept as written.</summary>
+    public static bool IsLookalike(string path) => path.Length > 1 && path[0] == '/' && IsLossy(path[1..]);
+
+    /// <summary>
+    /// Every reading of a path that a glob may match: the path itself; for a name kept as written (<see cref="IsLossy"/>), also its text form
+    /// (<see cref="DisplayForm"/>); and for a key made by <see cref="KeyOfValidName"/>, also the real name and the text form that name had when it was
+    /// read as a name kept as written. A glob that selects matches any reading; a glob that hides must match every one.
+    /// </summary>
+    public static IReadOnlyList<string> Readings(string path)
+    {
+        if (IsLossy(path))
+            return [path, DisplayForm(path)];
+        return IsLookalike(path) ? [path, path[1..], Utf8.GetString(Decode(path[1..]))] : [path];
+    }
+
+    // A name decoded from a quoted token that is valid UTF-8 (the token itself is not kept as written) keeps its own key when it reads as one kept as written.
+    private static string? FromValidToken(string token, string? path) =>
+        path != null && !IsLossy(token) ? KeyOfValidName(path) : path;
 
     /// <summary>
     /// The name whose bytes are <paramref name="name"/>, in git's C-quoted form with every byte quoted that git quotes when <c>core.quotePath</c> is on
@@ -207,8 +239,9 @@ public static class GitQuotedPath
     public static string? HeaderPath(string header, string prefix)
     {
         var text = header.TrimEnd('\r');
+        var token = text;
         if (text.StartsWith('"') && QuotedEnd(text, 0) is var close and > 0)
-            text = Unquote(text[..(close + 1)]);
+            text = Unquote(token = text[..(close + 1)]);
         else
         {
             var tab = text.IndexOf('\t');
@@ -217,7 +250,7 @@ public static class GitQuotedPath
         if (text.Length == 0 || text == "/dev/null")
             return null;
         text = WithoutPrefix(text, prefix);
-        return text.Length == 0 ? null : text;
+        return text.Length == 0 ? null : FromValidToken(token, text);
     }
 
     // The path without a leading prefix (a/ or b/). A name kept as written (IsLossy) loses the prefix inside its quotes, so it reads the same
@@ -243,8 +276,9 @@ public static class GitQuotedPath
     /// </summary>
     public static string? LinePath(string text)
     {
-        var path = Unquote(text.TrimEnd('\r'));
-        return path.Length == 0 ? null : path;
+        var token = text.TrimEnd('\r');
+        var path = Unquote(token);
+        return path.Length == 0 ? null : FromValidToken(token, path);
     }
 
     /// <summary>
@@ -254,7 +288,10 @@ public static class GitQuotedPath
     /// be read is null.
     /// </summary>
     public static (string? Old, string? New) GitHeaderPaths(string rest) =>
-        SplitGitHeader(rest.TrimEnd('\r')) is { } sides ? (Strip(Unquote(sides.Left), "a/"), Strip(Unquote(sides.Right), "b/")) : (null, null);
+        SplitGitHeader(rest.TrimEnd('\r')) is { } sides ? (Side(sides.Left, "a/"), Side(sides.Right, "b/")) : (null, null);
+
+    // One side of a "diff --git" line, decoded, without its prefix, keyed as KeyOfValidName keys a decoded name.
+    private static string? Side(string token, string prefix) => FromValidToken(token, Strip(Unquote(token), prefix));
 
     /// <summary>
     /// The two sides of the text after <c>"diff --git "</c>, each as written (quoted or not, prefix included), split as <see cref="GitHeaderPaths"/>

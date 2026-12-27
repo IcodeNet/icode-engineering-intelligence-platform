@@ -214,13 +214,14 @@ public static class PrScopeCheck
     internal static bool IsInScope(List<Regex> globs, string path)
     {
         // The path as git writes it: a backslash is part of a name, so src\x.js is not in the scope of src/**. Being in scope hides a file from the
-        // check, so a name that is not valid UTF-8 is in scope only when both its readings match (as CustomRuleGlob.MatchesEveryReading).
-        var shown = GitQuotedPath.DisplayForm(path);
+        // check, so a name with more than one reading is in scope only when every reading matches (GitQuotedPath.Readings, as
+        // CustomRuleGlob.MatchesEveryReading).
+        var readings = GitQuotedPath.Readings(path);
         foreach (var glob in globs)
         {
             try
             {
-                if (glob.IsMatch(path) && glob.IsMatch(shown))
+                if (readings.All(glob.IsMatch))
                     return true;
             }
             catch (RegexMatchTimeoutException)

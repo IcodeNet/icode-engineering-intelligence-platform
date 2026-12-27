@@ -625,4 +625,30 @@ public class DiffServiceGitTests : IDisposable
             RealGit();
         }
     }
+
+    // Real git: a file whose name holds the byte 0xFF and a file whose real name is "\377", quotes and backslash included. Each has its own key in the
+    // file list and the diff, its own lines, and the file named "\377" is read whole by its key, while the other is never opened.
+    [RawNameFact]
+    public void ALossyName_AndAFileNamedWithItsQuotedText_KeepTheirOwnKeys_AndReads()
+    {
+        Git("init", "-q");
+        Write("README.md", "acme-orders-web\n");
+        Git("add", "README.md");
+        Git("commit", "-q", "-m", "base");
+        var baseSha = Git("rev-parse", "HEAD");
+        Assert.True(TryWriteRawName("\\377", "lossy line\n"), "sh and printf could not make the file whose name is not valid UTF-8.");
+        Assert.True(TryWriteRawName("\\042\\134377\\042", "literal line\n"), "sh and printf could not make the file named with the quoted text.");
+        Git("add", "-A");
+        Git("commit", "-q", "-m", "head");
+
+        var change = DiffService.ReadChange(_root, baseSha, Git("rev-parse", "HEAD"));
+        var added = UnifiedDiffLines.ParseAddedLines(change.Diff);
+
+        Assert.Null(change.Failure);
+        Assert.Equal(new[] { "\"\\377\"", "/\"\\377\"" }.Order(StringComparer.Ordinal), change.Files.Order(StringComparer.Ordinal));
+        Assert.Equal(change.Files.Order(StringComparer.Ordinal), added.Order.Order(StringComparer.Ordinal));
+        Assert.Equal(new[] { "literal line" }, added.ByFile["/\"\\377\""].Select(l => l.Text).ToArray());
+        Assert.Equal("literal line\n", SafeFileReader.ReadText(_root, "/\"\\377\"").Text);
+        Assert.Equal(SafeReadStatus.NameNotUtf8, SafeFileReader.ReadText(_root, "\"\\377\"").Status);
+    }
 }

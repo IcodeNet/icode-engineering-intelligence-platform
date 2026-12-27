@@ -61,7 +61,7 @@ public static class GitOutputText
 
     // A name read as UTF-8 when it is valid, otherwise in git's quoted form.
     private static string Name(ReadOnlySpan<byte> name) =>
-        System.Text.Unicode.Utf8.IsValid(name) ? Utf8.GetString(name) : GitQuotedPath.QuoteBytes(name);
+        System.Text.Unicode.Utf8.IsValid(name) ? GitQuotedPath.KeyOfValidName(Utf8.GetString(name)) : GitQuotedPath.QuoteBytes(name);
 
     // Appends one line and returns whether the next line is still in the header of a file section.
     private static bool AppendLine(StringBuilder text, ReadOnlySpan<byte> line, bool inHeader)
