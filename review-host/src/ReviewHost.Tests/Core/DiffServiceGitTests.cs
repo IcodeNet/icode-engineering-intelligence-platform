@@ -326,6 +326,97 @@ public class DiffServiceGitTests : IDisposable
         Assert.NotNull(change.Diff);
     }
 
+    // A branch that is behind its base: the base gained a commit after the branch started. The change is the branch's own, measured from the merge
+    // base, as GitHub's file list shows it: the base's newer commit is not counted as the pull request undoing it.
+    [Fact]
+    public void ReadChange_ABranchBehindItsBase_GivesOnlyTheBranchsOwnChange()
+    {
+        var (baseSha, headSha) = BranchBehindItsBase();
+
+        var change = DiffService.ReadChange(_root, baseSha, headSha);
+
+        Assert.Null(change.Failure);
+        Assert.Null(change.RangeNote);
+        Assert.Equal(new[] { "docs/guide.md" }, change.Files);
+        Assert.DoesNotContain("src/orders.cs", change.Diff);
+        Assert.Equal(Git("merge-base", baseSha, headSha), DiffService.ResolveRange(_root, baseSha, headSha).From);
+        // The file list GitHub shows for the pull request is the three-dot diff.
+        Assert.Equal(Git("diff", "--name-only", $"{baseSha}...{headSha}"), string.Join('\n', change.Files));
+    }
+
+    // A shallow checkout of the pull request's merge commit holds the base and head commits one deep, and no merge base. The change is read from the
+    // base to the merge commit, which holds the branch's own change on top of the base, and the range says so for Analysis limits.
+    [Fact]
+    public void ReadChange_AShallowMergeCheckout_ReadsTheMergeCommit_AndSaysSo()
+    {
+        var (baseSha, headSha) = BranchBehindItsBase();
+        Git("checkout", "-q", "--detach", baseSha);
+        Git("merge", "-q", "--no-ff", "--no-edit", headSha);
+        Git("update-ref", "refs/heads/acme-merge", "HEAD");
+        Git("branch", "-f", "acme-base", baseSha);
+        Git("branch", "-f", "acme-head", headSha);
+        var shallow = Path.Combine(_root, "shallow");
+        Git("clone", "-q", "--depth", "1", "--branch", "acme-merge", "file://" + _root, shallow);
+        GitIn(shallow, "fetch", "-q", "--depth=1", "origin", "acme-base", "acme-head");
+
+        var change = DiffService.ReadChange(shallow, baseSha, headSha);
+
+        Assert.Null(change.Failure);
+        Assert.Equal(new[] { "docs/guide.md" }, change.Files);
+        Assert.Contains("merge commit", change.RangeNote);
+    }
+
+    // No merge base and no merge commit (unrelated histories): the change is read from the base to the head, and the range says what that may show.
+    [Fact]
+    public void ReadChange_NoMergeBase_ReadsBaseToHead_AndSaysSo()
+    {
+        Git("init", "-q");
+        Write("README.md", "acme-orders-web\n");
+        Git("add", "-A");
+        Git("commit", "-q", "-m", "base");
+        var baseSha = Git("rev-parse", "HEAD");
+        Git("checkout", "-q", "--orphan", "acme-other");
+        Write("docs/guide.md", "Guide\n");
+        Git("add", "-A");
+        Git("commit", "-q", "-m", "other");
+
+        var change = DiffService.ReadChange(_root, baseSha, Git("rev-parse", "HEAD"));
+
+        Assert.Null(change.Failure);
+        Assert.Contains("undoing them", change.RangeNote);
+    }
+
+    // The base gains src/orders.cs after the branch starts; the branch adds docs/guide.md. Returns the base's newest commit and the branch's head.
+    private (string BaseSha, string HeadSha) BranchBehindItsBase()
+    {
+        Git("init", "-q", "-b", "main");
+        Write("README.md", "acme-orders-web\n");
+        Git("add", "-A");
+        Git("commit", "-q", "-m", "start");
+        Git("checkout", "-q", "-b", "acme-docs");
+        Write("docs/guide.md", "Guide\n");
+        Git("add", "-A");
+        Git("commit", "-q", "-m", "docs");
+        var headSha = Git("rev-parse", "HEAD");
+        Git("checkout", "-q", "main");
+        Write("src/orders.cs", string.Concat(Enumerable.Repeat("class Orders { }\n", 50)));
+        Git("add", "-A");
+        Git("commit", "-q", "-m", "orders");
+        return (Git("rev-parse", "HEAD"), headSha);
+    }
+
+    private void GitIn(string directory, params string[] args)
+    {
+        var psi = new ProcessStartInfo("git") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        foreach (var a in args)
+            psi.ArgumentList.Add(a);
+        using var p = Process.Start(psi)!;
+        var error = p.StandardError.ReadToEnd();
+        p.StandardOutput.ReadToEnd();
+        p.WaitForExit();
+        Assert.True(p.ExitCode == 0, $"git {string.Join(' ', args)}: {error}");
+    }
+
     // A .git file that points to a folder that does not exist: git cannot read the checkout, and the failure says so with git's own message.
     [Fact]
     public void ReadChange_ABrokenGitFile_IsAFailure()
@@ -433,7 +524,7 @@ public class DiffServiceGitTests : IDisposable
 
             Assert.Equal("git did not finish within 1 second(s)", change.Failure);
             Assert.Empty(change.Files);
-            // Two calls, each stopped at its one-second deadline.
+            // One call: the merge base, stopped at its one-second deadline, ends the read.
             Assert.True(clock.Elapsed < TimeSpan.FromSeconds(20), $"took {clock.Elapsed}");
         }
         finally

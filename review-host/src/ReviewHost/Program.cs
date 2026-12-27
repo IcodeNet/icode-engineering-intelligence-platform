@@ -113,6 +113,8 @@ if (!string.IsNullOrWhiteSpace(baseSha) && !string.IsNullOrWhiteSpace(headSha))
     changedFiles = filtered.Kept;
     skippedFiles = filtered.Skipped;
     unifiedDiff = change.Diff;
+    if (change.RangeNote is { } rangeNote)
+        analysisLimits.Record("Diff", AnalysisLimitKinds.Skip, rangeNote);
     if (change.Failure is { } gitFailure)
         gitFailureFailsRun = DiffService.RecordFailure(gitFailure, analysisLimits, configWarnings, gating: !advisoryRun && !gate.AdvisoryOnly);
 }
