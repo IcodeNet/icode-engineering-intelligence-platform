@@ -93,8 +93,8 @@ public class BootstrapGoldenTests : IDisposable
     public void Check_WithCasesThatDiffer_PrintsEachInOrdinalOrder_CountsEachCaseOnce_ChangesNoFile_AndExits2()
     {
         var cases = NewCasesFolder();
-        CopyCase(cases, NoFindingsCase, "a-ok");
-        // Ordinal order: upper case sorts before lower case. A folder without case.json is counted in the total but prints nothing.
+        // Ordinal order: upper case sorts before lower case, so Z-ok comes first. A folder without case.json is counted in the total but prints nothing.
+        CopyCase(cases, NoFindingsCase, "Z-ok");
         Directory.CreateDirectory(Path.Combine(cases, "B-no-case-file"));
         var invalid = Directory.CreateDirectory(Path.Combine(cases, "c-invalid")).FullName;
         File.WriteAllText(Path.Combine(invalid, "case.json"), "null");
@@ -121,7 +121,7 @@ public class BootstrapGoldenTests : IDisposable
         var surface = ReadCaseFile(SecuritySurfaceCase, "expected_security_surface.md");
         Assert.Equal(
             "Checking 9 case(s)...\n" +
-            "  [a-ok] OK (0 finding(s); gate passed=True)\n" +
+            "  [Z-ok] OK (0 finding(s); gate passed=True)\n" +
             "  [c-invalid] Skip: invalid case.json\n" +
             "  [d-section-differs] SECURITY SURFACE MISMATCH. Actual:\n" + surface + "\n" +
             "  [e-findings-differ] MISMATCH; gate passed=True (expected True); suppressed=0 (expected any). Actual findings:\n" +
