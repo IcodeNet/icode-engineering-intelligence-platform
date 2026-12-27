@@ -157,7 +157,9 @@ When a base and a head commit are set and git cannot read the change between the
 
 - An Analysis limits entry in the area `Diff` says `git could not read the change between the base and head commits`, with the reason: git's exit code and the first line of its error output, or that the checkout has no `.git` folder or file.
 - An Info `EIP-Config` note says the same.
-- In a gating run (`EIP_ADVISORY_ONLY` not `true` and `gate.advisoryOnly` not set), the gate fails: the note ends `so the gate fails`, the job exits with `EIP gate failed: git could not read the change ...`, `run-summary.json` records the gate as failed, and the merge risk is Critical. An advisory run reports the failure and does not fail.
+- In a gating run (`gate.advisoryOnly: false` in the policy, and `EIP_ADVISORY_ONLY` not `true`; the base policy sets `gate.advisoryOnly: true`, so a run is advisory until the policy turns it off), the gate fails: the note ends `so the gate fails`, the job exits with `EIP gate failed: git could not read the change ...`, `run-summary.json` records the gate as failed, and the merge risk is Critical. An advisory run reports the failure and does not fail.
+
+A git call that runs longer than 120 seconds is stopped, with every process it started, and is a failure too (`git did not finish within 120 second(s)`). Its output and error output are read at the same time, so a git that writes much to one of them never waits on the other. The limit is far above what a real diff takes: the whole history of the EIP repository, 11.5 MB of diff, takes git about 0.2 seconds. To set another limit, set `EIP_GIT_TIMEOUT_SECONDS` to a whole number of seconds from 1 to 3600.
 
 Common causes:
 

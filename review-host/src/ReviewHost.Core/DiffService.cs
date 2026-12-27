@@ -78,8 +78,11 @@ public static class DiffService
     {
         var names = RunNameList(repoRoot, baseSha, headSha);
         var diff = RunDiff(repoRoot, baseSha, headSha);
+        // A failed read gives no partial view: when either call fails, the change has no files and no diff.
+        if ((names.Failure ?? diff.Failure) is { } failure)
+            return new GitChange([], null, failure);
         var text = GitOutputText.Diff(diff.Output);
-        return new GitChange(GitOutputText.NameList(names.Output), string.IsNullOrWhiteSpace(text) ? null : text, names.Failure ?? diff.Failure);
+        return new GitChange(GitOutputText.NameList(names.Output), string.IsNullOrWhiteSpace(text) ? null : text, null);
     }
 
     /// <summary>
@@ -186,7 +189,7 @@ public static class DiffService
         try
         {
             using var process = Process.Start(StartInfo(repoRoot, args));
-            return process == null ? GitRun.Failed("git could not be started") : Finish(process);
+            return process == null ? GitRun.Failed("git could not be started") : Finish(process, GitTimeout());
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
         {
@@ -198,7 +201,7 @@ public static class DiffService
     {
         var psi = new ProcessStartInfo
         {
-            FileName = "git",
+            FileName = GitExecutableForTests.Value ?? "git",
             WorkingDirectory = repoRoot,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -213,20 +216,75 @@ public static class DiffService
         return psi;
     }
 
-    // Reads the output to its end, then waits at most 30 seconds for git to exit.
-    private static GitRun Finish(Process process)
+    /// <summary>The default limit on one git call, in seconds (<c>EIP_GIT_TIMEOUT_SECONDS</c> sets another).</summary>
+    public const int DefaultGitTimeoutSeconds = 120;
+
+    // The most EIP_GIT_TIMEOUT_SECONDS may set: one hour.
+    private const int MaxGitTimeoutSeconds = 3600;
+
+    /// <summary>A path to run in place of git, for tests only (a script that hangs, for example). Per flow of work, as <see cref="GitEnvironmentForTests"/>.</summary>
+    internal static readonly AsyncLocal<string?> GitExecutableForTests = new();
+
+    /// <summary>A limit on one git call in place of <see cref="GitTimeout"/>, for tests only, so a test of a hanging git is fast.</summary>
+    internal static readonly AsyncLocal<TimeSpan?> GitTimeoutForTests = new();
+
+    /// <summary>
+    /// The longest one git call may take: <see cref="DefaultGitTimeoutSeconds"/>, or a whole number of seconds from 1 to 3600 in <c>EIP_GIT_TIMEOUT_SECONDS</c>
+    /// (any other value is ignored). A call that takes longer is stopped, git and every process it started, and is a failure.
+    /// </summary>
+    public static TimeSpan GitTimeout()
+    {
+        if (GitTimeoutForTests.Value is { } forTests)
+            return forTests;
+        var env = Environment.GetEnvironmentVariable("EIP_GIT_TIMEOUT_SECONDS");
+        return int.TryParse(env?.Trim(), out var seconds) && seconds is >= 1 and <= MaxGitTimeoutSeconds
+            ? TimeSpan.FromSeconds(seconds)
+            : TimeSpan.FromSeconds(DefaultGitTimeoutSeconds);
+    }
+
+    // Reads standard output and standard error at the same time, so a git that writes much to either never waits on the other, and waits for the
+    // reads and the exit together under one deadline. A git that is still running at the deadline, even with its pipes open, is stopped with every
+    // process it started.
+    private static GitRun Finish(Process process, TimeSpan deadline)
     {
         using var stdout = new MemoryStream();
-        process.StandardOutput.BaseStream.CopyTo(stdout);
-        var stderr = process.StandardError.ReadToEnd();
-        if (!process.WaitForExit(TimeSpan.FromSeconds(30)))
+        var output = process.StandardOutput.BaseStream.CopyToAsync(stdout);
+        var errors = process.StandardError.ReadToEndAsync();
+        if (!Completes(Task.WhenAll(output, errors, process.WaitForExitAsync()), deadline, out var readFailure))
         {
-            process.Kill(entireProcessTree: true);
-            return GitRun.Failed("git did not finish within 30 seconds");
+            Stop(process);
+            return GitRun.Failed(readFailure ?? $"git did not finish within {deadline.TotalSeconds:0.###} second(s)");
         }
         return process.ExitCode == 0
             ? new GitRun(stdout.ToArray(), null)
-            : GitRun.Failed($"git exited with code {process.ExitCode}: {FirstLine(stderr)}");
+            : GitRun.Failed($"git exited with code {process.ExitCode}: {FirstLine(errors.Result)}");
+    }
+
+    // True when the work completes by the deadline; false, with the reason when a read failed, otherwise.
+    private static bool Completes(Task work, TimeSpan deadline, out string? failure)
+    {
+        failure = null;
+        try
+        {
+            return work.Wait(deadline);
+        }
+        catch (AggregateException ex)
+        {
+            failure = $"git's output could not be read ({ex.InnerException?.Message ?? ex.Message})";
+            return false;
+        }
+    }
+
+    private static void Stop(Process process)
+    {
+        try
+        {
+            process.Kill(entireProcessTree: true);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // It has exited already.
+        }
     }
 
     // The longest first line of git's error output that a failure quotes.

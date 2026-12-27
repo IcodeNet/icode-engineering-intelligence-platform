@@ -402,4 +402,116 @@ public class DiffServiceGitTests : IDisposable
         Assert.Contains("fatal: bad object acme", limit.Detail);
         Assert.Contains(noteEnds, Assert.Single(warnings));
     }
+
+    // A shell script that the git calls of this test run in place of git, with a .git folder so the checkout counts as one.
+    private void FakeGit(string body, TimeSpan deadline)
+    {
+        Directory.CreateDirectory(Path.Combine(_root, ".git"));
+        var script = Path.Combine(_root, "fake-git.sh");
+        File.WriteAllText(script, "#!/bin/sh\n" + body + "\n");
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        DiffService.GitExecutableForTests.Value = script;
+        DiffService.GitTimeoutForTests.Value = deadline;
+    }
+
+    private static void RealGit()
+    {
+        DiffService.GitExecutableForTests.Value = null;
+        DiffService.GitTimeoutForTests.Value = null;
+    }
+
+    // A git that hangs with its pipes open is stopped at the deadline, and the call is a failure.
+    [UnixShellFact]
+    public void ReadChange_AGitThatHangs_IsStoppedAtTheDeadline()
+    {
+        FakeGit("sleep 60", TimeSpan.FromSeconds(1));
+        try
+        {
+            var clock = Stopwatch.StartNew();
+            var change = DiffService.ReadChange(_root, "base", "head");
+
+            Assert.Equal("git did not finish within 1 second(s)", change.Failure);
+            Assert.Empty(change.Files);
+            // Two calls, each stopped at its one-second deadline.
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(20), $"took {clock.Elapsed}");
+        }
+        finally
+        {
+            RealGit();
+        }
+    }
+
+    // A git that writes much more to its error output than a pipe holds (about 64 KB) before it writes its output does not block the read.
+    [UnixShellFact]
+    public void ReadChange_AGitThatWritesMuchErrorOutput_DoesNotBlock()
+    {
+        FakeGit("head -c 300000 /dev/zero | tr '\\000' 'e' >&2\nprintf 'src/acme.cs\\000'", TimeSpan.FromSeconds(20));
+        try
+        {
+            var change = DiffService.ReadChange(_root, "base", "head");
+
+            Assert.Null(change.Failure);
+            Assert.Equal(new[] { "src/acme.cs" }, change.Files);
+        }
+        finally
+        {
+            RealGit();
+        }
+    }
+
+    // The file list reads but the diff fails: the change is a failure, with no files and no diff, so no check sees a partial change.
+    [UnixShellFact]
+    public void ReadChange_AFailedDiff_IsAFailure_EvenWhenTheFileListReads()
+    {
+        FakeGit("case \"$*\" in *--name-only*) printf 'src/acme.cs\\000' ;; *) echo 'fatal: acme diff failed' >&2; exit 1 ;; esac", TimeSpan.FromSeconds(20));
+        try
+        {
+            var change = DiffService.ReadChange(_root, "base", "head");
+
+            Assert.Equal("git exited with code 1: fatal: acme diff failed", change.Failure);
+            Assert.Empty(change.Files);
+            Assert.Null(change.Diff);
+        }
+        finally
+        {
+            RealGit();
+        }
+    }
+
+    // The Review Host itself, run as a process on a checkout without the base commit: a gating run exits 1 and records the gate as failed in
+    // run-summary.json; an advisory run exits 0. Both record the Analysis limits entry.
+    [Theory]
+    [InlineData(false, 1, false)]
+    [InlineData(true, 0, true)]
+    public async Task TheHost_FailsAGatingRun_WhenGitCannotReadTheChange(bool advisory, int exitCode, bool gatePassed)
+    {
+        Git("init", "-q");
+        Write("README.md", "acme-orders-web\n");
+        Git("add", "README.md");
+        Git("commit", "-q", "-m", "base");
+        var policy = Path.Combine(_root, "eip-policy.yml");
+        File.WriteAllText(policy, "gate:\n  advisoryOnly: false\n");
+        var output = Path.Combine(_root, "eip-out");
+        var psi = new ProcessStartInfo("dotnet") { WorkingDirectory = _root, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        psi.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "ReviewHost.dll"));
+        foreach (var name in psi.Environment.Keys.Where(k => k.StartsWith("EIP_", StringComparison.Ordinal) || k.StartsWith("GITHUB_", StringComparison.Ordinal)).ToList())
+            psi.Environment.Remove(name);
+        psi.Environment["GITHUB_WORKSPACE"] = _root;
+        psi.Environment["EIP_POLICY_PATH"] = policy;
+        psi.Environment["EIP_BASE_POLICY_PATH"] = policy;
+        psi.Environment["EIP_OUTPUT"] = output;
+        psi.Environment["EIP_ADVISORY_ONLY"] = advisory ? "true" : "false";
+        psi.Environment["EIP_BASE_SHA"] = new string('1', 40);
+        psi.Environment["EIP_HEAD_SHA"] = Git("rev-parse", "HEAD");
+        using var host = Process.Start(psi)!;
+        var stdout = host.StandardOutput.ReadToEndAsync();
+        var stderr = host.StandardError.ReadToEndAsync();
+        Assert.True(host.WaitForExit(TimeSpan.FromSeconds(120)), "the host did not finish");
+
+        Assert.True(exitCode == host.ExitCode, $"exit {host.ExitCode}: {await stderr} {await stdout}");
+        using var summary = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
+        Assert.Equal(gatePassed, summary.RootElement.GetProperty("GatePassed").GetBoolean());
+        Assert.Contains("git could not read the change between the base and head commits", File.ReadAllText(Path.Combine(output, "report.md")));
+    }
 }
