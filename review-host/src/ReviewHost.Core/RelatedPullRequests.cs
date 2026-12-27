@@ -11,10 +11,27 @@ namespace ReviewHost.Core;
 public sealed record RelatedPullRequest(int Number, string Title, DateTimeOffset MergedAt, int SharedFiles, int SharedModules);
 
 /// <summary>
-/// The related pull requests of a run, in list order, the repository (<c>owner/name</c>) their links point to, or null for no links, and the GitHub server
-/// of those links (validated again with <see cref="RelatedPullRequestsMarkdown.ServerUrl"/> when a link is built).
+/// One pull request that last changed some of the lines this change edits or removes, found with <c>git blame</c> at the merge base: its number and how
+/// many of the traced lines it accounts for. Only the number comes from the commit message; no other text of the pull request is kept.
 /// </summary>
-public sealed record RelatedPullRequestList(string? Repository, IReadOnlyList<RelatedPullRequest> Items, string ServerUrl = RelatedPullRequestsMarkdown.DefaultServerUrl);
+public sealed record BlamedPullRequest(int Number, int Lines);
+
+/// <summary>
+/// The pull requests that last changed the lines this change edits or removes, most lines first (the first one most likely brought in the changed code),
+/// and how many lines were traced with <c>git blame</c>.
+/// </summary>
+public sealed record ChangedLinesBlame(IReadOnlyList<BlamedPullRequest> Items, int TracedLines);
+
+/// <summary>
+/// The related pull requests of a run, in list order, the repository (<c>owner/name</c>) their links point to, or null for no links, the GitHub server
+/// of those links (validated again with <see cref="RelatedPullRequestsMarkdown.ServerUrl"/> when a link is built), and the pull requests that last changed
+/// the edited or removed lines (<see cref="Blame"/>, null when none was found). A number in <see cref="Blame"/> is not repeated in <see cref="Items"/>.
+/// </summary>
+public sealed record RelatedPullRequestList(
+    string? Repository,
+    IReadOnlyList<RelatedPullRequest> Items,
+    string ServerUrl = RelatedPullRequestsMarkdown.DefaultServerUrl,
+    ChangedLinesBlame? Blame = null);
 
 /// <summary>
 /// Writes the collapsed "Related pull requests" section of <c>report.md</c>: at most <see cref="MaxItems"/> merged pull requests, each a link built from
@@ -146,21 +163,55 @@ public static class RelatedPullRequestsMarkdown
         return $"- {reference} {TitleText(pr.Title)} · merged {date} · {touched}";
     }
 
-    /// <summary>Appends the section, with a blank line after it, when <paramref name="related"/> has an item. Appends nothing otherwise.</summary>
+    /// <summary>The words that mark the first pull request of the changed-lines list.</summary>
+    public const string MostLikelyText = "most likely brought in the changed code";
+
+    /// <summary>
+    /// One line of the changed-lines list: the linked number and how many of the traced lines it last changed, with <see cref="MostLikelyText"/> on the
+    /// first line. Only the number comes from git; every other word is fixed text.
+    /// </summary>
+    public static string BlameLine(string? repository, BlamedPullRequest pr, int tracedLines, bool first, string? serverUrl = DefaultServerUrl)
+    {
+        var number = pr.Number.ToString(CultureInfo.InvariantCulture);
+        var url = PullRequestUrl(repository, pr.Number, serverUrl);
+        var reference = url == null ? $"#{number}" : $"[#{number}]({url})";
+        var mark = first ? $" · {MostLikelyText}" : "";
+        var noun = tracedLines == 1 ? "line" : "lines";
+        return string.Create(CultureInfo.InvariantCulture, $"- {reference}{mark} · last changed {pr.Lines} of the {tracedLines} {noun} checked");
+    }
+
+    /// <summary>
+    /// Appends the section, with a blank line after it, when <paramref name="related"/> has an item in either list: first the pull requests that last
+    /// changed the edited or removed lines, then those that touched the same files or modules. Appends nothing otherwise.
+    /// </summary>
     public static void AppendSection(List<string> lines, RelatedPullRequestList? related)
     {
-        if (related == null || related.Items.Count == 0)
+        if (related == null)
             return;
+        var blamed = related.Blame?.Items.Take(MaxItems).ToList() ?? [];
         var items = related.Items.Take(MaxItems).ToList();
+        if (blamed.Count == 0 && items.Count == 0)
+            return;
         lines.Add("<details>");
-        lines.Add(string.Create(CultureInfo.InvariantCulture, $"<summary><strong>Related pull requests ({items.Count})</strong></summary>"));
+        lines.Add(string.Create(CultureInfo.InvariantCulture, $"<summary><strong>Related pull requests ({blamed.Count + items.Count})</strong></summary>"));
         lines.Add("");
-        lines.Add(string.Create(CultureInfo.InvariantCulture,
-            $"Pull requests merged into the base branch in the last {WindowDays} days that touched the same files or modules as this change, most shared files first, then most shared modules, then the most recent. Read from the git history, not by AI."));
-        lines.Add("");
-        foreach (var pr in items)
-            lines.Add(Line(related.Repository, pr, related.ServerUrl));
-        lines.Add("");
+        if (blamed.Count > 0)
+        {
+            lines.Add("Pull requests that last changed the lines this change edits or removes, found with `git blame` (which names the commit that last changed each line) at the point where this branch started, most lines first. Only the number is shown. Read from the git history, not by AI.");
+            lines.Add("");
+            for (var i = 0; i < blamed.Count; i++)
+                lines.Add(BlameLine(related.Repository, blamed[i], related.Blame!.TracedLines, i == 0, related.ServerUrl));
+            lines.Add("");
+        }
+        if (items.Count > 0)
+        {
+            lines.Add(string.Create(CultureInfo.InvariantCulture,
+                $"Pull requests merged into the base branch in the last {WindowDays} days that touched the same files or modules as this change, most shared files first, then most shared modules, then the most recent. Read from the git history, not by AI."));
+            lines.Add("");
+            foreach (var pr in items)
+                lines.Add(Line(related.Repository, pr, related.ServerUrl));
+            lines.Add("");
+        }
         lines.Add("</details>");
         lines.Add("");
     }

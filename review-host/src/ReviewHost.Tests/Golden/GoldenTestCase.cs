@@ -100,6 +100,12 @@ public sealed class GoldenHistoryCommit
     /// <summary>Paths the commit changes.</summary>
     public string[] Files { get; set; } = [];
 
+    /// <summary>
+    /// Optional text of some of <see cref="Files"/>, by path, so later commits and the case's diff can change single lines. A file without an entry is
+    /// written as one line that names the commit.
+    /// </summary>
+    public Dictionary<string, string>? Contents { get; set; }
+
     /// <summary>True for a merge commit: the files change on a side branch that is merged with <c>--no-ff</c>.</summary>
     public bool Merge { get; set; }
 }

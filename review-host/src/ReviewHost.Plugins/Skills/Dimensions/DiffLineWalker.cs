@@ -27,7 +27,7 @@ internal enum DiffLineKind
 /// </summary>
 internal sealed class DiffLineWalker
 {
-    private static readonly Regex HunkStart = new(@"@@\s+-?\d+,?(\d*)\s+\+(\d+),?(\d*)\s+@@", RegexOptions.CultureInvariant);
+    private static readonly Regex HunkStart = new(@"@@\s+-?(\d+),?(\d*)\s+\+(\d+),?(\d*)\s+@@", RegexOptions.CultureInvariant);
 
     private int _old;
     private int _new;
@@ -42,6 +42,9 @@ internal sealed class DiffLineWalker
 
     /// <summary>The new-file line count of the last hunk header that reads, or null when it does not read.</summary>
     public int? HunkNewCount { get; private set; }
+
+    /// <summary>The old-file start line of the last hunk header that reads, or null when it does not read.</summary>
+    public int? HunkOldStart { get; private set; }
 
     private bool InHunk => _old > 0 || _new > 0;
 
@@ -90,16 +93,18 @@ internal sealed class DiffLineWalker
     private void StartHunk(string line)
     {
         var match = HunkStart.Match(line);
-        if (match.Success && int.TryParse(match.Groups[2].Value, out var start))
+        if (match.Success && int.TryParse(match.Groups[3].Value, out var start))
         {
             Line = start;
-            HunkNewCount = Count(match.Groups[3].Value);
-            _old = Count(match.Groups[1].Value);
+            HunkNewCount = Count(match.Groups[4].Value);
+            HunkOldStart = int.TryParse(match.Groups[1].Value, out var oldStart) ? oldStart : null;
+            _old = Count(match.Groups[2].Value);
             _new = HunkNewCount.Value;
             return;
         }
         Line = 1;
         HunkNewCount = null;
+        HunkOldStart = null;
     }
 
     private static int Count(string digits) => int.TryParse(digits, out var count) ? count : 1;
