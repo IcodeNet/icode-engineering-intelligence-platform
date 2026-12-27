@@ -273,6 +273,59 @@ public class ReviewEffortEstimatorTests
         Assert.Equal(new ReviewEffortLineSplit(2, 0, 2, 0, 0), split);
     }
 
+    [Theory]
+    [InlineData("    var total = Sum(items);  ", "var total = Sum(items);")]
+    [InlineData("abc", "abc")]
+    [InlineData("a1;", "a1;")]
+    [InlineData("ab", null)]
+    [InlineData("  ab  ", null)]
+    [InlineData("", null)]
+    [InlineData("   ", null)]
+    [InlineData("});", null)]
+    [InlineData("// --", null)]
+    public void MovedKey_IsTheTrimmedText_OfALineOfThreeCharactersWithALetterOrDigit(string line, string? key) =>
+        Assert.Equal(key, ReviewEffortEstimator.MovedKey(line));
+
+    [Fact]
+    public void MovedBudget_IsTheSmallerCountPerText_AndLeavesOutTextsOnOneSideOnly()
+    {
+        var budget = ReviewEffortEstimator.MovedBudget(
+            ["return result;", "return result;", "  log(x);", "only removed", "}"],
+            ["return result;", "log(x);", "log(x);", "only added", "}"]);
+        Assert.Equal(new Dictionary<string, int> { ["return result;"] = 1, ["log(x);"] = 1 }, budget);
+    }
+
+    [Fact]
+    public void ChangedLineTexts_KeepsTheOrder_DropsTheSignAndCarriageReturn_AndSkipsNoNewlineMarkers()
+    {
+        var diff = "diff --git a/src/a.cs b/src/a.cs\r\n--- a/src/a.cs\n+++ b/src/a.cs\n@@ -1,2 +1,2 @@\n-first\r\n-second\n\\ No newline at end of file\n+third\n+fourth\n";
+        var texts = ReviewEffortEstimator.ChangedLineTexts(diff)["src/a.cs"];
+        Assert.Equal(new[] { "first", "second" }, texts.Removed);
+        Assert.Equal(new[] { "third", "fourth" }, texts.Added);
+    }
+
+    [Fact]
+    public void ChangedLineTexts_EndsAHunkEarlyAtANewSection_AndReadsHeaderLookalikesInsideAHunkAsContent()
+    {
+        // The first hunk says 5 new lines but stops after 2 at the next section; "++ x" and "-- y" inside a hunk are content.
+        var diff = "diff --git a/src/a.cs b/src/a.cs\n--- a/src/a.cs\n+++ b/src/a.cs\n@@ -1,1 +1,5 @@\n+++ x\n--- y\n"
+                 + "diff --git a/src/b.cs b/src/b.cs\n--- a/src/b.cs\n+++ b/src/b.cs\n@@ -0,0 +1 @@\n+only\n+outside the hunk\n";
+        var texts = ReviewEffortEstimator.ChangedLineTexts(diff);
+        Assert.Equal(new[] { "++ x" }, texts["src/a.cs"].Added);
+        Assert.Equal(new[] { "-- y" }, texts["src/a.cs"].Removed);
+        // A hunk header without a count means 1 line, so the second added line is outside the hunk and not read.
+        Assert.Equal(new[] { "only" }, texts["src/b.cs"].Added);
+        Assert.Empty(texts["src/b.cs"].Removed);
+    }
+
+    [Fact]
+    public void ChangedLineTexts_ReadsNothingBeforeAFileHeader_OrFromAnEmptyDiff()
+    {
+        Assert.Empty(ReviewEffortEstimator.ChangedLineTexts(null));
+        Assert.Empty(ReviewEffortEstimator.ChangedLineTexts(""));
+        Assert.Empty(ReviewEffortEstimator.ChangedLineTexts("@@ -1,1 +1,1 @@\n-a\n+b\n"));
+    }
+
     [Fact]
     public void Build_WithOnlyCounts_TreatsEveryLineAsASourceLine()
     {

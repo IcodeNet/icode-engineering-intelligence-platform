@@ -230,65 +230,76 @@ public static class ReviewEffortEstimator
     public static ReviewEffortLineSplit SplitLines(IReadOnlyList<string> counted, string? unifiedDiff)
     {
         var perFile = ChangedLineTexts(unifiedDiff);
-        var removedCount = new Dictionary<string, int>(StringComparer.Ordinal);
-        var addedCount = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var path in counted)
-        {
-            if (!perFile.TryGetValue(path, out var texts))
-                continue;
-            foreach (var key in texts.Removed.Select(MovedKey).OfType<string>())
-                removedCount[key] = removedCount.GetValueOrDefault(key) + 1;
-            foreach (var key in texts.Added.Select(MovedKey).OfType<string>())
-                addedCount[key] = addedCount.GetValueOrDefault(key) + 1;
-        }
+        var files = counted.Where(perFile.ContainsKey).Select(p => (Path: p, Texts: perFile[p])).ToList();
+        var removedBudget = MovedBudget(files.SelectMany(f => f.Texts.Removed), files.SelectMany(f => f.Texts.Added));
+        var addedBudget = new Dictionary<string, int>(removedBudget, StringComparer.Ordinal);
 
-        // The number of moved copies of each text on each side: the smaller of its removed and added counts.
-        var removedBudget = new Dictionary<string, int>(StringComparer.Ordinal);
-        var addedBudget = new Dictionary<string, int>(StringComparer.Ordinal);
+        var tally = new LineTally();
+        foreach (var (path, texts) in files)
+        {
+            var isTest = IsTest(path);
+            tally.Take(texts.Removed, removedBudget, isTest);
+            tally.Take(texts.Added, addedBudget, isTest);
+        }
+        var added = files.Sum(f => f.Texts.Added.Count);
+        var removed = files.Sum(f => f.Texts.Removed.Count);
+        return new ReviewEffortLineSplit(added, removed, tally.Source, tally.Test, tally.Moved);
+    }
+
+    /// <summary>The number of moved copies of each text on each side: the smaller of its removed and added counts, for the texts that can count as moved.</summary>
+    internal static Dictionary<string, int> MovedBudget(IEnumerable<string> removedLines, IEnumerable<string> addedLines)
+    {
+        var removedCount = CountKeys(removedLines);
+        var addedCount = CountKeys(addedLines);
+        var budget = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var (key, removed) in removedCount)
         {
             if (addedCount.TryGetValue(key, out var addedCopies))
+                budget[key] = Math.Min(removed, addedCopies);
+        }
+        return budget;
+    }
+
+    // How often each movable text occurs.
+    private static Dictionary<string, int> CountKeys(IEnumerable<string> lines)
+    {
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var key in lines.Select(MovedKey).OfType<string>())
+            counts[key] = counts.GetValueOrDefault(key) + 1;
+        return counts;
+    }
+
+    // Counts lines as moved while the budget of their text lasts, and otherwise as test or source lines by their file.
+    private sealed class LineTally
+    {
+        public int Source { get; private set; }
+        public int Test { get; private set; }
+        public int Moved { get; private set; }
+
+        public void Take(IEnumerable<string> lines, Dictionary<string, int> budget, bool isTest)
+        {
+            foreach (var line in lines)
             {
-                removedBudget[key] = Math.Min(removed, addedCopies);
-                addedBudget[key] = Math.Min(removed, addedCopies);
+                if (TakeMoved(line, budget))
+                    Moved++;
+                else if (isTest)
+                    Test++;
+                else
+                    Source++;
             }
         }
 
-        int added = 0, removedLines = 0, source = 0, test = 0, moved = 0;
-        foreach (var path in counted)
+        private static bool TakeMoved(string line, Dictionary<string, int> budget)
         {
-            if (!perFile.TryGetValue(path, out var texts))
-                continue;
-            var isTest = IsTest(path);
-            void Take(IEnumerable<string> lines, Dictionary<string, int> budget)
-            {
-                foreach (var line in lines)
-                {
-                    if (MovedKey(line) is { } key && budget.TryGetValue(key, out var left) && left > 0)
-                    {
-                        budget[key] = left - 1;
-                        moved++;
-                    }
-                    else if (isTest)
-                    {
-                        test++;
-                    }
-                    else
-                    {
-                        source++;
-                    }
-                }
-            }
-            Take(texts.Removed, removedBudget);
-            Take(texts.Added, addedBudget);
-            added += texts.Added.Count;
-            removedLines += texts.Removed.Count;
+            if (MovedKey(line) is not { } key || !budget.TryGetValue(key, out var left) || left <= 0)
+                return false;
+            budget[key] = left - 1;
+            return true;
         }
-        return new ReviewEffortLineSplit(added, removedLines, source, test, moved);
     }
 
     // The text that a moved line is matched by, or null when the line is too short or has no letter or digit to count as moved.
-    private static string? MovedKey(string line)
+    internal static string? MovedKey(string line)
     {
         var trimmed = line.Trim();
         return trimmed.Length >= ReviewEffortWeights.MinMovedLineLength && trimmed.Any(char.IsLetterOrDigit) ? trimmed : null;
@@ -328,80 +339,111 @@ public static class ReviewEffortEstimator
     /// <summary>The added and removed lines per file of a unified diff, without their <c>+</c> or <c>-</c>, in the order of the diff. A deleted file is listed under its old path. Hunks are followed by their line counts.</summary>
     internal static Dictionary<string, (List<string> Added, List<string> Removed)> ChangedLineTexts(string? diff)
     {
-        var result = new Dictionary<string, (List<string> Added, List<string> Removed)>(StringComparer.Ordinal);
-        if (string.IsNullOrEmpty(diff))
-            return result;
-
-        string? oldPath = null;
-        string? file = null;
-        var oldRemaining = 0;
-        var newRemaining = 0;
-        foreach (var raw in diff.Split('\n'))
+        var reader = new ChangedLineReader();
+        if (!string.IsNullOrEmpty(diff))
         {
-            if (oldRemaining > 0 || newRemaining > 0)
-            {
-                if (raw.StartsWith("diff --git ", StringComparison.Ordinal) || SafeMatch(HunkHeader, raw))
-                {
-                    oldRemaining = 0;
-                    newRemaining = 0;
-                }
-                else if (raw.StartsWith('\\'))
-                {
-                    continue;
-                }
-                else
-                {
-                    if (raw.StartsWith('+'))
-                    {
-                        newRemaining--;
-                        Lines(result, file)?.Added.Add(raw[1..].TrimEnd('\r'));
-                    }
-                    else if (raw.StartsWith('-'))
-                    {
-                        oldRemaining--;
-                        Lines(result, file)?.Removed.Add(raw[1..].TrimEnd('\r'));
-                    }
-                    else
-                    {
-                        newRemaining--;
-                        oldRemaining--;
-                    }
-                    continue;
-                }
-            }
+            foreach (var raw in diff.Split('\n'))
+                reader.Read(raw);
+        }
+        return reader.Result;
+    }
 
+    /// <summary>
+    /// Reads a unified diff one line at a time for <see cref="ChangedLineTexts"/>. It tracks the current file (the <c>+++</c> path, or the
+    /// <c>---</c> path of a deleted file) and the old and new line counts of the current hunk. While either count is above zero a line belongs to the
+    /// hunk, so an added line that starts with <c>++</c> is content, not a header; a <c>diff --git</c> line or a hunk header ends a hunk early.
+    /// </summary>
+    private sealed class ChangedLineReader
+    {
+        private string? _oldPath;
+        private string? _file;
+        private int _oldRemaining;
+        private int _newRemaining;
+
+        /// <summary>The added and removed lines per file, in the order of the diff.</summary>
+        public Dictionary<string, (List<string> Added, List<string> Removed)> Result { get; } = new(StringComparer.Ordinal);
+
+        private bool InHunk => _oldRemaining > 0 || _newRemaining > 0;
+
+        /// <summary>Reads one line of the diff.</summary>
+        public void Read(string raw)
+        {
+            if (InHunk)
+            {
+                if (!EndsHunk(raw))
+                {
+                    HunkLine(raw);
+                    return;
+                }
+                _oldRemaining = 0;
+                _newRemaining = 0;
+            }
+            HeaderLine(raw);
+        }
+
+        // A new file section or a new hunk header ends a hunk whose counts are not spent.
+        private static bool EndsHunk(string raw) => raw.StartsWith("diff --git ", StringComparison.Ordinal) || SafeMatch(HunkHeader, raw);
+
+        // A line inside a hunk: a "\ No newline" marker counts against neither side, an added or removed line against its side, a context line against both.
+        private void HunkLine(string raw)
+        {
+            if (raw.StartsWith('\\'))
+                return;
+            if (raw.StartsWith('+'))
+            {
+                _newRemaining--;
+                Collect(raw, added: true);
+            }
+            else if (raw.StartsWith('-'))
+            {
+                _oldRemaining--;
+                Collect(raw, added: false);
+            }
+            else
+            {
+                _newRemaining--;
+                _oldRemaining--;
+            }
+        }
+
+        // Records the text of an added or removed line, without its sign and a trailing carriage return, under the current file.
+        private void Collect(string raw, bool added)
+        {
+            if (_file == null)
+                return;
+            if (!Result.TryGetValue(_file, out var lines))
+            {
+                lines = (new List<string>(), new List<string>());
+                Result[_file] = lines;
+            }
+            (added ? lines.Added : lines.Removed).Add(raw[1..].TrimEnd('\r'));
+        }
+
+        // A line outside a hunk: a section start, a "---" or "+++" header, or a hunk header that sets the line counts.
+        private void HeaderLine(string raw)
+        {
             if (raw.StartsWith("diff --git ", StringComparison.Ordinal))
             {
-                oldPath = null;
-                file = null;
+                _oldPath = null;
+                _file = null;
             }
             else if (raw.StartsWith("--- ", StringComparison.Ordinal))
             {
-                oldPath = HeaderPath(raw[4..], "a/");
+                _oldPath = HeaderPath(raw[4..], "a/");
             }
             else if (raw.StartsWith("+++ ", StringComparison.Ordinal))
             {
-                file = HeaderPath(raw[4..], "b/") ?? oldPath;
+                _file = HeaderPath(raw[4..], "b/") ?? _oldPath;
             }
             else if (SafeHunk(raw) is { } m)
             {
-                oldRemaining = m.Groups[1].Success ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : 1;
-                newRemaining = m.Groups[2].Success ? int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture) : 1;
+                _oldRemaining = HunkCount(m.Groups[1]);
+                _newRemaining = HunkCount(m.Groups[2]);
             }
         }
-        return result;
-    }
 
-    private static (List<string> Added, List<string> Removed)? Lines(Dictionary<string, (List<string> Added, List<string> Removed)> result, string? file)
-    {
-        if (file == null)
-            return null;
-        if (!result.TryGetValue(file, out var lines))
-        {
-            lines = (new List<string>(), new List<string>());
-            result[file] = lines;
-        }
-        return lines;
+        // The line count of a hunk header side, 1 when the header leaves it out.
+        private static int HunkCount(Group group) => group.Success ? int.Parse(group.Value, CultureInfo.InvariantCulture) : 1;
     }
 
     // The path of a "---" or "+++" header, C-quoted or not, decoded (GitQuotedPath.HeaderPath).
