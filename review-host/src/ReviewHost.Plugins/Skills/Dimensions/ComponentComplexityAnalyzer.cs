@@ -64,30 +64,47 @@ public sealed class ComponentComplexityAnalyzer : IDimensionAnalyzer
         if (string.IsNullOrEmpty(unifiedDiff))
             return (0, 0, 1, Array.Empty<CyclomaticContribution>());
 
-        var walker = new DiffLineWalker();
         var contributions = new List<CyclomaticContribution>();
+        var conditional = 0;
+        var branching = 0;
+        string currentFile = "";
+        int newLineNum = 0;
+
         foreach (var line in unifiedDiff.Split('\n'))
         {
-            if (walker.Read(line) != DiffLineKind.NewSide)
+            if (line.StartsWith("+++ "))
+            {
+                var path = line.Length > 4 ? line[4..].Trim() : "";
+                currentFile = path.StartsWith("a/") || path.StartsWith("b/") ? path[2..] : path;
                 continue;
-            if (DiffLineWalker.AddedCode(line) is { } code)
-                contributions.Add(Signals(walker, code));
-            walker.Advance();
+            }
+
+            if (line.StartsWith("@@ "))
+            {
+                var match = System.Text.RegularExpressions.Regex.Match(line, @"@@\s+-?\d+,?\d*\s+\+(\d+),?\d*\s+@@");
+                newLineNum = match.Success && int.TryParse(match.Groups[1].Value, out var n) ? n : 1;
+                continue;
+            }
+
+            if (line.StartsWith(' ') || line.StartsWith('+'))
+            {
+                if (line.StartsWith('+') && !line.StartsWith("+++"))
+                {
+                    var code = line[1..];
+                    var c = CountMatches(code, @"\bif\b|\belse\s+if\b|\bswitch\b|\?\s*[^:]*\s*:");
+                    var b = CountMatches(code, @"\bcase\b|\bcatch\b|\breturn\b|\bthrow\b|\bbreak\b|\bcontinue\b");
+                    c += CountMatches(code, @"&&|\|\|");
+                    conditional += c;
+                    branching += b;
+                    if (!string.IsNullOrEmpty(currentFile) && (c > 0 || b > 0))
+                        contributions.Add(new CyclomaticContribution(currentFile, newLineNum, c, b));
+                }
+                newLineNum++;
+            }
         }
 
-        var conditional = contributions.Sum(c => c.Conditional);
-        var branching = contributions.Sum(c => c.Branching);
-        contributions.RemoveAll(c => string.IsNullOrEmpty(c.File) || c.Total == 0);
-        return (conditional, branching, conditional + branching + 1, contributions);
-    }
-
-    // The conditional and branching counts of one added line, at the walker's file and line.
-    private static CyclomaticContribution Signals(DiffLineWalker walker, string code)
-    {
-        var c = CountMatches(code, @"\bif\b|\belse\s+if\b|\bswitch\b|\?\s*[^:]*\s*:");
-        var b = CountMatches(code, @"\bcase\b|\bcatch\b|\breturn\b|\bthrow\b|\bbreak\b|\bcontinue\b");
-        c += CountMatches(code, @"&&|\|\|");
-        return new CyclomaticContribution(walker.File, walker.Line, c, b);
+        var cyclomaticProxy = conditional + branching + 1;
+        return (conditional, branching, cyclomaticProxy, contributions);
     }
 
     internal readonly record struct CyclomaticContribution(string File, int Line, int Conditional, int Branching)
