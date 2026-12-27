@@ -87,6 +87,20 @@ A reader of 1.6 or earlier does not see `blocksAtAnySeverity`. To tell whether a
 
 `minSeverity` is the lowest severity that `results.sarif` carries (`Info`, `Minor`, `Major` or `Blocker`; the default is `Minor`) and `heldBack` is the number of findings of the run that it leaves out: those below `minSeverity` and those with no file. They stay in `findings.json`, `report.md` and the comment, so a consumer that needs every finding reads `findings.json`. The count is in the SARIF run and not in `run-summary.json`, so the version of `run-summary.json` does not change.
 
+### File locations in `results.sarif`
+
+The `artifactLocation.uri` of a result, and of its fix, is the file's path from the root of the repository, with `/` between folders. Each byte of the name outside the unreserved characters of RFC 3986 (the letters A to Z and a to z, the digits, `-`, `.`, `_` and `~`) is written as `%` and two hex digits, so a path made only of those characters is written as it is:
+
+| File | `artifactLocation.uri` |
+|---|---|
+| `src/app.ts` | `src/app.ts` |
+| `src/a b.cs` | `src/a%20b.cs` |
+| `src/café.cs` | `src/caf%C3%A9.cs` |
+| `src\a.cs` (a backslash in the name) | `src%5Ca.cs` |
+| a name that is not valid UTF-8, with the byte 0xFF (git writes it `"src/bad\377.js"`) | `src/bad%FF.js` |
+
+A reader that decodes the URI gets the file's real name, bytes included. SARIF ingest reads each of these back to the same file, also a name that is not valid UTF-8 and holds a literal `%` and two hex digits (`src/a%2541%FF.js`). A name with a control character, such as a tab, is written too (`%09`), but ingest refuses a location with a control character and counts it as refused, so such a result is not read back.
+
 ### Suppressions in `results.sarif`
 
 A finding that is suppressed stays in `results.sarif` and carries the SARIF 2.1.0 `suppressions` array, so a SARIF consumer that reads suppressions can tell it from an active finding. The array has one entry:

@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using ReviewHost.Contracts;
 
@@ -297,14 +298,29 @@ public static class SarifWriter
     }
 
     /// <summary>
-    /// The SARIF artifact URI of a finding's file: the path with forward slashes. A key made by <see cref="GitQuotedPath.KeyOfValidName"/> (a valid name that reads
-    /// like git's quoted form of a name that is not valid UTF-8, such as <c>/"\377"</c>) is written as its real name (<see cref="GitQuotedPath.DisplayForm"/>), so it
-    /// does not read as a path from the root, with each folder level percent-encoded, so its backslashes and quotes are part of the name and not folder separators.
+    /// The SARIF artifact URI of a finding's file: the bytes of its real name, with each byte outside the unreserved characters of RFC 3986 (<c>A-Z a-z 0-9 - . _ ~</c>)
+    /// percent-encoded and the <c>/</c> between folder levels kept, so a name made only of those characters and <c>/</c> is written unchanged. A space, <c>%</c>,
+    /// <c>#</c>, <c>?</c>, a quote or a backslash in a name is part of that name and is encoded (<c>src\a.cs</c> is <c>src%5Ca.cs</c>), and a letter outside ASCII is
+    /// encoded as its UTF-8 bytes (<c>é</c> is <c>%C3%A9</c>). A name that is not valid UTF-8 (<see cref="GitQuotedPath.IsLossy"/>, such as <c>"\377"</c>) is written
+    /// as its real bytes (<c>%FF</c>), and a key made by <see cref="GitQuotedPath.KeyOfValidName"/> (<c>/"\377"</c>) as its real name (<c>%22%5C377%22</c>), so
+    /// neither reads as a path from the root nor with the backslash of an escape as a folder separator. SARIF ingest reads each of these back to the same key.
     /// </summary>
-    internal static string ArtifactUri(string file) =>
-        GitQuotedPath.IsLookalike(file)
-            ? string.Join('/', GitQuotedPath.DisplayForm(file).Split('/').Select(Uri.EscapeDataString))
-            : file.Replace('\\', '/');
+    internal static string ArtifactUri(string file)
+    {
+        var bytes = GitQuotedPath.IsLossy(file) ? GitQuotedPath.NameBytes(file) : Encoding.UTF8.GetBytes(GitQuotedPath.DisplayForm(file));
+        var uri = new StringBuilder(bytes.Length);
+        foreach (var b in bytes)
+        {
+            if (b == '/' || IsUnreserved(b))
+                uri.Append((char)b);
+            else
+                uri.Append('%').Append(b.ToString("X2", System.Globalization.CultureInfo.InvariantCulture));
+        }
+        return uri.ToString();
+    }
+
+    // The unreserved characters of RFC 3986, section 2.3: they never need percent-encoding.
+    private static bool IsUnreserved(byte b) => char.IsAsciiLetterOrDigit((char)b) || b is (byte)'-' or (byte)'.' or (byte)'_' or (byte)'~';
 
     private static object BuildPhysicalLocation(Finding f)
     {

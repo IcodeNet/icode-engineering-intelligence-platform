@@ -62,6 +62,9 @@ public sealed class SarifIngestSkill : IReviewSkill
         // The real name of a changed file keyed with a "/" in front (GitQuotedPath.KeyOfValidName) is reported under that key.
         if (GitQuotedPath.SlashFormOf(changedFiles, "/" + finding.File) is { } marked && GitQuotedPath.IsLookalike(marked))
             return finding with { File = marked };
+        // The location EIP writes for a changed name that is not valid UTF-8 and also holds a literal %XX (src/a%2541%FF.js) is reported under that name.
+        if (SarifIngest.LossyKeyReadBackAs(changedFiles, finding.File) is { } written)
+            return finding with { File = written };
         // A location that percent-encodes the raw bytes of a changed name that is not valid UTF-8 (src/bad%FF.js) is reported under that name.
         if (SarifIngest.PercentEncodedLossyKey(finding.File) is { } key && changedFiles.Contains(key, StringComparer.OrdinalIgnoreCase))
             return finding with { File = key };

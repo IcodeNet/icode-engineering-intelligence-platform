@@ -126,6 +126,9 @@ public static class GitQuotedPath
     /// </summary>
     internal static byte[] DecodeBytes(string quoted) => Decode(quoted, Latin1);
 
+    /// <summary>The bytes of a name kept as git wrote it (<see cref="IsLossy"/>): escapes read, and the text between them as UTF-8. The text must be in double quotes.</summary>
+    internal static byte[] NameBytes(string quoted) => Decode(quoted);
+
     private static bool IsQuoted(string text) => text.Length >= 2 && text[0] == '"' && text[^1] == '"';
 
     // True when the bytes are valid UTF-8: decoding and encoding them again gives the same bytes.

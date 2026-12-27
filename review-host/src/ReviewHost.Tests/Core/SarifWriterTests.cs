@@ -298,7 +298,8 @@ public class SarifWriterTests : IDisposable
 
         using var doc = JsonDocument.Parse(File.ReadAllText(OutputPath));
         var change = FirstResult(doc).GetProperty("fixes")[0].GetProperty("artifactChanges")[0];
-        Assert.Equal("src/orders/total.ts", change.GetProperty("artifactLocation").GetProperty("uri").GetString());
+        // A finding's file is a git key, in which a backslash is part of a name, so it is encoded and not read as a folder separator.
+        Assert.Equal("src%5Corders%5Ctotal.ts", change.GetProperty("artifactLocation").GetProperty("uri").GetString());
         var replacement = change.GetProperty("replacements")[0];
         Assert.Equal(6, replacement.GetProperty("deletedRegion").GetProperty("endLine").GetInt32());
         Assert.Equal("a\nb\n", replacement.GetProperty("insertedContent").GetProperty("text").GetString());
@@ -638,5 +639,33 @@ public class SarifWriterTests : IDisposable
         using var doc = JsonDocument.Parse(File.ReadAllText(OutputPath));
         var result = doc.RootElement.GetProperty("runs")[0].GetProperty("results")[0];
         Assert.Equal("%22%5C377%22", result.GetProperty("fixes")[0].GetProperty("artifactChanges")[0].GetProperty("artifactLocation").GetProperty("uri").GetString());
+    }
+
+    // The artifact URI is the real name with every byte outside the unreserved characters of RFC 3986 percent-encoded and / kept between folder levels.
+    // A name of only those characters is written unchanged. A backslash is part of a name, a name that is not valid UTF-8 is written as its real bytes,
+    // and a key with a / in front as its real name. The fix of a finding names the same URI as its location.
+    [Theory]
+    [InlineData("src/app.ts", "src/app.ts")]
+    [InlineData("a-b_c.d~e/F9.txt", "a-b_c.d~e/F9.txt")]
+    [InlineData("src/a b.cs", "src/a%20b.cs")]
+    [InlineData("src/100%.txt", "src/100%25.txt")]
+    [InlineData("src/a#b?.cs", "src/a%23b%3F.cs")]
+    [InlineData("src\\a.cs", "src%5Ca.cs")]
+    [InlineData("src/caf\u00e9.cs", "src/caf%C3%A9.cs")]
+    [InlineData("\"src/bad\\377.js\"", "src/bad%FF.js")]
+    [InlineData("\"\\377\"", "%FF")]
+    [InlineData("/\"\\377\"", "%22%5C377%22")]
+    [InlineData("%22%5C377%22", "%2522%255C377%2522")]
+    public void Write_PercentEncodesEachFolderLevel_OfTheRealName(string file, string uri)
+    {
+        var fix = new FindingFix { StartLine = 1, EndLine = 1, ReplacementText = "x" };
+        var findings = new[] { new Finding { Id = "F1", Severity = Severity.Minor, Rule = "R", Message = "m", File = file, Category = "Quality", Line = 1, Fix = fix } };
+
+        SarifWriter.Write(OutputPath, findings, "1.0.0");
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(OutputPath));
+        var result = doc.RootElement.GetProperty("runs")[0].GetProperty("results")[0];
+        Assert.Equal(uri, result.GetProperty("locations")[0].GetProperty("physicalLocation").GetProperty("artifactLocation").GetProperty("uri").GetString());
+        Assert.Equal(uri, result.GetProperty("fixes")[0].GetProperty("artifactChanges")[0].GetProperty("artifactLocation").GetProperty("uri").GetString());
     }
 }
