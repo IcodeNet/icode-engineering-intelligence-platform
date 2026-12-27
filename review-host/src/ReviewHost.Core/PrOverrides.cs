@@ -574,17 +574,15 @@ public static class PrOverrides
                 && string.Equals(latest.CommitId, _head, StringComparison.OrdinalIgnoreCase);
         }
 
-        /// <summary>
-        /// The code owners of the changed files, from CODEOWNERS at the base commit: logins (compared without regard to case) and teams as <c>&lt;org&gt;/&lt;team&gt;</c>.
-        /// When a changed file has a name that is not valid UTF-8 (<see cref="GitQuotedPath.IsLossy"/>), its real folders cannot be read from the name, so
-        /// CODEOWNERS could name the wrong owner for it: nobody counts as a code owner then, and only the allowlist and approvals can grant an override.
-        /// </summary>
+        /// <summary>The code owners of the changed files, from CODEOWNERS at the base commit: logins (compared without regard to case) and teams as <c>&lt;org&gt;/&lt;team&gt;</c>.</summary>
         private void LoadOwners()
         {
             if (_ownerLogins != null)
                 return;
             _ownerLogins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             _ownerTeams = [];
+            // A changed name that is not valid UTF-8 (GitQuotedPath.IsLossy) does not show its real folders, so CODEOWNERS could name the wrong owner
+            // for it: nobody counts as a code owner then, and only the allowlist and approvals can grant an override.
             var owners = _context.ChangedFiles.Any(GitQuotedPath.IsLossy)
                 ? CodeownersOwners.None
                 : CodeownersOwnership.OwnersOf(_context.CodeownersText, _context.ChangedFiles);

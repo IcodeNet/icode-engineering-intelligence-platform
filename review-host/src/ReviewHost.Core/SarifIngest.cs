@@ -13,7 +13,7 @@ public sealed record SarifIngestResult(IReadOnlyList<Finding> Findings, IReadOnl
 /// they are regular files of at most <see cref="IngestLimits.MaxFileBytes"/> bytes reached through no symbolic link. Nothing here
 /// throws on bad input: a file that cannot be used becomes a note.
 /// </summary>
-public static class SarifIngest
+public static partial class SarifIngest
 {
     /// <summary>Where a result's location points.</summary>
     internal enum LocationKind
@@ -463,32 +463,10 @@ public static class SarifIngest
             set = LineSet(file, added);
             lineSets[file] = set;
         }
-        return set.Contains(line.Value) || set.Contains(AnyLine);
+        if (set.Contains(AnyLine))
+            return true;
+        return set.Contains(line.Value);
     }
-
-    // In a line set, every line counts: the location is the text form of a changed name that is not valid UTF-8.
-    private const int AnyLine = int.MinValue;
-
-    /// <summary>
-    /// The added line numbers that a location stands for. A scanner writes a changed name that is not valid UTF-8 with U+FFFD in place of the bad bytes,
-    /// the form it reads as text (<see cref="GitQuotedPath.DisplayForm"/>), while the diff keys it as git wrote it, so the location cannot be matched to
-    /// its lines: every line counts then, so that the result is kept rather than dropped without a word.
-    /// </summary>
-    private static HashSet<int> LineSet(string file, AddedLines added)
-    {
-        if (added.Files.Any(f => GitQuotedPath.IsLossy(f) && string.Equals(GitQuotedPath.DisplayForm(f), file, StringComparison.OrdinalIgnoreCase)))
-            return [AnyLine];
-        return added.UnderNameOrSlashForm(file) is { } lines ? new HashSet<int>(lines.Select(l => l.Number)) : [];
-    }
-
-    /// <summary>
-    /// <paramref name="changedFiles"/> with, after each name that is not valid UTF-8, the form it reads as text (<see cref="GitQuotedPath.DisplayForm"/>),
-    /// so a scanner location that writes such a name with U+FFFD counts as a changed file.
-    /// </summary>
-    public static IReadOnlyList<string> WithNamesAsText(IReadOnlyList<string> changedFiles) =>
-        changedFiles.Any(GitQuotedPath.IsLossy)
-            ? changedFiles.SelectMany(f => GitQuotedPath.IsLossy(f) ? new[] { f, GitQuotedPath.DisplayForm(f) } : new[] { f }).ToList()
-            : changedFiles;
 
     private static List<SarifResult> ReadResults(JsonElement runs, Func<string, Severity> severityOf, out bool truncated)
     {
