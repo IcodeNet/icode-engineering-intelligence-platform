@@ -26,7 +26,7 @@
     },
     "PrRisk-CyclomaticComplexity": {
       "title": "Cyclomatic complexity",
-      "checks": "Counts independent paths through the added code of a file, from the diff, and reports a file over `prRisk.warnIfCyclomaticComplexityOver`. It runs when no changed file is in a language the AST reader covers. Documentation (any file under a `docs` folder included), binary and config-only files add nothing; CI workflows and dependency manifests such as `package.json` count.",
+      "checks": "Counts independent paths through the added code of a file, from the diff, and reports a file over `prRisk.warnIfCyclomaticComplexityOver`. It runs when no changed file is in a language the AST reader covers. Docs (anything under `docs` too), binaries and config files add nothing; CI workflows and manifests such as `package.json` count, even under `docs`.",
       "fix": "Split the logic into smaller functions with fewer decision points.",
       "doc": "docs/wiki/Policy-cookbook.md#risk-thresholds-and-critical-paths",
       "suppress": "PrRisk"
@@ -40,21 +40,21 @@
     },
     "PrRisk-ConditionalLogic": {
       "title": "Conditional logic",
-      "checks": "Counts decision points and logical operators in the added code of a file and reports a file over `prRisk.warnIfConditionalLogicOver`. It runs when no changed file is in a language the AST reader covers. Documentation (any file under a `docs` folder included), binary and config-only files add nothing; CI workflows and dependency manifests such as `package.json` count.",
+      "checks": "Counts decision points and logical operators in the added code of a file and reports a file over `prRisk.warnIfConditionalLogicOver`. It runs when no changed file is in a language the AST reader covers. Docs (anything under `docs` too), binaries and config files add nothing; CI workflows and manifests such as `package.json` count, even under `docs`.",
       "fix": "Replace long condition chains with lookups, guard clauses or smaller functions.",
       "doc": "docs/wiki/Policy-cookbook.md#risk-thresholds-and-critical-paths",
       "suppress": "PrRisk"
     },
     "PrRisk-BranchingLogic": {
       "title": "Branching logic",
-      "checks": "Counts `return`, `throw`, `break` and `continue` statements in the added code of a file and reports a file over `prRisk.warnIfBranchingLogicOver`. It runs when no changed file is in a language the AST reader covers. Documentation (any file under a `docs` folder included), binary and config-only files add nothing; CI workflows and dependency manifests such as `package.json` count.",
+      "checks": "Counts `return`, `throw`, `break` and `continue` statements in the added code of a file and reports a file over `prRisk.warnIfBranchingLogicOver`. It runs when no changed file is in a language the AST reader covers. Docs (anything under `docs` too), binaries and config files add nothing; CI workflows and manifests such as `package.json` count, even under `docs`.",
       "fix": "Give the code fewer exit points, or split it so each function has one clear path.",
       "doc": "docs/wiki/Policy-cookbook.md#risk-thresholds-and-critical-paths",
       "suppress": "PrRisk"
     },
     "PrRisk-NestingDepth": {
       "title": "Nesting depth",
-      "checks": "Measures the deepest nesting of control structures in the added code and reports code nested six levels deep or more. The limit is fixed.",
+      "checks": "Measures the deepest nesting of control structures in the added code and reports code nested six levels deep or more. The limit is fixed. Without AST metrics it reads the brace nesting from the diff, and docs (anything under `docs` too), binaries and config files add nothing; CI workflows and manifests such as `package.json` count, even under `docs`.",
       "fix": "Flatten the code with guard clauses or extract the inner blocks into functions.",
       "doc": "docs/wiki/Policy-cookbook.md#risk-thresholds-and-critical-paths",
       "suppress": "PrRisk"

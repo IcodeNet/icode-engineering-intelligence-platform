@@ -242,7 +242,7 @@ public class DiffComplexitySignalsFileKindsTests
     }
 
     [Fact]
-    public void NestingDepth_ADocsOnlyDiff_HasNoFinding_AndASourceFileAfterIt_IsReadFromDepthZero()
+    public void NestingDepth_ADocsOnlyDiff_HasNoFinding_AndUnclosedDocsBracesDoNotCarryOver()
     {
         ReviewHost.Skills.AstMetrics.AstMetricsCache.Reset();
         var docsOnly = new NestingDepthAnalyzer().Analyze(Context(Diff(NewFile("docs/deep.md", DeepBraces)), "docs/deep.md"));
@@ -253,6 +253,32 @@ public class DiffComplexitySignalsFileKindsTests
         var (maxDepth, _) = NestingDepthAnalyzer.ComputeMaxNestingDepthWithLocations(
             Diff(NewFile("README.md", ["{", "{", "{"]), NewFile("src/a.cs", ["{", "}"])));
         Assert.Equal(1, maxDepth);
+    }
+
+    // Each file starts at depth 0: braces that one source file leaves open do not add to the next file's depth.
+    [Fact]
+    public void NestingDepth_ResetsAtEachFile_WhenASourceFileLeavesBracesOpen()
+    {
+        var diff = Diff(NewFile("src/a.cs", ["{", "{", "{"]), NewFile("src/b.cs", ["{", "{", "}", "}"]));
+
+        var (maxDepth, perFile) = NestingDepthAnalyzer.ComputeMaxNestingDepthWithLocations(diff);
+
+        Assert.Equal(3, maxDepth);
+        Assert.Equal(2, perFile.Single(f => f.File == "src/b.cs").MaxDepth);
+    }
+
+    // A manifest or deploy YAML under a docs folder is kept: the pipeline and manifest exception wins over the docs directory rule.
+    [Theory]
+    [InlineData("docs/site/package.json")]
+    [InlineData("docs/deploy/app.yml")]
+    public void APipelineOrManifestUnderDocs_IsCounted(string path)
+    {
+        Assert.Equal(ChangedFileKind.Documentation, ChangedFileClassifier.Classify(path));
+        Assert.False(ChangedFileClassifier.IsSkippedForChurn(path));
+
+        var (conditional, branching, _, _) = ComponentComplexityAnalyzer.AnalyzeDiffComplexitySignalsWithLocations(Diff(NewFile(path, SourceLines)));
+
+        Assert.Equal((SourceConditionals, SourceBranches), (conditional, branching));
     }
 
     // A nesting hunk with no file, or after +++ /dev/null, is read as before.
