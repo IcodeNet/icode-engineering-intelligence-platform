@@ -449,6 +449,7 @@ public static partial class SarifIngest
     {
         if (scope == IngestScope.All)
             return true;
+        file = TextFormOfPercentEncodedBytes(file, changed);
         // Paths compare case-insensitively here, as the changed-file list and the added lines do everywhere in the host.
         if (file.Length == 0 || !changed.Contains(file))
             return false;

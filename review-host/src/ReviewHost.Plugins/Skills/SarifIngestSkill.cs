@@ -59,6 +59,9 @@ public sealed class SarifIngestSkill : IReviewSkill
             return finding;
         if (LossyNameShownAs(changedFiles, finding.File) is { } lossy)
             return finding with { File = lossy };
+        // A location that percent-encodes the raw bytes of a changed name that is not valid UTF-8 (src/bad%FF.js) is reported under that name.
+        if (SarifIngest.PercentEncodedLossyKey(finding.File) is { } key && changedFiles.Contains(key, StringComparer.OrdinalIgnoreCase))
+            return finding with { File = key };
         return GitQuotedPath.SlashFormOf(changedFiles, finding.File) is { } name ? finding with { File = name } : finding;
     }
 
