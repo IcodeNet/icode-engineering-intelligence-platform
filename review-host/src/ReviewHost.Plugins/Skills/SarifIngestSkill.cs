@@ -41,7 +41,7 @@ public sealed class SarifIngestSkill : IReviewSkill
         if (config.Sources.Count == 0 && config.Warnings.Count == 0)
             return [];
 
-        var result = SarifIngest.Collect(config, _ingestDir(), context.RepoRoot, context.AllChangedFiles, context.FullUnifiedDiff, context.Limits);
+        var result = SarifIngest.Collect(config, _ingestDir(), context.RepoRoot, SarifIngest.WithNamesAsText(context.AllChangedFiles), context.FullUnifiedDiff, context.Limits);
         var findings = new List<Finding>(ConfigFindings.FromWarnings(result.Notes));
         findings.AddRange(result.Findings.Select(f => UnderChangedName(f, context.AllChangedFiles)));
         return findings;
@@ -57,6 +57,18 @@ public sealed class SarifIngestSkill : IReviewSkill
     {
         if (string.IsNullOrEmpty(finding.File) || changedFiles.Contains(finding.File, StringComparer.OrdinalIgnoreCase))
             return finding;
+        if (LossyNameShownAs(changedFiles, finding.File) is { } lossy)
+            return finding with { File = lossy };
         return GitQuotedPath.SlashFormOf(changedFiles, finding.File) is { } name ? finding with { File = name } : finding;
+    }
+
+    /// <summary>
+    /// The one changed name that is not valid UTF-8 and reads as <paramref name="path"/> as text (<see cref="GitQuotedPath.DisplayForm"/>), or null
+    /// when there is none or more than one. A scanner writes such a name with U+FFFD, the replacement character, in place of the bad bytes.
+    /// </summary>
+    private static string? LossyNameShownAs(IReadOnlyList<string> changedFiles, string path)
+    {
+        var matches = changedFiles.Where(f => GitQuotedPath.IsLossy(f) && string.Equals(GitQuotedPath.DisplayForm(f), path, StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
+        return matches.Count == 1 ? matches[0] : null;
     }
 }

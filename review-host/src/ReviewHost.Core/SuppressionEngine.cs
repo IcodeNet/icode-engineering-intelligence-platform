@@ -375,7 +375,8 @@ public static class SuppressionEngine
     /// Glob matching shared with custom rules (<see cref="CustomRuleGlob"/>): <c>**</c> matches any number of path segments,
     /// <c>**/</c> also matches none, <c>*</c> and <c>?</c> stay inside one segment, a leading <c>./</c> is ignored,
     /// and matching is case-insensitive over the whole path. The path is matched as git writes it (<see cref="CustomRuleGlob.MatchesGitPath"/>):
-    /// only <c>/</c> separates folders, so <c>test\fixtures\leak.js</c> is not under <c>test/fixtures/**</c>.
+    /// only <c>/</c> separates folders, so <c>test\fixtures\leak.js</c> is not under <c>test/fixtures/**</c>. A name that is not valid UTF-8 is suppressed only
+    /// when the glob matches both its readings (<see cref="CustomRuleGlob.MatchesEveryReading"/>).
     /// </summary>
-    public static bool GlobMatches(string pattern, string path) => CustomRuleGlob.MatchesGitPath(pattern, path);
+    public static bool GlobMatches(string pattern, string path) => CustomRuleGlob.MatchesEveryReading(pattern, path);
 }

@@ -40,13 +40,14 @@ public static class PathExclusion
 
     /// <summary>
     /// True when <paramref name="path"/> (repository-relative, as git writes it) matches one of <paramref name="globs"/>. A backslash in the path is
-    /// part of a file name, not a folder separator, so <c>vendor\x.js</c> is not under <c>vendor/</c>.
+    /// part of a file name, not a folder separator, so <c>vendor\x.js</c> is not under <c>vendor/</c>. A name that is not valid UTF-8 is excluded only when
+    /// the glob matches both its readings (<see cref="CustomRuleGlob.MatchesEveryReading"/>), so an exclude never hides more than it did when such a name read as text.
     /// </summary>
     public static bool IsExcluded(IReadOnlyList<string> globs, string path)
     {
         foreach (var glob in globs)
         {
-            if (CustomRuleGlob.MatchesGitPath(glob, path))
+            if (CustomRuleGlob.MatchesEveryReading(glob, path))
                 return true;
         }
         return false;

@@ -91,9 +91,10 @@ public static class DiffService
     }
 
     // A name that is not valid UTF-8 (GitQuotedPath.IsLossy) is kept without a look at the checkout: its bytes are not this text, and no check opens it.
+    // It ends with a quote, so it is never left out as binary: leaving it out would hide it, and its extension as text could be another file's.
     private static ReviewSkipReason? SkipReason(string repoRoot, string path, long maxBytes)
     {
-        if (IsBinaryPath(GitQuotedPath.DisplayForm(path)))
+        if (IsBinaryPath(path))
             return ReviewSkipReason.Binary;
         if (GitQuotedPath.IsLossy(path))
             return null;

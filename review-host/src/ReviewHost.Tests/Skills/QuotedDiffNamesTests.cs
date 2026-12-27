@@ -28,4 +28,14 @@ public class QuotedDiffNamesTests
             "rename to \".vscode/\\303\\251/mcp.json\"") + "\n";
         Assert.Equal(new[] { ".cursor/caf\u00e9/mcp.json", ".vscode/\u00e9/mcp.json" }, AiInventorySkill.CreatedFiles(diff));
     }
+
+    // A name that is not valid UTF-8 (the byte 0xFF) is keyed as git quotes it; the AI use inventory classifies it as it reads as text.
+    [Fact]
+    public void AiInventory_ClassifiesANameThatIsNotValidUtf8_AsItReadsAsText()
+    {
+        Assert.Equal(ReviewHost.Skills.AiInventory.SourceKind.Python, ReviewHost.Skills.AiInventory.AiInventoryPatterns.KindOf("\"src/bad\\377.py\""));
+        Assert.True(ReviewHost.Skills.AiInventory.AiInventoryPatterns.IsMcpConfigFile("\"bad\\377/mcp.json\""));
+        Assert.False(ReviewHost.Skills.AiInventory.AiInventoryPatterns.ReadsModelNames("\"bad\\377/package-lock.json\""));
+        Assert.Equal("x\uFFFD/.cursor", AiInventorySkill.AssistantLocation("\"x\\377/.cursor/mcp.json\""));
+    }
 }

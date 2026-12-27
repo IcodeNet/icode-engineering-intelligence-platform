@@ -5,6 +5,8 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using ReviewHost.Contracts;
+using ReviewHost.Core;
 
 namespace ReviewHost.Skills.DependencyReview;
 
@@ -102,10 +104,14 @@ public static class DependencyLockfiles
     // A TOML table header, [name] or [[name]], with bare or quoted dotted keys and an optional trailing comment.
     private static readonly Regex TomlHeader = new(@"^(\[\[|\[)\s*((?:[A-Za-z0-9_-]+|""[^""]*""|'[^']*')(?:\s*\.\s*(?:[A-Za-z0-9_-]+|""[^""]*""|'[^']*'))*)\s*(\]\]|\])\s*(?:#.*)?$", RegexOptions.CultureInvariant, RegexTimeout);
 
-    /// <summary>The kind of lockfile at <paramref name="path"/> (repository-relative), or null when the file is not one the review reads.</summary>
+    /// <summary>
+    /// The kind of lockfile at <paramref name="path"/> (repository-relative), or null when the file is not one the review reads. A name that is not valid
+    /// UTF-8 is classified in the form it reads as text (<see cref="GitQuotedPath.DisplayForm"/>), so <c>"bad\377/package-lock.json"</c> is still a
+    /// lockfile; the review then refuses to open it and says why (<see cref="SafeReadStatus.NameNotUtf8"/>).
+    /// </summary>
     public static LockfileKind? KindOf(string path)
     {
-        var name = path.Replace('\\', '/');
+        var name = GitQuotedPath.DisplayForm(path).Replace('\\', '/');
         var slash = name.LastIndexOf('/');
         if (slash >= 0)
             name = name[(slash + 1)..];

@@ -109,6 +109,8 @@ public class GitOutputTextTests
     [InlineData("/dev/null and b/x", "/dev/null", "b/x")]
     [InlineData("a/x and /dev/null", "a/x", "/dev/null")]
     [InlineData("\"a/x and y\" and \"b/z\"", "\"a/x and y\"", "\"b/z\"")]
+    // A rename to a quoted name that holds " and ": the split is before the quoted right name, not at its last " and ".
+    [InlineData("a/old.bin and \"b/new\\tx\\377 and tail.bin\"", "a/old.bin", "\"b/new\\tx\\377 and tail.bin\"")]
     public void BinarySides_SplitsTheTwoNames(string text, string left, string right)
     {
         Assert.Equal((left, right), GitOutputText.BinarySides(text));
@@ -130,8 +132,23 @@ public class GitOutputTextTests
         Assert.True(CustomRuleGlob.MatchesGitPath("src/**", lossy));
         Assert.True(CustomRuleGlob.MatchesGitPath("**/*.js", lossy));
         Assert.False(CustomRuleGlob.MatchesGitPath("lib/**", lossy));
-        // An exclude applies exactly where it applies to the name read as text, so it hides nothing more.
-        Assert.True(PathExclusion.IsExcluded(["src/**"], lossy));
-        Assert.False(PathExclusion.IsExcluded(["test/**"], lossy));
+        // An exclude or a suppression hides such a name only when the glob matches both readings, so it never hides more than before.
+        Assert.False(CustomRuleGlob.MatchesEveryReading("src/**", lossy));
+        Assert.True(CustomRuleGlob.MatchesEveryReading("**", lossy));
+        Assert.False(PathExclusion.IsExcluded(["src/**"], lossy));
+        Assert.False(SuppressionEngine.GlobMatches("src/**", lossy));
+        Assert.True(PathExclusion.IsExcluded(["**"], lossy));
+        // A valid name matches as before.
+        Assert.True(CustomRuleGlob.MatchesEveryReading("src/**", "src/caf\u00e9.js"));
+    }
+
+    // .NET puts one U+FFFD in place of each maximal sequence that is not valid UTF-8, not one per byte: E2 82, the start of a three-byte letter cut
+    // short, gives one; FF FE, two bytes that can never start a letter, give two.
+    [Theory]
+    [InlineData("\"src/\\342\\202.js\"", "src/\uFFFD.js")]
+    [InlineData("\"src/\\377\\376.js\"", "src/\uFFFD\uFFFD.js")]
+    public void DisplayForm_PutsOneReplacementCharacter_InPlaceOfEachMaximalInvalidSequence(string lossy, string shown)
+    {
+        Assert.Equal(shown, GitQuotedPath.DisplayForm(lossy));
     }
 }

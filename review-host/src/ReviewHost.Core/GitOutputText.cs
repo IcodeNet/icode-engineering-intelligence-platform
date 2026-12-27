@@ -107,7 +107,8 @@ public static class GitOutputText
 
     /// <summary>
     /// The two names of the text between <c>"Binary files "</c> and <c>" differ"</c>, or null. A quoted left name ends at its closing quote; two names
-    /// of the same path (<c>a/P and b/P</c>) split at the middle; otherwise the text splits at <c>/dev/null</c> or at the last <c>" and "</c>.
+    /// of the same path (<c>a/P and b/P</c>) split at the middle; a quoted right name that runs to the end starts after the <c>" and "</c> before its
+    /// opening quote; otherwise the text splits at <c>/dev/null</c> or at the last <c>" and "</c>.
     /// </summary>
     internal static (string Left, string Right)? BinarySides(string text)
     {
@@ -116,8 +117,21 @@ public static class GitOutputText
             return (text[..(close + 1)], text[(close + 1 + and.Length)..]);
         if (SamePathSplit(text, and) is { } same)
             return same;
-        var at = text.StartsWith("/dev/null" + and, StringComparison.Ordinal) ? "/dev/null".Length : text.LastIndexOf(and, StringComparison.Ordinal);
+        var at = text.StartsWith("/dev/null" + and, StringComparison.Ordinal) ? "/dev/null".Length : QuotedRightSplit(text, and);
         return at < 0 ? null : (text[..at], text[(at + and.Length)..]);
+    }
+
+    // Where the separator before a quoted right name that ends the text starts, else the last separator, or -1.
+    private static int QuotedRightSplit(string text, string and)
+    {
+        var at = text.EndsWith('"') ? text.IndexOf(and + "\"", StringComparison.Ordinal) : -1;
+        while (at >= 0)
+        {
+            if (GitQuotedPath.QuotedEnd(text, at + and.Length) == text.Length - 1)
+                return at;
+            at = text.IndexOf(and + "\"", at + 1, StringComparison.Ordinal);
+        }
+        return text.LastIndexOf(and, StringComparison.Ordinal);
     }
 
     // "a/P and b/P" split into "a/P" and "b/P" when both sides name the same path, or null.
