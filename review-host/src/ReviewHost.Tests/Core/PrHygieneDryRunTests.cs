@@ -488,6 +488,93 @@ public class PrHygieneDryRunTests : IDisposable
                 Environment.SetEnvironmentVariable(names[i], saved[i]);
         }
     }
+
+    // --- Not run: the exact rows and sentences ---
+    // These pin the "Why" text of each row that a dry run rewrites and the sentences of "Not run in a dry run", so that dropping any of the special cases fails a test.
+
+    private const string ScopeRule = Gating + "prHygiene:\n  scope: { enabled: true, requireDeclared: true }\ntemplates:\n  areas:\n    web: ['src/web/**']\n";
+
+    private PrHygieneDryRunCommand.DryRunResult Evaluate(string rule, string body) =>
+        PrHygieneDryRunCommand.Evaluate(Write("rule.yml", rule), "A good enough title", body, _cwd)!;
+
+    private static List<(string Name, PreMergeCheckResult Result, string Why)> Rows(PrHygieneDryRunCommand.DryRunResult result) =>
+        result.Checks.Checks.Select(c => (c.Name, c.Result, c.Why)).ToList();
+
+    [Fact]
+    public void TheLinkedIssueRow_SaysWhyItIsNotRun_AndNamesTheReference()
+    {
+        var result = Evaluate(Gating + "prHygiene:\n  linkedIssue: { enabled: true }\n", "Closes #123\n");
+
+        Assert.Equal(
+            [("Linked issue state", PreMergeCheckResult.NotRun, PrHygieneDryRunCommand.LinkedIssueNotRunWhy)],
+            Rows(result));
+        Assert.Equal(
+            ["Linked issue state: A dry run reads no issue, because that needs the GitHub API. The title and description refer to #123."],
+            result.NotRun);
+    }
+
+    [Fact]
+    public void TheScopeRow_WithDeclaredAreas_IsNotRunOnFiles_AndSaysSoOnce()
+    {
+        var result = Evaluate(ScopeRule, "## Scope\nweb\n");
+
+        Assert.Equal(
+            [("Changes in scope", PreMergeCheckResult.NotRun, PrHygieneDryRunCommand.ScopeFilesNotRunWhy)],
+            Rows(result));
+        Assert.Equal(
+            ["Changes in scope: A dry run has no list of changed files, because that needs git, so it could not compare them with the declared areas."],
+            result.NotRun);
+    }
+
+    [Fact]
+    public void TheScopeRow_WithAreasThatAnIssueMayDeclare_IsNotRun_AndSaysSoOnce()
+    {
+        var result = Evaluate(ScopeRule, "Closes #7\n");
+
+        Assert.Equal(
+            [("Changes in scope", PreMergeCheckResult.NotRun, PrHygieneDryRunCommand.ScopeIssueNotRunWhy)],
+            Rows(result));
+        Assert.Equal(
+            ["Changes in scope: The areas may be declared in a linked issue, which a dry run cannot read because that needs the GitHub API."],
+            result.NotRun);
+    }
+
+    [Fact]
+    public void TheScopeRow_WithNoAreaAndNoIssue_FailsAsInARun_AndAddsNoNotRunSentence()
+    {
+        var result = Evaluate(ScopeRule, "Tidies it.\n");
+
+        var row = Assert.Single(result.Checks.Checks);
+        Assert.Equal(("Changes in scope", PreMergeCheckResult.Fail), (row.Name, row.Result));
+        Assert.NotEqual(PrHygieneDryRunCommand.ScopeFilesNotRunWhy, row.Why);
+        Assert.Empty(result.NotRun);
+    }
+
+    [Fact]
+    public void TheDescriptionRow_KeepsItsOwnWhy_AndAddsTheTemplateSentence()
+    {
+        const string rule = Gating + "prHygiene:\n  description: { enabled: true, minLength: 0, template: { enabled: true } }\ntemplates:\n  pullRequest:\n    source: repo-file\n";
+
+        var result = Evaluate(rule, "Some text.\n");
+
+        Assert.Equal(
+            [("PR description", PreMergeCheckResult.Pass, "The description is not empty. " + PrHygieneDryRunCommand.TemplateNotRunWhy)],
+            Rows(result));
+        Assert.Equal(
+            ["PR description: The sections of the repository's own pull request template were not checked, because that file is read at the base commit with git. The other description rules ran."],
+            result.NotRun);
+    }
+
+    [Fact]
+    public void TheDescriptionRow_WithATemplateInTheRuleFile_IsLeftAsItIs()
+    {
+        const string rule = Gating + "prHygiene:\n  description: { enabled: true, minLength: 0 }\n";
+
+        var result = Evaluate(rule, "Some text.\n");
+
+        Assert.Equal([("PR description", PreMergeCheckResult.Pass, "The description is not empty.")], Rows(result));
+        Assert.Empty(result.NotRun);
+    }
 }
 
 /// <summary>Tests that set the issue token variables in the process environment run in one collection that never runs in parallel with another test.</summary>
