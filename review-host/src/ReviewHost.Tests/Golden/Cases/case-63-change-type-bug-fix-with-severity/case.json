@@ -1,0 +1,20 @@
+{
+  "description": "acme-orders-web: the change type line (report.changeType.enabled, on by default). The title prefix fix: and the label bug of the linked issue #7 agree on Bug fix, and its label severity: high gives the severity of the issue fixed. AI review is off, so the AI reading is not checked. The line never adds a finding (expected_change_type.md).",
+  "changedFiles": [
+    "src/web/totals.ts"
+  ],
+  "prTitle": "fix(totals): round order totals to two places",
+  "prBody": "Fixes #7\n",
+  "linkedIssues": [
+    {
+      "reference": "#7",
+      "body": "### What needs doing and why\n\nTotals show too many decimal places.\n",
+      "labels": [
+        "bug",
+        "severity: high"
+      ]
+    }
+  ],
+  "unifiedDiff": "diff --git a/src/web/totals.ts b/src/web/totals.ts\n--- a/src/web/totals.ts\n+++ b/src/web/totals.ts\n@@ -1,3 +1,3 @@\n export function total(order: Order): number {\n-  return order.sum;\n+  return Math.round(order.sum * 100) / 100;\n }\n",
+  "expectGatePass": true
+}

@@ -1,0 +1,10 @@
+{
+  "description": "acme-orders-web: the same change as the bug fix case with report.changeType.enabled: false, so report.md carries no change type line (an empty expected_change_type.md).",
+  "changedFiles": [
+    "src/web/totals.ts"
+  ],
+  "prTitle": "fix(totals): round order totals to two places",
+  "unifiedDiff": "diff --git a/src/web/totals.ts b/src/web/totals.ts\n--- a/src/web/totals.ts\n+++ b/src/web/totals.ts\n@@ -1,3 +1,3 @@\n export function total(order: Order): number {\n-  return order.sum;\n+  return Math.round(order.sum * 100) / 100;\n }\n",
+  "policyYaml": "prRisk:\n  enabled: true\nreport:\n  changeType:\n    enabled: false\n",
+  "expectGatePass": true
+}

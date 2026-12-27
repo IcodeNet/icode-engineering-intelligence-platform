@@ -94,7 +94,7 @@ public class DiffServiceGitTests : IDisposable
 
         Assert.Contains("| `src/app` | 1 | +1 / −0 | 1 source; adds `café.ts` |", section);
         Assert.Contains("skips `assets/logo.png` (binary) and `data/seed.sql` (over the size limit)", text);
-        Assert.Equal(1, text.Split("over the size limit").Length - 1);
+        Assert.Equal(1, section.Count(l => l.StartsWith('|') && l.Contains("over the size limit")));
         Assert.DoesNotContain("vendor/lib", text);
         Assert.DoesNotContain("src/link", text);
     }

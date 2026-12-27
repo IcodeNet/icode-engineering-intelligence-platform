@@ -38,6 +38,7 @@ Defaults that matter when you write a section:
 | `report` | `mergeRisk.enabled` | On: `report.md` and the comment carry the [merge risk](#merge-risk) line, and the workflow outputs `merge-risk` and `merge-risk-sha` are set |
 | `report` | `securitySurface.enabled` | On: `report.md` and the comment carry the folded [security surface](#security-surface) rating, and `run-summary.json` has `SecuritySurface` |
 | `report` | `reviewDetails.enabled` | On: `report.md` and the comment end with the [review details](#review-details) block |
+| `report` | `changeType.enabled` | On: `report.md` and the comment carry the [change type](#change-type) line |
 | `report` | `agentPrompt.enabled` | On: `report.md` and the comment carry the [prompt for AI agents](#prompt-for-ai-agents) block |
 | `report` | `sinceLastReview.enabled` | On: `report.md` and the comment carry the [since last review](#since-last-review) block on pull request runs |
 | `dashboard` | `details` | On: `dashboard-record.json` lists every finding; see [Dashboard record](../dashboard-record.md) |
@@ -587,7 +588,7 @@ sequenceDiagram
   - A call on another receiver resolves when the file shows the receiver's class: `new Ledger().post()`, `Gateway().send()`, a static call on the name of a class the file can see (declared in the file, imported by name, or in C# in the file's namespace or a namespace it imports with `using`), or a field, property, parameter or local that the file declares with that one type (`private readonly Ledger _ledger;`, `stock: StockClient`). One parsed class of that name must declare the function. A receiver that is an imported module alias (`import * as pricing from './pricing'`, `import app.console as console`) resolves to that module.
 - **Type bindings are per file.** A name's type is read from the whole file, not from the scope of the call: a name declared with two types anywhere in the file is ambiguous and its calls are not drawn.
 - **What is not drawn.** Every other call: library and built-in calls (`_items.Add(x)` on a `List<int>`, `print()`, `fetch()`), a receiver whose type the file does not declare, a type that no parsed class has, a name that two classes of that name declare, and calls into files that are not part of the change. Constructors (`new Ledger()` itself) and property reads are not drawn as arrows either, so the view never guesses.
-- **At least three steps.** The section is shown only when the diagram has at least 3 steps (arrows). A view of one or two calls says no more than the [walkthrough](#walkthrough) table, so it is left out, with no analysis limit line, because nothing was missed.
+- **At least three steps.** The section is shown only when the diagram has at least 3 steps (arrows, a call to itself included). A view of one or two calls says no more than the [walkthrough](#walkthrough) table, so it is left out, with no analysis limit line, because nothing was missed. With the walkthrough off (`report.walkthrough.enabled: false`), such a small call view is still left out, and nothing replaces it.
 - **No diagram.** A view with more than 8 lifelines or 20 calls, a change with more than 40 source files, 5,000 functions or 2,000,000 characters of source, or changed functions with no call that resolves give no diagram and one `Report.CallView` line under [analysis limits](Troubleshooting.md#why-does-my-report-say-analysis-was-limited). A change with no changed function in a parsed file (documentation or config only) has neither.
 - **Names from the pull request.** Function, class and file names come from the pull request, so the view keeps only letters, digits, spaces and `_ . / ( ) -` in a label and gives each lifeline a generated id. A name cannot close the code block, start a Mermaid directive or link, or add text outside the diagram.
 - **Section.** `report` replaces the whole base section like any other section, and a `report` section without `sequenceDiagram` keeps the view on.
@@ -618,6 +619,14 @@ report:
     enabled: false   # default true
 ```
 
+Above the table, a few plain sentences describe each area, built from the same data. For example:
+
+> The change touches 3 areas.
+>
+> - `src/orders`: 3 files change, with 120 lines added and 30 removed. They are 2 source files and 1 test file. It adds `pricing.ts`. The largest change is in `checkout.ts` (+40 / −25).
+> - `src/legacy`: it deletes `oldExport.ts`, 30 lines in all.
+> - Docs and config: 3 files change, with 15 lines added and 3 removed. They are 1 config file and 2 documentation files. It adds `docs/guide.md`. No check reads `docs/diagram.png` (binary). The largest change is in `docs/guide.md` (+10 / −0).
+
 | Area | Files | Lines | What changed |
 | --- | --- | --- | --- |
 | `src/orders` | 3 | +120 / −30 | 2 source, 1 test; adds `pricing.ts`; largest `checkout.ts` (+40 / −25) |
@@ -627,6 +636,7 @@ report:
 - **Areas.** One row per module as the [review effort](#review-effort) estimate counts modules (the first two directory levels of a file that counts), so the files, lines and modules of those rows agree with the estimate. The documentation, config-only, generated and binary files that the estimate skips share one "Docs and config" row. The binary files and the files over the size limit (`EIP_MAX_FILE_BYTES`) that the host leaves out before any check reads them are named in that row with their reason, and add no file or line to it; a file that `paths.exclude` removes is not named. A path that is not a regular file in the checkout (a submodule or a symbolic link to a directory) or that cannot be read is not named. Files at the repository root form a "Repository root" row.
 - **Order and cap.** Most changed lines first, then most files, then the name. A row that only deletes files sorts by the lines it deletes, so a large deletion is not the row the cap hides. The "Docs and config" row is always last. At most 10 module rows show, followed by "…and K more areas."; the "Docs and config" row does not count towards the cap and always shows.
 - **What changed.** The counts by kind (source, test, config, docs, generated, binary), the files the change adds and deletes, the files the host skips with their reason (binary or over the size limit), three named of each and then a count, and the largest file of a row with more than one. A deleted file is not analysed, so it adds no file or line to its row; its removed lines show after its name.
+- **Prose.** One lead sentence counts the areas, then one bullet per row that the table shows, in the same order: how many files change and by how many lines, what kind of files they are, the files the area adds, deletes and skips, and its largest file. A side with no line says "none" ("with 5 lines added and none removed"). When the table is capped, the last bullet says how many areas are not listed. An area with source files and no test file says "No test file changes in this area."; when no test file changes anywhere, the lead says "No test file changes." once instead. Every sentence comes from the file list and the diff, so it says what changed, never why. Paths are code spans, as in the table, but a pipe stays as it is because the prose is not a table.
 - **Paths.** A path that git writes in C-quoted form (in double quotes, with escapes such as `\t` and octal bytes) is unquoted first. A path from the pull request is shown as a code span cut to 200 characters, without backticks or format characters, and with any pipe escaped, so it cannot break the table.
 - **Section and lock.** `report` replaces the whole base section, so a repository policy that sets only `report.annotations` keeps the walkthrough on, because the key defaults to on. A value that is not a boolean is reported as an Info `EIP-Config` finding and the walkthrough stays on.
 
@@ -1337,6 +1347,39 @@ The override applies only when the run itself checks the comment again: its auth
 | `comments-capped` | The pull request has over 1,000 comments, so no override is applied. |
 | `bad-commit`, `stale-head` | The commit is not 12 to 40 hexadecimal characters, or is not the head any more. |
 | `edited`, `no-confirmation`, `fork`, `cleared` | The comment was edited, was not confirmed, comes from a fork, or was cleared. |
+
+## Change type
+
+The change type names the kind of change in a word or two, and for a bug fix how serious the issue was. `report.md` carries it as a folded line near the top, right after the merge risk line, and the pull request comment carries it with the rest of `report.md`. For example:
+
+> **Change type: Bug fix** · severity of the issue fixed: High
+
+Unfold it to see the signals that gave the type and the AI reading.
+
+- **Signals.** Three fixed rules. The title: a type prefix at its start (a conventional-commit prefix: a short word and a colon, such as `fix:`, `feat(api):` or `docs!:`), or git's own `Revert "…"` title. The linked issues: the labels of the issues that the pull request closes and that the run read, such as `bug`, `enhancement`, `type: documentation`, `type:bug` or `🐛 bug` (case, a `type:` or `kind/` prefix, and emoji or symbols around the word do not matter). The files: a change of only documentation, only tests or only CI definitions.
+- **Files confirm.** The files give the type only when the title and the labels give none. Otherwise they only confirm, so `fix(docs): typo` that changes only `README.md` is `Bug fix`, and `chore(ci): bump` that changes only workflow files is `Chore`.
+- **CI definitions.** Files under `.github/workflows/`, `.github/actions/`, `.circleci/`, `.buildkite/`, `.gitlab/ci/` or `.azure-pipelines/`, and pipeline files such as `.gitlab-ci.yml`, `azure-pipelines.yml`, `Jenkinsfile`, `bitbucket-pipelines.yml`, `.travis.yml`, `appveyor.yml` and `.drone.yml`. Deployment files (Helm `charts/`, `k8s/`, `deploy/`, `docker-compose`) and package manifests such as `package.json` are not CI.
+- **Types.** `Bug fix`, `Feature`, `Performance`, `Refactor`, `Documentation`, `Tests`, `Build or CI`, `Chore`, `Style` and `Revert`.
+- **Not sure.** When nothing gives a type, or the title and the labels give different types, the type is `not sure`, and the folded block says why. EIP never guesses.
+- **Severity of the issue fixed.** For a bug fix only, from the labels of the linked issues, with one mapping. Severity labels decide; priority labels count only when no severity label is present. One level gives the severity, labels that disagree give `not sure`, no such label gives `not stated`, and a run that did not look up the linked issues gives `not checked`.
+
+  | Label | Examples | Critical | High | Medium | Low |
+  |-------|----------|----------|------|--------|-----|
+  | Severity number | `sev1`, `s2`, `severity: 3`, `sev-4` | 0, 1 | 2 | 3 | 4 |
+  | Priority number | `p1`, `priority: 1`, `prio-2` | 0 | 1 | 2 | 3, 4 |
+  | Word, alone or after `severity`, `sev`, `priority` or `prio` | `critical`, `severity: high`, `priority/low` | `critical`, `blocker`, `urgent` | `high`, `major` | `medium`, `moderate`, `normal` | `low`, `minor`, `trivial` |
+
+  So `p1` and `priority: 1` are both `High`, and `sev1` is `Critical`, as incident severity scales count.
+- **Linked issues.** The labels are read only when the run looks up the linked issues, which it does when the [linked issue state](#linked-issue-state) rule or the [scope check](#changes-in-scope) with linked issues is on. Otherwise the title and the files decide, and the severity of a bug fix is `not checked`.
+- **AI reading.** The line says "AI reading: not checked". With AI review off it says that AI review is off; with it on, it says that the AI review does not read the change type. An AI reading is planned.
+- **Display only.** The line holds fixed words only, never the title, a label or a file name. It adds no finding and never changes the gate.
+- **Switch.** On by default. `false` leaves the line out. A value that is not a boolean is an Info `EIP-Config` finding and the line stays on.
+
+```yaml
+report:
+  changeType:
+    enabled: false   # default true
+```
 
 ## Merge risk
 
