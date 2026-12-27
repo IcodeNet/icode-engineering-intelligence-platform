@@ -102,6 +102,8 @@ IReadOnlyList<string>? pullRequestPaths = null;
 var analysisLimits = new AnalysisLimits();
 // A git failure (a broken .git file, a missing commit, an untrusted checkout) is recorded, and fails a gating run: an empty change is never a passing review.
 var gitFailureFailsRun = false;
+if (DiffService.GitTimeoutWarning(Environment.GetEnvironmentVariable("EIP_GIT_TIMEOUT_SECONDS")) is { } gitTimeoutNote)
+    configWarnings.Add(gitTimeoutNote);
 if (!string.IsNullOrWhiteSpace(baseSha) && !string.IsNullOrWhiteSpace(headSha))
 {
     var change = DiffService.ReadChange(repoRoot, baseSha.Trim(), headSha.Trim());

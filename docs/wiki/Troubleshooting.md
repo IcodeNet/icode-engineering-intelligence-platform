@@ -155,14 +155,15 @@ The job fails only when both switches allow it and an active finding reaches the
 
 When a base and a head commit are set and git cannot read the change between them, the review sees no changed file and no diff. EIP does not show that as an empty, passing review:
 
-- An Analysis limits entry in the area `Diff` says `git could not read the change between the base and head commits`, with the reason: git's exit code and the first line of its error output, or that the checkout has no `.git` folder or file.
+- An Analysis limits entry in the area `Diff` says `git could not read the change between the base and head commits`, with the reason: when git ran and failed, its exit code and the first line of its error output; otherwise that git could not be run (for example, git is not on `PATH`), that git did not finish in time, or that the checkout has no `.git` folder or file.
 - An Info `EIP-Config` note says the same.
 - In a gating run (`gate.advisoryOnly: false` in the policy, and `EIP_ADVISORY_ONLY` not `true`; the base policy sets `gate.advisoryOnly: true`, so a run is advisory until the policy turns it off), the gate fails: the note ends `so the gate fails`, the job exits with `EIP gate failed: git could not read the change ...`, `run-summary.json` records the gate as failed, and the merge risk is Critical. An advisory run reports the failure and does not fail.
 
-A git call that runs longer than 120 seconds is stopped, with every process it started, and is a failure too (`git did not finish within 120 second(s)`). Its output and error output are read at the same time, so a git that writes much to one of them never waits on the other. The limit is far above what a real diff takes: the whole history of the EIP repository, 11.5 MB of diff, takes git about 0.2 seconds. To set another limit, set `EIP_GIT_TIMEOUT_SECONDS` to a whole number of seconds from 1 to 3600.
+A git call that runs longer than 120 seconds is stopped, with every process it started, and is a failure too (`git did not finish within 120 second(s)`). Its output and error output are read at the same time, so a git that writes much to one of them never waits on the other. The limit is far above what a real diff takes: the whole history of the EIP repository, 11.5 MB of diff, takes git about 0.2 seconds. To set another limit, set `EIP_GIT_TIMEOUT_SECONDS` to a whole number of seconds from 1 to 3600. A value that is set but is not a whole number from 1 to 3600 gives an Info `EIP-Config` note, and 120 seconds applies. When the file list cannot be read, the diff is not asked for, so a git that hangs costs one limit, not two.
 
 Common causes:
 
+- **Git is not installed, or not on `PATH`** (`git could not be run (...)`): there is no exit code, because git never started. Install git in the job, or put it on `PATH`.
 - **The base commit is not in the checkout** (`fatal: bad object ...`): a shallow clone. Set `fetch-depth: 0` in the checkout step, or fetch the base commit.
 - **A broken `.git` file** (`fatal: not a git repository: ...`): a linked worktree or a submodule whose repository has moved or is not in the job.
 - **Git does not trust the checkout** (`fatal: detected dubious ownership in repository at ...`): another user owns the folder, as can happen in a container. Run the job as the owner, or add the folder to git's `safe.directory` list (`git config --global --add safe.directory <path>`).
