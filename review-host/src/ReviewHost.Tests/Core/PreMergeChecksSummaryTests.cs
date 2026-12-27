@@ -161,7 +161,7 @@ public class PreMergeChecksSummaryTests : IDisposable
         using (var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, "run-summary.json"))))
         {
             var root = doc.RootElement;
-            Assert.Equal("1.15", root.GetProperty("SchemaVersion").GetString());
+            Assert.Equal("1.16", root.GetProperty("SchemaVersion").GetString());
             var checks = root.GetProperty("PreMergeChecks");
             Assert.True(checks.GetProperty("CheckRunsEnabled").GetBoolean());
             var first = checks.GetProperty("Checks")[0];

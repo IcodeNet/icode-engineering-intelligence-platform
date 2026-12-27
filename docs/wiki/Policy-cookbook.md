@@ -595,7 +595,7 @@ sequenceDiagram
 
 ## Review effort
 
-The run estimates how much effort the review of the pull request takes: a score from 1 to 5 and a time in minutes, from the changed lines, files and modules, a hotspot file and whether tests changed. It is written to `run-summary.json` (`ReviewEffort`) and shown in the header line of the sticky comment after the risk, for example `**Effort:** 2/5 (~35 min)`. It is on by default and never gates a merge.
+The run estimates how much effort the review of the pull request takes: a score from 1 to 5 and a time in minutes, from the changed lines (test and moved lines weighted less), files and modules, a hotspot file and whether tests changed. It is written to `run-summary.json` (`ReviewEffort`) and shown in the header line of the sticky comment after the risk, for example `**Effort:** 2/5 (~35 min)`. It is on by default and never gates a merge.
 
 ```yaml
 report:
@@ -604,7 +604,8 @@ report:
 ```
 
 - **What counts.** The analysed files (after `paths.exclude`) less documentation, binary, config-only, lock and generated files, whose lines count as zero. A pull request that changes only documentation or config scores 1, however large it is.
-- **Minutes and score.** The minutes follow the lines and files, the score follows every signal, so a high score can come with few minutes (many modules, a hotspot, no test change) and a long change with tests can score 3 with a long estimate.
+- **Test and moved lines weigh less.** A changed test line counts as a quarter of a source line, and a line the change only moved (removed in one place and added unchanged in another) as a fifth, because a reviewer reads repeated arrange and assert lines and moved code much faster than new logic. For example, 304 source lines and 566 test lines in 3 files give 304 + 0.25 × 566 = 445.5 weighted lines and about 55 minutes, not the 95 of equal weights. Braces and other short lines never count as moved. The weights are fixed in EIP, not policy keys; `run-summary.json` shows the split (`SourceLines`, `TestLines`, `MovedLines`, `WeightedLines`).
+- **Minutes and score.** The minutes follow the weighted lines and files, the score follows every signal, so a high score can come with few minutes (many modules, a hotspot, no test change) and a long change with tests can score 3 with a long estimate.
 - **How it is scored.** Each signal adds points by band and the sum gives the score. The bands, the minutes formula and every property are in [Artefact schemas](../artefact-schemas.md#review-effort).
 - **Off.** `enabled: false` writes `ReviewEffort` as `null`, and the comment has no Effort part. A value that is not a boolean is reported as an Info `EIP-Config` finding and the estimate stays on.
 - **Section and lock.** `report` replaces the whole base section, so a repository policy that sets only `report.annotations` keeps the estimate on, because the key defaults to on.
@@ -1443,7 +1444,11 @@ report:
 
 The merge risk answers "how careful should the merge be?" in one word, for one commit. `report.md` and the sticky comment carry one line near the top: in `report.md` right after the header, above the pre-merge checks table; in the comment right after its first line (the risk badge, findings and gate). For example:
 
-> **Merge risk: Moderate** (a normal review is needed), for commit [`1a2b3c4`](https://github.com/acme-co/acme-orders-web/commit/1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b). Why: 1. PR risk tier is Medium (score 64 of 100). 2. 2 active Major findings do not block the merge gate. 3. The PR description check gave a warning.
+> **Merge risk: Moderate (level 3 of 5)** (a normal review is needed), for commit [`1a2b3c4`](https://github.com/acme-co/acme-orders-web/commit/1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b). Why: 1. PR risk tier is Medium (score 64 of 100). 2. 2 active Major findings do not block the merge gate. 3. The PR description check gave a warning.
+
+"Level 3 of 5" is the place of the level on the scale of five in the table below, from level 1 (Minimal) to level 5 (Critical), so a reader can see how far it is from the top without the table. A level the line does not know shows as "unknown", with no place on the scale.
+
+`report.md` has one risk headline, this line: the [PR risk tier](#risk-thresholds-and-critical-paths) is in the collapsed Dimensions block, as one input to the merge risk. The first line of the comment still shows the PR risk tier badge ("Risk: Low") before it; that line is built by `.github/scripts/build-pr-comment.sh` and changes in a later pull request ([issue #425](https://github.com/IcodeNet/icode-engineering-intelligence-platform/issues/425)).
 
 The short commit SHA (the first 7 characters of the commit's 40-character hexadecimal id) links to the full commit, so nobody reads the level for a later push. It is the pull request head commit, or the merge group head commit in a merge queue run. The line shows at most 3 reasons; `run-summary.json` lists them all. The merge risk adds no finding and never changes the gate.
 
