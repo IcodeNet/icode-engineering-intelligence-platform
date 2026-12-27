@@ -335,7 +335,7 @@ jobs:
               assert version == f"0.0.0-dev+{expected[:12]}", f"{name}: eip version {version!r}, expected 0.0.0-dev+{expected[:12]}"
               assert commit == expected, f"{name}: eip commit {commit!r} != {expected!r}"
           assert findings["policy"]["sha256"] == summary["Policy"]["Sha256"], "findings.json and run-summary.json disagree on the policy hash"
-          assert summary["SchemaVersion"] == "1.15", summary["SchemaVersion"]
+          assert summary["SchemaVersion"] == "1.16", summary["SchemaVersion"]
           # The fixture policy has no templates section, so the template drift record is NotUsed with no files.
           assert summary["Templates"] == {"Status": "NotUsed", "Files": []}, summary["Templates"]
           # The fixture policy leaves report.mergeRisk on, so MergeRisk names one of the five levels for the pull request head commit.
@@ -564,7 +564,7 @@ jobs:
           assert int(os.environ["ACTIVE_FINDINGS"]) == summary["ActiveFindings"]
           assert os.environ["MERGE_RISK"] == summary["MergeRisk"]["Level"], os.environ["MERGE_RISK"]
           assert os.environ["MERGE_RISK_SHA"] == summary["MergeRisk"]["Sha"] == os.environ["EXPECTED_COMMIT"], os.environ["MERGE_RISK_SHA"]
-          assert "**Merge risk: " + summary["MergeRisk"]["Level"] + "**" in open(os.environ["COMMENT_PATH"]).read()
+          assert "**Merge risk: " + summary["MergeRisk"]["Level"] + " (level " in open(os.environ["COMMENT_PATH"]).read()
           assert os.environ["RISK_LABEL"] in ("eip-risk-low", "eip-risk-medium", "eip-risk-high"), os.environ["RISK_LABEL"]
           assert "<!-- REVIEW_HOST_REPORT -->" in open(os.environ["COMMENT_PATH"]).read()
           print("action outputs match findings.json and run-summary.json; comment body built")

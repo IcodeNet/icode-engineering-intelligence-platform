@@ -348,7 +348,7 @@ public class MergeRiskTests : IDisposable
         var risk = Build([F("m", Severity.Major), F("n", Severity.Major)], gate: BlockerGate, tier: Tier("Medium", 64), checks: Checks(description: "warning", workItem: "not-run"));
         Assert.Equal(4, risk.Reasons.Count);
         Assert.Equal(
-            "**Merge risk: Moderate** (a normal review is needed), for commit [`0123456`](https://github.com/acme-co/acme-orders-web/commit/" + Head + "). "
+            "**Merge risk: Moderate (level 3 of 5)** (a normal review is needed), for commit [`0123456`](https://github.com/acme-co/acme-orders-web/commit/" + Head + "). "
             + "Why: 1. PR risk tier is Medium (score 64 of 100). 2. 2 active Major findings do not block the merge gate. 3. The PR description check gave a warning.",
             MergeRiskMarkdown.Line(risk, "https://github.com/acme-co/acme-orders-web/commit/"));
     }
@@ -356,19 +356,42 @@ public class MergeRiskTests : IDisposable
     [Fact]
     public void TheLine_WithoutALink_GivesTheFullSha()
     {
-        Assert.StartsWith("**Merge risk: Minimal** (nothing found), for commit `0123456` (full SHA `" + Head + "`). Why: 1. PR risk tier is Low",
+        Assert.StartsWith("**Merge risk: Minimal (level 1 of 5)** (nothing found), for commit `0123456` (full SHA `" + Head + "`). Why: 1. PR risk tier is Low",
             MergeRiskMarkdown.Line(Build()), StringComparison.Ordinal);
     }
 
     [Theory]
-    [InlineData("Critical", "do not merge")]
-    [InlineData("High", "merge only after a careful review")]
-    [InlineData("Moderate", "a normal review is needed")]
-    [InlineData("Low", "a light review is enough")]
-    [InlineData("Minimal", "nothing found")]
-    public void EachLevel_HasItsPlainMeaning(string level, string meaning)
+    [InlineData("Critical", 5, "do not merge")]
+    [InlineData("High", 4, "merge only after a careful review")]
+    [InlineData("Moderate", 3, "a normal review is needed")]
+    [InlineData("Low", 2, "a light review is enough")]
+    [InlineData("Minimal", 1, "nothing found")]
+    public void EachLevel_NamesItsPlaceOnTheScaleOfFive_AndItsPlainMeaning(string level, int number, string meaning)
     {
-        Assert.StartsWith($"**Merge risk: {level}** ({meaning})", MergeRiskMarkdown.Line(new MergeRiskSummary { Level = level, Sha = Head }), StringComparison.Ordinal);
+        Assert.Equal(number, MergeRiskMarkdown.LevelNumber(level));
+        Assert.StartsWith($"**Merge risk: {level} (level {number} of 5)** ({meaning}), for commit", MergeRiskMarkdown.Line(new MergeRiskSummary { Level = level, Sha = Head }),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheScale_HasFiveLevels_NumberedOneToFive_InTheOrderOfTheEnum()
+    {
+        var levels = Enum.GetValues<MergeRiskLevel>();
+        Assert.Equal(MergeRiskMarkdown.LevelCount, levels.Length);
+        Assert.Equal([1, 2, 3, 4, 5], levels.Select(l => MergeRiskMarkdown.LevelNumber(l.ToString())));
+    }
+
+    [Theory]
+    [InlineData("2")]
+    [InlineData("moderate")]
+    [InlineData("Low, Moderate")]
+    [InlineData("")]
+    public void ANameThatIsNotALevel_HasNoPlaceOnTheScale(string level)
+    {
+        Assert.Null(MergeRiskMarkdown.LevelNumber(level));
+        var line = MergeRiskMarkdown.Line(new MergeRiskSummary { Level = level, Sha = Head });
+        Assert.StartsWith("**Merge risk: unknown** (unknown level)", line, StringComparison.Ordinal);
+        Assert.DoesNotContain(" of 5", line, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -423,7 +446,7 @@ public class MergeRiskTests : IDisposable
         var off = RunSummaryWriter.Build([], null, gatePassed: true);
         Assert.Null(off.MergeRisk);
         Assert.Null(DashboardRecordWriter.Build(off, [], advisory: false, includeDetails: false).MergeRisk);
-        Assert.Equal("1.15", off.SchemaVersion);
+        Assert.Equal("1.16", off.SchemaVersion);
     }
 
     // --- A failed gate is never below High ---

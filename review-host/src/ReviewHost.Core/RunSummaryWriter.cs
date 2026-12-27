@@ -50,7 +50,7 @@ public static class RunSummaryWriter
 
         return WithMetadata(new RunSummary
         {
-            SchemaVersion = "1.15",
+            SchemaVersion = "1.16",
             GatePassed = gatePassed,
             TotalFindings = findings.Count,
             ActiveFindings = activeFindingsList.Count,
@@ -176,7 +176,7 @@ public sealed record RunSummary
 }
 
 /// <summary>
-/// The review effort estimate of <c>run-summary.json</c> (schema 1.7). It is deterministic: the same diff, file list and hotspot signal give the same values.
+/// The review effort estimate of <c>run-summary.json</c> (schema 1.7; the line split and the weighted lines since 1.16). It is deterministic: the same diff, file list and hotspot signal give the same values.
 /// The weights and bands are in <c>ReviewEffortWeights</c>; <c>docs/artefact-schemas.md</c> documents the formula.
 /// </summary>
 public sealed record ReviewEffort
@@ -191,6 +191,14 @@ public sealed record ReviewEffort
     public int LinesAdded { get; init; }
     /// <summary>Lines removed in the counted files.</summary>
     public int LinesRemoved { get; init; }
+    /// <summary>Changed lines of the counted files that are neither test lines nor moved lines, each weighing 1 (schema 1.16).</summary>
+    public int SourceLines { get; init; }
+    /// <summary>Changed lines of counted test files that are not moved lines, each weighing a quarter of a source line (schema 1.16).</summary>
+    public int TestLines { get; init; }
+    /// <summary>Changed lines that the change only moved: removed in one place and added unchanged in another, each weighing a fifth of a source line (schema 1.16).</summary>
+    public int MovedLines { get; init; }
+    /// <summary>The weighted lines that the minutes and the <c>Lines</c> band read: <c>SourceLines + 0.25 × TestLines + 0.2 × MovedLines</c>, at most two decimals (schema 1.16).</summary>
+    public double WeightedLines { get; init; }
     /// <summary>Changed files that count: the analysed files less documentation, binary, config-only, lock and generated files.</summary>
     public int Files { get; init; }
     /// <summary>Analysed files that do not count towards the effort.</summary>
