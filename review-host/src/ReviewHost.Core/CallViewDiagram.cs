@@ -31,6 +31,12 @@ public static class CallViewMermaid
     /// <summary>The most messages a diagram holds; a larger call view is not drawn.</summary>
     public const int MaxMessages = 20;
 
+    /// <summary>
+    /// The fewest steps (arrows between two lifelines) a diagram needs to be shown. A view of one or two calls says no more than the walkthrough table, so
+    /// <see cref="AppendSection"/> leaves it out.
+    /// </summary>
+    public const int MinSteps = 3;
+
     /// <summary>The area of the analysis limit that says why no diagram was drawn.</summary>
     public const string LimitArea = "Report.CallView";
 
@@ -98,20 +104,24 @@ public static class CallViewMermaid
             ids.Add(id);
             lines.Add($"    participant {id} as {label}");
         }
-        foreach (var message in diagram.Messages)
-        {
-            if (message.From < 0 || message.From >= ids.Count || message.To < 0 || message.To >= ids.Count)
-                continue;
+        foreach (var message in diagram.Messages.Where(m => IsDrawable(m, ids.Count)))
             lines.Add($"    {ids[message.From]}->>{ids[message.To]}: {CleanLabel(message.Callee)}()");
-        }
         lines.Add("```");
         return lines;
     }
 
-    /// <summary>The collapsed section of <c>report.md</c>. Nothing is added when <paramref name="diagram"/> is null.</summary>
+    /// <summary>The steps that <see cref="Render"/> draws: the messages whose two participants are in the diagram.</summary>
+    public static int StepCount(CallViewDiagram diagram) => diagram.Messages.Count(m => IsDrawable(m, diagram.Participants.Count));
+
+    private static bool IsDrawable(CallViewMessage message, int participantCount) =>
+        message.From >= 0 && message.From < participantCount && message.To >= 0 && message.To < participantCount;
+
+    /// <summary>
+    /// The collapsed section of <c>report.md</c>. Nothing is added when <paramref name="diagram"/> is null or has fewer than <see cref="MinSteps"/> steps.
+    /// </summary>
     public static void AppendSection(List<string> lines, CallViewDiagram? diagram)
     {
-        if (diagram == null || diagram.Messages.Count == 0)
+        if (diagram == null || StepCount(diagram) < MinSteps)
             return;
         lines.Add("<details>");
         lines.Add($"<summary><strong>{Title}</strong></summary>");
