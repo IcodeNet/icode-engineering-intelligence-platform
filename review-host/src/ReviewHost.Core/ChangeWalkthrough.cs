@@ -145,6 +145,9 @@ public static class WalkthroughMarkdown
         lines.Add("");
         foreach (var area in shown)
             lines.Add($"- {AreaCell(area, escapePipe: false)}: {LowerFirst(AreaProse(area, mentionTestGap: !noTests))}");
+        var hidden = rows.Count - shown.Count;
+        if (hidden > 0)
+            lines.Add(string.Create(CultureInfo.InvariantCulture, $"- …and {hidden} more {(hidden == 1 ? "area is" : "areas are")} not listed."));
         lines.Add("");
     }
 
@@ -173,10 +176,19 @@ public static class WalkthroughMarkdown
     private static string ChangeSentence(WalkthroughArea area)
     {
         var verb = area.Files.Count == 1 ? "changes" : "change";
-        var lines = area.Added == 0 && area.Removed == 0
-            ? "with no line added or removed"
-            : string.Create(CultureInfo.InvariantCulture, $"with {Counted(area.Added, "line", "lines")} added and {area.Removed} removed");
-        return $"{Counted(area.Files.Count, "file", "files")} {verb}, {lines}.";
+        return $"{Counted(area.Files.Count, "file", "files")} {verb}, {LinesPhrase(area.Added, area.Removed)}.";
+    }
+
+    // "with 12 lines added and 3 removed", "with 5 lines added and none removed", "with none added and 3 lines removed" or "with no line added or removed".
+    private static string LinesPhrase(int added, int removed)
+    {
+        if (added == 0 && removed == 0)
+            return "with no line added or removed";
+        if (removed == 0)
+            return $"with {Counted(added, "line", "lines")} added and none removed";
+        if (added == 0)
+            return $"with none added and {Counted(removed, "line", "lines")} removed";
+        return string.Create(CultureInfo.InvariantCulture, $"with {Counted(added, "line", "lines")} added and {removed} removed");
     }
 
     // "It is a test file.", "All are source files." or "They are 2 source files and 1 test file."

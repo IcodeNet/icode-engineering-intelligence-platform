@@ -102,9 +102,9 @@ public class ChangeWalkthroughTests
             new[] { new WalkthroughFile("README.md", WalkthroughFileKind.Docs, 1, 0, false) }, Array.Empty<WalkthroughFile>(),
             new[] { new ReviewSkippedFile("assets/logo.png", ReviewSkipReason.Binary) });
 
-        Assert.Equal("2 files change, with 5 lines added and 0 removed. All are test files. The largest change is in `a.test.ts` (+4 / −0).", WalkthroughMarkdown.AreaProse(tests));
+        Assert.Equal("2 files change, with 5 lines added and none removed. All are test files. The largest change is in `a.test.ts` (+4 / −0).", WalkthroughMarkdown.AreaProse(tests));
         Assert.Equal("1 file changes, with no line added or removed. It is a source file. No test file changes in this area.", WalkthroughMarkdown.AreaProse(renamed));
-        Assert.Equal("1 file changes, with 1 line added and 0 removed. It is a documentation file. No check reads `assets/logo.png` (binary).", WalkthroughMarkdown.AreaProse(docs));
+        Assert.Equal("1 file changes, with 1 line added and none removed. It is a documentation file. No check reads `assets/logo.png` (binary).", WalkthroughMarkdown.AreaProse(docs));
     }
 
     [Fact]
@@ -115,7 +115,7 @@ public class ChangeWalkthroughTests
 
         var section = Section(new ChangeWalkthrough(new[] { area }));
 
-        Assert.Contains("- `src/a|b`: 1 file changes, with 2 lines added and 0 removed. It is a source file. It adds `x|y.ts`.", section);
+        Assert.Contains("- `src/a|b`: 1 file changes, with 2 lines added and none removed. It is a source file. It adds `x|y.ts`.", section);
         Assert.Contains(section, l => l.StartsWith("| `src/a\\|b` |", StringComparison.Ordinal));
     }
 
@@ -130,6 +130,21 @@ public class ChangeWalkthroughTests
         Assert.Contains("The change touches 12 areas. No test file changes.", section);
         Assert.DoesNotContain(section, l => l.Contains("No test file changes in this area.", StringComparison.Ordinal));
         Assert.Equal(WalkthroughMarkdown.MaxRows, section.Count(l => l.StartsWith("- `src/m", StringComparison.Ordinal)));
+        Assert.Contains("- …and 2 more areas are not listed.", section);
+        Assert.Contains("1 file changes, with 40 lines added and none removed.", string.Join("\n", section));
+    }
+
+    [Fact]
+    public void TheProse_SaysNone_ForASideWithNoLine_AndOneHiddenAreaInTheSingular()
+    {
+        var removedOnly = new WalkthroughArea("src/orders", false,
+            new[] { new WalkthroughFile("src/orders/a.ts", WalkthroughFileKind.Source, 0, 3, false) }, Array.Empty<WalkthroughFile>());
+        Assert.StartsWith("1 file changes, with none added and 3 lines removed.", WalkthroughMarkdown.AreaProse(removedOnly));
+
+        var files = Enumerable.Range(1, 11).Select(i => $"src/m{i:00}/feature.ts").ToList();
+        var section = Section(ChangeWalkthroughBuilder.Build(files, string.Concat(files.Select((f, i) => FileDiff(f, 40 - i, 1)))));
+        Assert.Contains("- …and 1 more area is not listed.", section);
+        Assert.DoesNotContain(section, l => l.Contains("none", StringComparison.Ordinal));
     }
 
     [Fact]
