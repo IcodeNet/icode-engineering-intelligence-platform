@@ -10,8 +10,9 @@ namespace ReviewHost.Tests.Core;
 /// Characterisation tests: what <see cref="PolicyLoader.LoadArchitecture"/>, <see cref="PolicyLoader.LoadSecretScan"/>,
 /// <see cref="PolicyLoader.LoadAdvisoryOnlyPluginNames"/>, <see cref="PolicyLoader.LoadCrossRepo"/>, the <c>prHygiene.overrides</c> and
 /// <c>prHygiene.scope</c> readers of <see cref="PolicyLoader.LoadPrHygiene"/> and the <c>ai.systemPromptOverrides</c> reader of
-/// <see cref="PolicyLoader.LoadAIConfig"/> give for deliberately bad and edge-case inputs: the warning texts and their order, every loaded value and
-/// every default. They pin the behaviour so that a change to how these functions are organised cannot change it.
+/// <see cref="PolicyLoader.LoadAIConfig"/> give for deliberately bad and edge-case inputs, and what <see cref="PolicyLoader.TryReadReplacement"/> gives
+/// at the 64-character limit of a <c>${name}</c> group: the warning texts and their order, every loaded value and every default. They pin the behaviour
+/// so that a change to how these functions are organised cannot change it.
 /// </summary>
 public class PolicyLoaderLastSplitSnapshotTests : IDisposable
 {
@@ -346,6 +347,22 @@ public class PolicyLoaderLastSplitSnapshotTests : IDisposable
             prHygiene.scope.sources: no usable source; using description and linkedIssue
             prHygiene.scope.maxFiles: 'lots' is not a whole number from 1 to 100; using 10
             prHygiene.scope.severity: 'huge' is not Info, Minor, Major or Blocker; using Minor
+            """.Replace("\r\n", "\n"),
+            warnings);
+    }
+
+    [Fact]
+    public void Scope_WithABadAlwaysInScopeGlobAndABadMaxFiles_GivesTheAlwaysInScopeWarningFirst()
+    {
+        var (scope, warnings) = Scope($"    alwaysInScope: ['', '{new string('g', CustomRuleLimits.MaxGlobLength + 1)}']\n    maxFiles: 0\n", "both.yml");
+
+        Assert.Equal(
+            """{"Enabled":true,"Mode":1,"Heading":"Scope","UseDescription":true,"UseLinkedIssue":true,"AlwaysInScope":[],"RequireDeclared":false,"MaxFiles":10,"Severity":1}""",
+            scope);
+        Assert.Equal(
+            """
+            prHygiene.scope.alwaysInScope: a glob longer than 200 characters is ignored
+            prHygiene.scope.maxFiles: '0' is not a whole number from 1 to 100; using 10
             """.Replace("\r\n", "\n"),
             warnings);
     }

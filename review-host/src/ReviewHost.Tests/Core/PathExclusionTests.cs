@@ -130,6 +130,20 @@ public class PathExclusionTests : IDisposable
     }
 
     [Fact]
+    public void CleanGlobs_KeepsAGlobOfExactly200Characters_AndDropsOneOf201_WithThisWarning()
+    {
+        var atLimit = new string('a', CustomRuleLimits.MaxGlobLength);
+        var overLimit = new string('b', CustomRuleLimits.MaxGlobLength + 1);
+        var warnings = new List<string>();
+
+        var globs = PathExclusion.CleanGlobs([atLimit, overLimit, "docs/**"], "paths.exclude", warnings);
+
+        Assert.Equal(200, atLimit.Length);
+        Assert.Equal([atLimit, "docs/**"], globs);
+        Assert.Equal(["paths.exclude: a glob longer than 200 characters is ignored"], warnings);
+    }
+
+    [Fact]
     public void LoadSecretScan_ReadsExcludePaths_WhichAreEmptyByDefault()
     {
         Assert.Empty(PolicyLoader.LoadSecretScan(WriteTemp("secretScan:\n  enabled: true\n")).ExcludePaths);
