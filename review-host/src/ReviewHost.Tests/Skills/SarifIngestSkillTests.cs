@@ -24,7 +24,9 @@ public class SarifIngestSkillTests : IDisposable
         return new SarifIngestSkill(dir ?? (() => _ws.Ingest)).Evaluate(context);
     }
 
-    private IReadOnlyList<AnalysisLimit> RunForLimits(string policyYaml, string[] changed)
+    private IReadOnlyList<AnalysisLimit> RunForLimits(string policyYaml, string[] changed) => RunWithLimits(policyYaml, changed).Limits;
+
+    private (IReadOnlyList<Finding> Findings, IReadOnlyList<AnalysisLimit> Limits) RunWithLimits(string policyYaml, string[] changed)
     {
         var context = new ReviewContext
         {
@@ -32,8 +34,8 @@ public class SarifIngestSkillTests : IDisposable
             PolicyPath = _ws.WritePolicy(policyYaml),
             ChangedFiles = changed
         };
-        new SarifIngestSkill(() => _ws.Ingest).Evaluate(context);
-        return context.Limits.Snapshot();
+        var findings = new SarifIngestSkill(() => _ws.Ingest).Evaluate(context);
+        return (findings, context.Limits.Snapshot());
     }
 
     private static List<Finding> Ingested(IReadOnlyList<Finding> findings) =>
@@ -1094,9 +1096,12 @@ public class SarifIngestSkillTests : IDisposable
         _ws.WriteIngest("scan.sarif", Sarif(Result("R1", "error", SarifWriter.ArtifactUri(lossy), 2)));
         var policy = $"ingest:\n  - name: scan\n    path: scan.sarif\n    maxFindings: 1\n    advisory: {(advisory ? "true" : "false")}\n";
 
-        var findings = Run(policy, [lossy, "src/a%41%FF.js"]);
+        var (findings, limits) = RunWithLimits(policy, [lossy, "src/a%41%FF.js"]);
 
         Assert.Single(findings, f => f.Rule == "scan.R1");
+        var limit = Assert.Single(limits);
+        Assert.Equal(("SarifIngest", "cap", (int?)1), (limit.Area, limit.Kind, limit.Count));
+        Assert.Equal("Source 'scan': 2 findings are in scope once each result is reported under every changed name it may be about; only the most severe 1 are reported (maxFindings), and 1 are not.", limit.Detail);
         if (advisory)
             Assert.Contains(Notes(findings), n => n.Contains("maxFindings", StringComparison.Ordinal) && n.Contains("every changed name", StringComparison.Ordinal));
         else
@@ -1135,5 +1140,32 @@ public class SarifIngestSkillTests : IDisposable
         var (statused, _) = BaselineStore.Apply(findings, baseline);
         var gate = new GateConfig { FailThreshold = Severity.Major, AdvisoryOnly = false, NewFindingsOnly = true };
         Assert.False(GateLogic.Passes(statused, gate));
+    }
+
+    // One source reports the same rule on the same line twice, at different SARIF levels: warning (Minor) first, then error (Major). The copies are
+    // merged into one finding, and the one kept is the most severe, whatever the order the scanner wrote them in.
+    [Theory]
+    [InlineData("warning", "error")]
+    [InlineData("error", "warning")]
+    public void DuplicateResultsAtDifferentLevels_KeepTheMostSevere(string first, string second)
+    {
+        _ws.WriteIngest("a.sarif", Sarif(Result("R1", first, "src/a.cs", 3) + "," + Result("R1", second, "src/a.cs", 3)));
+
+        var findings = Run("ingest:\n  - name: scan\n    path: a.sarif\n    scope: all\n", []);
+
+        var finding = Assert.Single(Ingested(findings));
+        Assert.Equal(Severity.Major, finding.Severity);
+    }
+
+    // Copies that meet only once they are under their changed names are merged too, and the most severe one is kept there as well.
+    [Fact]
+    public void DuplicateCopiesUnderChangedNames_KeepTheMostSevere()
+    {
+        var config = new IngestConfig { Sources = [new IngestSource { Name = "scan", Pattern = "a.sarif" }] };
+        Finding Copy(Severity severity) => new() { Id = "SarifIngest-scan.R1", Rule = "scan.R1", Severity = severity, Message = "m", File = "src/a.cs", Line = 3, Category = "Ingest" };
+
+        var reported = SarifIngestNameCopies.Reported([Copy(Severity.Minor), Copy(Severity.Major)], ["src/a.cs"], config, null, []);
+
+        Assert.Equal(Severity.Major, Assert.Single(reported).Severity);
     }
 }

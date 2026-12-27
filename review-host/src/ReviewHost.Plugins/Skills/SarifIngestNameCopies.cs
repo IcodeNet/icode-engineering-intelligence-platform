@@ -9,7 +9,7 @@ namespace ReviewHost.Skills;
 
 /// <summary>
 /// Puts each collected result under the changed names it may be about (<see cref="SarifIngestSkill.UnderChangedNames"/>), keeps one copy per name of
-/// findings with the same rule, file, line and message (never merging EIP's incomplete-read finding, which has <see cref="Finding.AlwaysGates"/>, with a
+/// findings with the same rule, file, line and message, the most severe (never merging EIP's incomplete-read finding, which has <see cref="Finding.AlwaysGates"/>, with a
 /// scanner result), and holds each source to its <c>maxFindings</c> again, since copies under several names count
 /// as findings too. A copy that the cap leaves out is never dropped without a word: it is counted as a cap in Analysis limits and, as for any cap,
 /// gives a note for an advisory source and the incomplete-read finding for a gating one.
@@ -18,15 +18,21 @@ internal static class SarifIngestNameCopies
 {
     internal static List<Finding> Reported(IReadOnlyList<Finding> collected, IReadOnlyList<string> changedFiles, IngestConfig config, AnalysisLimits? limits, List<string> notes)
     {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var reported = collected
-            .SelectMany(f => SarifIngestSkill.UnderChangedNames(f, changedFiles))
-            .Where(f => seen.Add($"{f.Rule}|{f.File}|{f.Line}|{f.Message}|{f.IsSecret}|{f.AlwaysGates}"))
-            .ToList();
+        var copies = collected.SelectMany(f => SarifIngestSkill.UnderChangedNames(f, changedFiles)).ToList();
+        var kept = MostSevereOfEachKey(copies);
+        var reported = copies.Where(kept.Contains).ToList();
         foreach (var source in config.Sources)
             reported = HeldToCap(reported, source, config.Sources, limits, notes);
         return reported;
     }
+
+    // Of the copies that share a deduplication key, the first of the most severe. The rest of the order is kept, so each source stays most severe first.
+    private static HashSet<object> MostSevereOfEachKey(List<Finding> copies) =>
+        copies.GroupBy(DuplicateKey, StringComparer.Ordinal)
+            .Select(group => (object)group.MaxBy(f => f.Severity)!)
+            .ToHashSet(ReferenceEqualityComparer.Instance);
+
+    private static string DuplicateKey(Finding f) => $"{f.Rule}|{f.File}|{f.Line}|{f.Message}|{f.IsSecret}|{f.AlwaysGates}";
 
     private static List<Finding> HeldToCap(List<Finding> findings, IngestSource source, IReadOnlyList<IngestSource> sources, AnalysisLimits? limits, List<string> notes)
     {
