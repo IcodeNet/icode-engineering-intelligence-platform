@@ -480,11 +480,13 @@ public class DiffServiceGitTests : IDisposable
     }
 
     // The Review Host itself, run as a process on a checkout without the base commit: a gating run exits 1 and records the gate as failed in
-    // run-summary.json; an advisory run exits 0. Both record the Analysis limits entry.
+    // run-summary.json; an advisory run exits 0. Both record the Analysis limits entry. An EIP_GIT_TIMEOUT_SECONDS that cannot be used gives its
+    // EIP-Config note in report.md.
     [Theory]
-    [InlineData(false, 1, false)]
-    [InlineData(true, 0, true)]
-    public async Task TheHost_FailsAGatingRun_WhenGitCannotReadTheChange(bool advisory, int exitCode, bool gatePassed)
+    [InlineData(false, 1, false, null)]
+    [InlineData(true, 0, true, null)]
+    [InlineData(true, 0, true, "two minutes")]
+    public async Task TheHost_FailsAGatingRun_WhenGitCannotReadTheChange(bool advisory, int exitCode, bool gatePassed, string? timeout)
     {
         Git("init", "-q");
         Write("README.md", "acme-orders-web\n");
@@ -504,6 +506,8 @@ public class DiffServiceGitTests : IDisposable
         psi.Environment["EIP_ADVISORY_ONLY"] = advisory ? "true" : "false";
         psi.Environment["EIP_BASE_SHA"] = new string('1', 40);
         psi.Environment["EIP_HEAD_SHA"] = Git("rev-parse", "HEAD");
+        if (timeout != null)
+            psi.Environment["EIP_GIT_TIMEOUT_SECONDS"] = timeout;
         using var host = Process.Start(psi)!;
         var stdout = host.StandardOutput.ReadToEndAsync();
         var stderr = host.StandardError.ReadToEndAsync();
@@ -512,7 +516,10 @@ public class DiffServiceGitTests : IDisposable
         Assert.True(exitCode == host.ExitCode, $"exit {host.ExitCode}: {await stderr} {await stdout}");
         using var summary = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
         Assert.Equal(gatePassed, summary.RootElement.GetProperty("GatePassed").GetBoolean());
-        Assert.Contains("git could not read the change between the base and head commits", File.ReadAllText(Path.Combine(output, "report.md")));
+        var report = File.ReadAllText(Path.Combine(output, "report.md"));
+        Assert.Contains("git could not read the change between the base and head commits", report);
+        var note = $"EIP_GIT_TIMEOUT_SECONDS: '{timeout}' is not a whole number of seconds from 1 to 3600; each git call is limited to 120 seconds";
+        Assert.Equal(timeout != null, report.Contains(note, StringComparison.Ordinal));
     }
 
     // When the file list fails, the diff is not run: a git that hangs on every call costs one deadline. The fake git counts its calls.
