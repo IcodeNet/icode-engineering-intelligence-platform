@@ -213,12 +213,14 @@ public static class PrScopeCheck
 
     private static bool IsInScope(List<Regex> globs, string path)
     {
-        // The path as git writes it: a backslash is part of a name, so src\x.js is not in the scope of src/**.
+        // The path as git writes it: a backslash is part of a name, so src\x.js is not in the scope of src/**. A name that is not valid UTF-8 is
+        // matched in the form it reads as text (GitQuotedPath.DisplayForm).
+        var shown = GitQuotedPath.DisplayForm(path);
         foreach (var glob in globs)
         {
             try
             {
-                if (glob.IsMatch(path))
+                if (glob.IsMatch(shown))
                     return true;
             }
             catch (RegexMatchTimeoutException)

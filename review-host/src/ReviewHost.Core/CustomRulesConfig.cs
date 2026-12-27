@@ -82,11 +82,12 @@ public sealed record CustomRule
         return !Exclude.Any(g => GlobMatches(g, path));
     }
 
+    // A name kept as written because it is not valid UTF-8 is matched in the form it reads as text (GitQuotedPath.DisplayForm).
     private static bool GlobMatches(Regex glob, string path)
     {
         try
         {
-            return glob.IsMatch(path);
+            return glob.IsMatch(GitQuotedPath.DisplayForm(path));
         }
         catch (RegexMatchTimeoutException)
         {
@@ -139,14 +140,15 @@ public static class CustomRuleGlob
 
     /// <summary>
     /// True when <paramref name="glob"/> matches the whole <paramref name="path"/> as git writes it: only <c>/</c> separates folders, so a backslash is
-    /// part of a name. A glob that exceeds its timeout does not match.
+    /// part of a name. A glob that exceeds its timeout does not match. A name kept as git wrote it because it is not valid UTF-8 is matched in the form it
+    /// reads as text (<see cref="GitQuotedPath.DisplayForm"/>), so <c>src/**</c> covers it as it covers the file's other names.
     /// </summary>
     public static bool MatchesGitPath(string glob, string path)
     {
         var regex = Cache.Count > 256 ? Build(glob, true) : Cache.GetOrAdd(glob, g => Build(g, true));
         try
         {
-            return regex.IsMatch(path);
+            return regex.IsMatch(GitQuotedPath.DisplayForm(path));
         }
         catch (RegexMatchTimeoutException)
         {

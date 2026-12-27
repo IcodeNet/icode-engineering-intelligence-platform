@@ -407,6 +407,7 @@ public static class SarifIngest
         SafeReadStatus.TooLarge => $"it is larger than {IngestLimits.MaxFileBytes / (1024 * 1024)} MB",
         SafeReadStatus.NotRegularFile => "it is not a regular file",
         SafeReadStatus.OutsideRepository => "it is outside the ingest directory",
+        SafeReadStatus.NameNotUtf8 => "its name is not valid UTF-8, the usual way of writing text as bytes, so opening it by that name could open a different file",
         _ => "it is missing or cannot be read"
     };
 

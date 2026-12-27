@@ -13,6 +13,9 @@ public static class GitQuotedPath
     // Strict UTF-8 with the replacement character: an invalid byte sequence becomes U+FFFD and decoding never throws.
     private static readonly Encoding Utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
 
+    // One character per byte (ISO-8859-1), so raw bytes of git output can be split with string methods and turned back into the same bytes.
+    internal static readonly Encoding Latin1 = Encoding.Latin1;
+
     /// <summary>
     /// A path as git writes it in a header: a path in double quotes is C-quoted and is decoded; any other text is returned as it is.
     /// Fallbacks, which never throw: an escape that git does not write (a backslash before any other character, before fewer than three octal digits,
@@ -37,14 +40,69 @@ public static class GitQuotedPath
     /// </summary>
     public static bool IsLossy(string path) => IsQuoted(path) && !IsUtf8(Decode(path));
 
+    /// <summary>
+    /// The form of <paramref name="path"/> that globs are matched against: for a name kept as written (<see cref="IsLossy"/>), the name decoded with the
+    /// replacement character U+FFFD in place of each byte sequence that is not valid UTF-8, which is how the name reads as text; any other path as it is.
+    /// The key of the file stays the name as written; only matching reads this form, so a glob such as <c>src/**</c> applies to <c>"src/bad\377.js"</c>.
+    /// </summary>
+    public static string DisplayForm(string path) => IsLossy(path) ? Utf8.GetString(Decode(path)) : path;
+
+    /// <summary>
+    /// The name whose bytes are <paramref name="name"/>, in git's C-quoted form with every byte quoted that git quotes when <c>core.quotePath</c> is on
+    /// (git's <c>quote_c_style</c>): in double quotes, <c>\"</c> and <c>\\</c> for a quote and a backslash, <c>\a \b \t \n \v \f \r</c> for those control
+    /// characters, and three octal digits for any other byte below 0x20, for 0x7F and for every byte above it. Every other byte is written as it is.
+    /// The result is always quoted; the host uses it for a name that is not valid UTF-8, so the name keeps every byte and reads as <see cref="IsLossy"/>.
+    /// </summary>
+    public static string QuoteBytes(ReadOnlySpan<byte> name)
+    {
+        var sb = new StringBuilder(name.Length + 2);
+        sb.Append('"');
+        foreach (var b in name)
+            AppendQuoted(sb, b);
+        return sb.Append('"').ToString();
+    }
+
+    private static void AppendQuoted(StringBuilder sb, byte b)
+    {
+        var letter = EscapeLetter(b);
+        if (letter != '\0')
+            sb.Append('\\').Append(letter);
+        else if (b < 0x20 || b >= 0x7F)
+            sb.Append('\\').Append((char)('0' + (b >> 6))).Append((char)('0' + ((b >> 3) & 7))).Append((char)('0' + (b & 7)));
+        else
+            sb.Append((char)b);
+    }
+
+    // The letter of git's one-character escape for a byte, or '\0' when it has none.
+    private static char EscapeLetter(byte b) => b switch
+    {
+        (byte)'"' => '"',
+        (byte)'\\' => '\\',
+        7 => 'a',
+        8 => 'b',
+        9 => 't',
+        10 => 'n',
+        11 => 'v',
+        12 => 'f',
+        13 => 'r',
+        _ => '\0',
+    };
+
+    /// <summary>
+    /// The bytes of a quoted name in which each character stands for one byte (<see cref="Latin1"/>), as git writes a name with <c>core.quotePath</c>
+    /// off: escapes are read, and every other character is its own byte. The text must be in double quotes.
+    /// </summary>
+    internal static byte[] DecodeBytes(string quoted) => Decode(quoted, Latin1);
+
     private static bool IsQuoted(string text) => text.Length >= 2 && text[0] == '"' && text[^1] == '"';
 
     // True when the bytes are valid UTF-8: decoding and encoding them again gives the same bytes.
     private static bool IsUtf8(byte[] bytes) => Utf8.GetBytes(Utf8.GetString(bytes)).AsSpan().SequenceEqual(bytes);
 
-    // The bytes of a quoted name, escapes read; the text must be quoted (IsQuoted).
-    private static byte[] Decode(string text)
+    // The bytes of a quoted name, escapes read; the text must be quoted (IsQuoted). Text between escapes is written with the given encoding.
+    private static byte[] Decode(string text, Encoding? encoding = null)
     {
+        var plain = encoding ?? Utf8;
         var bytes = new List<byte>(text.Length);
         var end = text.Length - 1;
         var i = 1;
@@ -53,7 +111,7 @@ public static class GitQuotedPath
             var slash = text.IndexOf('\\', i, end - i);
             var stop = slash < 0 ? end : slash;
             if (stop > i)
-                bytes.AddRange(Utf8.GetBytes(text, i, stop - i));
+                bytes.AddRange(plain.GetBytes(text.ToCharArray(i, stop - i)));
             if (slash < 0)
                 break;
             i = slash + 1 + ReadEscape(text, slash + 1, end, bytes);
@@ -187,27 +245,25 @@ public static class GitQuotedPath
     /// name the same path, the only split that is not ambiguous when a path holds <c>" b/"</c>, and otherwise at the last <c>" b/"</c>. A side that cannot
     /// be read is null.
     /// </summary>
-    public static (string? Old, string? New) GitHeaderPaths(string rest)
+    public static (string? Old, string? New) GitHeaderPaths(string rest) =>
+        SplitGitHeader(rest.TrimEnd('\r')) is { } sides ? (Strip(Unquote(sides.Left), "a/"), Strip(Unquote(sides.Right), "b/")) : (null, null);
+
+    /// <summary>
+    /// The two sides of the text after <c>"diff --git "</c>, each as written (quoted or not, prefix included), split as <see cref="GitHeaderPaths"/>
+    /// splits them, or null when the line cannot be read. The text is the left side, one space, then the right side.
+    /// </summary>
+    internal static (string Left, string Right)? SplitGitHeader(string text)
     {
-        var text = rest.TrimEnd('\r');
-        string left;
-        string right;
         if (text.StartsWith('"'))
         {
             var end = QuotedEnd(text, 0);
             if (end < 0 || end + 2 >= text.Length || text[end + 1] != ' ')
-                return (null, null);
-            left = Unquote(text[..(end + 1)]);
-            right = Unquote(text[(end + 2)..]);
+                return null;
+            return (text[..(end + 1)], text[(end + 2)..]);
         }
-        else if (QuotedRightStart(text) is var start and > 0)
-        {
-            left = text[..(start - 1)];
-            right = Unquote(text[start..]);
-        }
-        else if (!SplitUnquoted(text, out left, out right))
-            return (null, null);
-        return (Strip(left, "a/"), Strip(right, "b/"));
+        if (QuotedRightStart(text) is var start and > 0)
+            return (text[..(start - 1)], text[start..]);
+        return SplitUnquoted(text, out var left, out var right) ? (left, right) : null;
     }
 
     // The index of a quoted new side ("b/...") that runs to the end of the text after an unquoted old side, or -1.

@@ -17,6 +17,14 @@ public class DiffServiceGitTests : IDisposable
 
     public void Dispose()
     {
+        if (!Directory.Exists(_root))
+            return;
+        // .NET cannot name a file whose name is not valid UTF-8, so such a file is removed by rm.
+        if (!OperatingSystem.IsWindows())
+        {
+            using var rm = Process.Start(new ProcessStartInfo("rm", ["-rf", _root]) { UseShellExecute = false });
+            rm?.WaitForExit();
+        }
         if (Directory.Exists(_root))
             Directory.Delete(_root, true);
     }
@@ -115,5 +123,155 @@ public class DiffServiceGitTests : IDisposable
         Assert.Equal(names.Order(StringComparer.Ordinal), changed.Order(StringComparer.Ordinal));
         var added = UnifiedDiffLines.ParseAddedLines(DiffService.GetUnifiedDiff(_root, baseSha, headSha));
         Assert.Equal(names.Order(StringComparer.Ordinal), added.Order.Order(StringComparer.Ordinal));
+    }
+
+    // The name with the byte 0xFF, which UTF-8 (the usual way of writing text as bytes) cannot read, as git quotes it; and a different file whose
+    // name really holds U+FFFD, the replacement character shown for unreadable text.
+    private const string LossyKey = "\"src/bad\\377.js\"";
+    private const string TwinName = "src/bad\uFFFD.js";
+
+    // A fake key built at run time, so no key-shaped text is in the source.
+    private static readonly string FakeKey = "AKIA" + new string('7', 16);
+
+    /// <summary>
+    /// Writes <paramref name="content"/> to a file whose name is given as a shell <c>printf</c> format with octal escapes, so its bytes need not be
+    /// valid UTF-8. False when the file system refuses such a name (macOS APFS, for example, may), so the test can be skipped there.
+    /// </summary>
+    private bool TryWriteRawName(string printfName, string content)
+    {
+        var psi = new ProcessStartInfo("sh") { WorkingDirectory = _root, RedirectStandardError = true, UseShellExecute = false };
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add("f=\"$(printf \"$2\")\" && mkdir -p \"$(dirname \"$f\")\" && printf '%s' \"$1\" > \"$f\"");
+        psi.ArgumentList.Add("sh");
+        psi.ArgumentList.Add(content);
+        psi.ArgumentList.Add(printfName);
+        using var p = Process.Start(psi)!;
+        p.StandardError.ReadToEnd();
+        p.WaitForExit();
+        return p.ExitCode == 0 && Git("ls-files", "--others", "--exclude-standard").Length > 0;
+    }
+
+    // A base commit, then a head commit that adds the file with an invalid byte in its name. False when the file system refuses the name.
+    private bool CommitLossyFile(string content, out string baseSha, out string headSha)
+    {
+        baseSha = headSha = "";
+        Git("init", "-q");
+        // The twin, whose name really holds U+FFFD, is in the base commit and is not changed; its key is on line 5.
+        Write(TwinName, "c\nsafe\na\nb\nkey " + FakeKey + "\n");
+        Git("add", "-A");
+        Git("commit", "-q", "-m", "base");
+        baseSha = Git("rev-parse", "HEAD");
+        if (!TryWriteRawName("src/bad\\377.js", content))
+            return false;
+        Git("add", "-A");
+        Git("commit", "-q", "-m", "head");
+        headSha = Git("rev-parse", "HEAD");
+        return true;
+    }
+
+    [Fact]
+    public void ANameThatIsNotValidUtf8_AndItsReplacementCharacterTwin_HaveSeparateKeys_AndTheListKeyIsTheDiffKey()
+    {
+        if (OperatingSystem.IsWindows())
+            return; // A name that is not valid UTF-8 cannot be made on Windows; CI runs on Linux.
+        if (!CommitLossyFile("lossy line\n", out var baseSha, out _))
+            return; // The file system refuses a name that is not valid UTF-8.
+        Write(TwinName, "c\nsafe\na\nb\nkey " + FakeKey + "\ntwin line\n");
+        Git("commit", "-q", "-am", "twin");
+        var headSha = Git("rev-parse", "HEAD");
+
+        var changed = DiffService.GetChangedFiles(_root, baseSha, headSha);
+        var added = UnifiedDiffLines.ParseAddedLines(DiffService.GetUnifiedDiff(_root, baseSha, headSha));
+
+        Assert.Equal(new[] { LossyKey, TwinName }.Order(StringComparer.Ordinal), changed.Order(StringComparer.Ordinal));
+        Assert.Equal(changed.Order(StringComparer.Ordinal), added.Order.Order(StringComparer.Ordinal));
+        Assert.Equal(new[] { "lossy line" }, added.ByFile[LossyKey].Select(l => l.Text).ToArray());
+        Assert.Equal(new[] { "twin line" }, added.ByFile[TwinName].Select(l => l.Text).ToArray());
+        // The file filter keeps the name: it is a changed file, though no check opens it by this text.
+        Assert.Contains(LossyKey, DiffService.Filter(_root, changed).Kept);
+    }
+
+    [Fact]
+    public void SecretScanRecovery_ForANameThatIsNotValidUtf8_ScansItsAddedLines_NeverReadsTheTwin_AndRecordsTheLimit()
+    {
+        if (OperatingSystem.IsWindows())
+            return; // A name that is not valid UTF-8 cannot be made on Windows; CI runs on Linux.
+        if (!CommitLossyFile("safe\nkey " + FakeKey + "\n", out var baseSha, out var headSha))
+            return; // The file system refuses a name that is not valid UTF-8.
+        // The diff from git, cut off: its hunk header promises a line more than it holds, so the scan cannot follow it and tries to read the file whole.
+        var diff = DiffService.GetUnifiedDiff(_root, baseSha, headSha)!;
+        Assert.Contains("@@ -0,0 +1,2 @@", diff);
+        diff = diff.Replace("@@ -0,0 +1,2 @@", "@@ -0,0 +1,9 @@", StringComparison.Ordinal);
+        Assert.NotEmpty(UnifiedDiffLines.ParseAddedLines(diff).UnparsedFiles);
+        var policy = Path.Combine(_root, "policy.yml");
+        File.WriteAllText(policy, "secretScan:\n  enabled: true\n  severity: Blocker\n  patterns:\n    - id: AwsKey\n      regex: \"AKIA[0-9A-Z]{16}\"\n");
+        var context = new ReviewContext { RepoRoot = _root, PolicyPath = policy, UnifiedDiff = diff, ChangedFiles = DiffService.GetChangedFiles(_root, baseSha, headSha) };
+
+        var findings = new ReviewHost.Skills.SecretScanSkill().Evaluate(context);
+        var limits = new AnalysisLimits();
+        context.ReadSkips.AddTo(limits);
+
+        // Only the added line of the file itself, line 2; the twin's key on line 5 is never read in its place.
+        var finding = Assert.Single(findings);
+        Assert.Equal((LossyKey, (int?)2), (finding.File, finding.Line));
+        var limit = Assert.Single(limits.Snapshot());
+        Assert.Equal("SafeFileReader", limit.Area);
+        Assert.Contains("not valid UTF-8", limit.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void QuoteBytes_WritesANameAsGitQuotesIt()
+    {
+        if (OperatingSystem.IsWindows())
+            return; // These names cannot be made on Windows; CI runs on Linux.
+        Git("init", "-q");
+        // Each name as a printf format: a byte that is not valid UTF-8, a valid non-ASCII letter, control characters, a quote, a backslash, DEL, a space.
+        string[] formats = ["q/bad\\377.js", "q/caf\\303\\251.js", "q/t\\tn\\nr\\rv\\vf\\fa\\ab\\b.js", "q/c\\001\\037.js", "q/q\\\"b\\\\\\\\.js", "q/del\\177.js", "q/mix \\303\\251\\200.js"];
+        foreach (var format in formats)
+        {
+            if (!TryWriteRawName(format, "x\n"))
+                return; // The file system refuses one of the names.
+        }
+        Git("add", "-A");
+
+        var raw = GitBytes("ls-files", "-z").Split((byte)0);
+        var quoted = Git("-c", "core.quotepath=true", "ls-files").Split('\n');
+
+        Assert.Equal(formats.Length, raw.Length);
+        Assert.Equal(raw.Length, quoted.Length);
+        for (var i = 0; i < raw.Length; i++)
+            Assert.Equal(quoted[i], GitQuotedPath.QuoteBytes(raw[i]));
+    }
+
+    // The bytes of git's standard output, entries split by the caller.
+    private GitOutput GitBytes(params string[] args)
+    {
+        var psi = new ProcessStartInfo("git") { WorkingDirectory = _root, RedirectStandardOutput = true, UseShellExecute = false };
+        foreach (var a in args)
+            psi.ArgumentList.Add(a);
+        using var p = Process.Start(psi)!;
+        using var bytes = new MemoryStream();
+        p.StandardOutput.BaseStream.CopyTo(bytes);
+        p.WaitForExit();
+        return new GitOutput(bytes.ToArray());
+    }
+
+    private sealed record GitOutput(byte[] Bytes)
+    {
+        public byte[][] Split(byte separator)
+        {
+            var parts = new List<byte[]>();
+            var start = 0;
+            for (var i = 0; i < Bytes.Length; i++)
+            {
+                if (Bytes[i] != separator)
+                    continue;
+                parts.Add(Bytes[start..i]);
+                start = i + 1;
+            }
+            if (start < Bytes.Length)
+                parts.Add(Bytes[start..]);
+            return parts.ToArray();
+        }
     }
 }
