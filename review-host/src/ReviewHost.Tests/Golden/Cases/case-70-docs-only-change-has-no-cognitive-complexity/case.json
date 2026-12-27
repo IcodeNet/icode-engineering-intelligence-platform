@@ -1,0 +1,57 @@
+{
+  "description": "acme-orders-web: the change adds three design notes under docs/design/ and nothing else. Each note has four lines of prose with the words if, do, for and while, which the cognitive complexity diff proxy would score at 16 a file and 48 in all, over the threshold of 30. Documentation files are left out of the proxy, as hotspot churn leaves them out, so the score is 0 and there is no PrRisk-CognitiveComplexity finding, and the strict Minor gate passes.",
+  "skills": [
+    "PrRisk"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "docs/design/order-retries.md",
+    "docs/design/stock-holds.md",
+    "docs/design/refund-limits.md"
+  ],
+  "files": {
+    "docs/design/order-retries.md": "# Order retries\n\n- if a step fails, do it again for each file while the queue is open.\n- if a step fails, do it again for each file while the queue is open.\n- if a step fails, do it again for each file while the queue is open.\n- if a step fails, do it again for each file while the queue is open.\n",
+    "docs/design/stock-holds.md": "# Stock holds\n\n- if a step fails, do it again for each file while the queue is open.\n- if a step fails, do it again for each file while the queue is open.\n- if a step fails, do it again for each file while the queue is open.\n- if a step fails, do it again for each file while the queue is open.\n",
+    "docs/design/refund-limits.md": "# Refund limits\n\n- if a step fails, do it again for each file while the queue is open.\n- if a step fails, do it again for each file while the queue is open.\n- if a step fails, do it again for each file while the queue is open.\n- if a step fails, do it again for each file while the queue is open.\n"
+  },
+  "unifiedDiff": [
+    "diff --git a/docs/design/order-retries.md b/docs/design/order-retries.md",
+    "new file mode 100644",
+    "index 0000000..1111111",
+    "--- /dev/null",
+    "+++ b/docs/design/order-retries.md",
+    "@@ -0,0 +1,6 @@",
+    "+# Order retries",
+    "+",
+    "+- if a step fails, do it again for each file while the queue is open.",
+    "+- if a step fails, do it again for each file while the queue is open.",
+    "+- if a step fails, do it again for each file while the queue is open.",
+    "+- if a step fails, do it again for each file while the queue is open.",
+    "diff --git a/docs/design/stock-holds.md b/docs/design/stock-holds.md",
+    "new file mode 100644",
+    "index 0000000..1111111",
+    "--- /dev/null",
+    "+++ b/docs/design/stock-holds.md",
+    "@@ -0,0 +1,6 @@",
+    "+# Stock holds",
+    "+",
+    "+- if a step fails, do it again for each file while the queue is open.",
+    "+- if a step fails, do it again for each file while the queue is open.",
+    "+- if a step fails, do it again for each file while the queue is open.",
+    "+- if a step fails, do it again for each file while the queue is open.",
+    "diff --git a/docs/design/refund-limits.md b/docs/design/refund-limits.md",
+    "new file mode 100644",
+    "index 0000000..1111111",
+    "--- /dev/null",
+    "+++ b/docs/design/refund-limits.md",
+    "@@ -0,0 +1,6 @@",
+    "+# Refund limits",
+    "+",
+    "+- if a step fails, do it again for each file while the queue is open.",
+    "+- if a step fails, do it again for each file while the queue is open.",
+    "+- if a step fails, do it again for each file while the queue is open.",
+    "+- if a step fails, do it again for each file while the queue is open."
+  ],
+  "policyYaml": "gate:\n  failThreshold: Minor\n  advisoryOnly: false\nprRisk:\n  enabled: true\n  warnIfRiskScoreOver: 100\n  warnIfCyclomaticComplexityOver: 30\n  dimensions:\n    analyzers:\n      FilesTouched: { enabled: false }\n      ComponentComplexity: { enabled: false }\n      ConditionalLogic: { enabled: false }\n      BranchingLogic: { enabled: false }\n      CyclomaticComplexity: { enabled: false }\n      DataApiDependency: { enabled: false }\n      TestImpact: { enabled: false }\n      RiskUnknowns: { enabled: false }\n      NestingDepth: { enabled: false }\n      CognitiveComplexity: { enabled: true }\n      OwnershipDispersion: { enabled: false }\n      BlastRadius: { enabled: false }\n      HotspotChurn: { enabled: false }\n      InterfaceChangeRisk: { enabled: false }\n",
+  "expectGatePass": true
+}

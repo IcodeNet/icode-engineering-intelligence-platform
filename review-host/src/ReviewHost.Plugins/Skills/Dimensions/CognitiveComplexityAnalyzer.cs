@@ -9,7 +9,9 @@ namespace ReviewHost.Skills.Dimensions;
 /// <summary>
 /// SonarSource-style cognitive complexity: weights nested control flow higher than flat branching.
 /// Each nesting level adds an incremental penalty, making deeply nested conditions score higher
-/// than the same number of flat if-statements.
+/// than the same number of flat if-statements. The diff proxy scores the added lines of source files only: it leaves out the
+/// documentation, binary and config-only files that hotspot churn leaves out (<see cref="ChangedFileClassifier.IsSkippedForChurn"/>),
+/// so prose such as "if" or "while" in a Markdown file adds nothing, and the summary names how many files it left out.
 /// </summary>
 public sealed class CognitiveComplexityAnalyzer : IDimensionAnalyzer
 {
@@ -42,7 +44,7 @@ public sealed class CognitiveComplexityAnalyzer : IDimensionAnalyzer
             };
         }
 
-        var (score, perFile) = ComputeCognitiveComplexityWithLocations(context.UnifiedDiff);
+        var (score, perFile, skippedFiles) = ComputeCognitiveComplexityWithLocations(context.UnifiedDiff);
         var rs = NormalizeToUnit(score, thresholdForLevel);
         var level = DeriveLevel(rs);
         var f2 = new List<Finding>();
@@ -73,9 +75,9 @@ public sealed class CognitiveComplexityAnalyzer : IDimensionAnalyzer
             return $"`{f.File}`{loc} ({f.Score})";
         }).ToList();
         var baseSummary = $"Cognitive complexity: {score} (proxy, threshold {thresholdForFinding}).";
-        var summary = locationParts.Count > 0
+        var summary = (locationParts.Count > 0
             ? $"{baseSummary} Top: {string.Join(", ", locationParts)}."
-            : baseSummary;
+            : baseSummary) + ChangedFileClassifier.SkippedFilesNote(skippedFiles);
 
         return new DimensionResult
         {
@@ -97,17 +99,19 @@ public sealed class CognitiveComplexityAnalyzer : IDimensionAnalyzer
 
     /// <summary>
     /// The cognitive complexity proxy of the added lines and the score of each file, with the first line that scored. A file is keyed by its
-    /// <c>+++</c> header as the diff reader keys it (<see cref="DiffLineWalker"/>).
+    /// <c>+++</c> header as the diff reader keys it (<see cref="DiffLineWalker"/>). The added lines of a documentation, binary or config-only file
+    /// (<see cref="ChangedFileClassifier.IsSkippedForChurn"/>) are not scored: they add nothing to the total and the file has no score of its own.
+    /// <c>SkippedFiles</c> counts those files.
     /// </summary>
-    internal static (int Total, List<FileCognitiveScore> PerFile) ComputeCognitiveComplexityWithLocations(string? unifiedDiff)
+    internal static (int Total, List<FileCognitiveScore> PerFile, int SkippedFiles) ComputeCognitiveComplexityWithLocations(string? unifiedDiff)
     {
         if (string.IsNullOrEmpty(unifiedDiff))
-            return (0, []);
+            return (0, [], 0);
 
         var scorer = new CognitiveScorer();
         foreach (var line in unifiedDiff.Split('\n'))
             scorer.Read(line);
-        return (scorer.Total, scorer.PerFile());
+        return (scorer.Total, scorer.PerFile(), scorer.SkippedFiles);
     }
 
     /// <summary>Scores a diff one line at a time for <see cref="ComputeCognitiveComplexityWithLocations"/>.</summary>
@@ -115,17 +119,32 @@ public sealed class CognitiveComplexityAnalyzer : IDimensionAnalyzer
     {
         private readonly DiffLineWalker _walker = new();
         private readonly Dictionary<string, (int Score, int FirstLine)> _fileScores = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _skippedFiles = new(StringComparer.Ordinal);
         private int _nestingLevel;
+        // Whether the current file is documentation, a binary or a config-only file, whose lines are not scored.
+        private bool _skipFile;
 
         public int Total { get; private set; }
+
+        /// <summary>How many files of the diff were left out as documentation, config or binary.</summary>
+        public int SkippedFiles => _skippedFiles.Count;
 
         public void Read(string line)
         {
             var kind = _walker.Read(line);
             if (kind == DiffLineKind.FileHeader)
-                _nestingLevel = 0;
-            else if (kind == DiffLineKind.NewSide)
+                StartFile();
+            else if (kind == DiffLineKind.NewSide && !_skipFile)
                 ReadNewSide(line);
+        }
+
+        private void StartFile()
+        {
+            _nestingLevel = 0;
+            var file = _walker.File;
+            _skipFile = file.Length > 0 && ChangedFileClassifier.IsSkippedForChurn(file);
+            if (_skipFile)
+                _skippedFiles.Add(file);
         }
 
         public List<FileCognitiveScore> PerFile() =>

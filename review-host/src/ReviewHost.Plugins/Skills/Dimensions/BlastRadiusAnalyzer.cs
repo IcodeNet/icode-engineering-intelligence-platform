@@ -80,7 +80,7 @@ public sealed class BlastRadiusAnalyzer : IBudgetedDimensionAnalyzer
             RawScore = rawScore,
             Weight = Weight,
             Level = level,
-            Summary = $"~{importerCount} downstream importer(s) of changed modules." + ConfidenceNote(scan) + SkippedFilesNote(scan.SkippedChangedFiles) + SkippedNote(scan.SkippedDirectories) + CapNote(scan),
+            Summary = $"~{importerCount} downstream importer(s) of changed modules." + ConfidenceNote(scan) + ChangedFileClassifier.SkippedFilesNote(scan.SkippedChangedFiles) + SkippedNote(scan.SkippedDirectories) + CapNote(scan),
             Findings = findings
         };
     }
@@ -95,9 +95,6 @@ public sealed class BlastRadiusAnalyzer : IBudgetedDimensionAnalyzer
             note += $" {scan.Low} more file(s) match by base name only (low confidence) and are not counted.";
         return note;
     }
-
-    private static string SkippedFilesNote(int skipped) =>
-        skipped > 0 ? $" {skipped} changed file(s) skipped as documentation, config or binary." : "";
 
     private static string SkippedNote(int skipped) =>
         skipped > 0 ? $" {skipped} {(skipped == 1 ? "directory" : "directories")} could not be read and {(skipped == 1 ? "was" : "were")} skipped." : "";

@@ -17,7 +17,7 @@ internal enum ChangedFileKind
 }
 
 /// <summary>
-/// The one classifier that hotspot churn and blast radius use to leave out changed files that carry no code signal. It looks at the
+/// The one classifier that hotspot churn, blast radius and the cognitive complexity diff proxy use to leave out changed files that carry no code signal. It looks at the
 /// repository-relative path only (directory names and extension, ignoring case), never at the content. <c>paths.exclude</c> is separate:
 /// the host removes those files from the change before any check runs, so the classifier sees only what remains.
 /// </summary>
@@ -81,10 +81,14 @@ internal static class ChangedFileClassifier
     internal static bool IsSkipped(string path) => Classify(path) != ChangedFileKind.Source;
 
     /// <summary>
-    /// True when hotspot churn skips the file: <see cref="IsSkipped"/>, except CI and deploy definitions and dependency manifests, whose frequent change is a
+    /// True when hotspot churn, the review effort estimate and the cognitive complexity diff proxy skip the file: <see cref="IsSkipped"/>, except CI and deploy definitions and dependency manifests, whose frequent change is a
     /// real defect signal (<see cref="IsPipelineOrDependencyFile"/>). Blast radius still skips them, because nothing imports them.
     /// </summary>
     internal static bool IsSkippedForChurn(string path) => IsSkipped(path) && !IsPipelineOrDependencyFile(path);
+
+    /// <summary>The summary note of a dimension that left out <paramref name="skipped"/> changed files as documentation, config or binary; empty when it left out none.</summary>
+    internal static string SkippedFilesNote(int skipped) =>
+        skipped > 0 ? $" {skipped} changed file(s) skipped as documentation, config or binary." : "";
 
     /// <summary>
     /// CI and deploy definitions (<c>.github/workflows/**</c>, <c>azure-pipelines*.yml</c>, <c>.gitlab-ci.yml</c>, <c>docker-compose*.yml</c>, YAML under a
