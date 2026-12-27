@@ -4,6 +4,8 @@
 
 The explain page would be one self-contained HTML file, uploaded as a run artefact, that walks a reviewer through the change area by area in a suggested order, with each hunk of the diff and the findings on it side by side. It needs no hosted service, no script and no network: a reviewer downloads the artefact and opens the file.
 
+It is not the existing `/eip explain <finding-id>` command ([EIP commands](../eip-commands.md)), which replies in the pull request with an explanation of one finding from the rule catalogue. The page covers the whole pull request, so its artefact and policy key say "explain page" to keep the two apart.
+
 ## Problem and user value
 
 The sticky comment and `report.md` list findings and areas, but a reviewer still opens the diff in another tab and finds each finding's line by hand. On a large pull request the order of reading matters too. A single page that puts the walkthrough, the order and the findings next to the code shortens the review and makes the report easier to act on.
@@ -47,7 +49,7 @@ From search results, not read: CodeRabbit Explain, formerly Change Stack, presen
 
 ## When AI is off
 
-The page is fully deterministic, so it is built the same way with AI off. Any AI part (the AI review findings, an AI walkthrough paragraph once feature 17's AI part exists) shows "not checked (AI review is off)" in its place.
+The page is fully deterministic, so it is built the same way with AI off. Any AI part (the AI review findings, and the AI-written paragraph of feature 17, [Walkthrough in prose](../competitor-review-2026-12.md#coderabbit-parity-ranked), once it exists) shows "not checked (AI review is off)" in its place.
 
 ## Configuration
 
@@ -69,7 +71,8 @@ The keys follow the existing `report` layering: read from the base commit by def
 ## Workflow changes (needs owner approval)
 
 - An upload step for `<artifact-prefix>-explain` in `eip-pr-review.yml`, and the same in the composite action (`action.yml` and its scripts in `.github/scripts/`).
-- The self-test in `eip-self-test.yml` asserts that the artefact is uploaded and holds exactly one file, as `check-artefact-files.sh` checks other artefacts.
+- The self-test in `eip-self-test.yml` asserts that the artefact is uploaded and holds exactly one file (the same kind of check that `check-artefact-files.sh` makes on release artefacts in `release.yml`).
+- `check-doc-facts.py` updates if the new reason codes of `ExplainPage` are listed in the docs.
 - A line in the comment step that links to the run's artefacts.
 
 ## Test plan
