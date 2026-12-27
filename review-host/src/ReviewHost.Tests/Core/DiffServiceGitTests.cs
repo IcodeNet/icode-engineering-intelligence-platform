@@ -296,6 +296,16 @@ public class DiffServiceGitTests : IDisposable
         }
     }
 
+    // The failure that EIP writes for git's exit code 128, with the first line of git's error output after it. Only what EIP controls is asserted:
+    // git's own wording differs between versions (one says "not a git repository" where another says "gitfile ..."), so it is not pinned.
+    private static void AssertGitError(string? failure)
+    {
+        const string prefix = "git exited with code 128: ";
+        Assert.NotNull(failure);
+        Assert.StartsWith(prefix, failure);
+        Assert.True(failure!.Length > prefix.Length && failure != prefix + "no error message", $"no line of git's error output follows: {failure}");
+    }
+
     // A checkout that git reads gives the change and no failure.
     [Fact]
     public void ReadChange_GivesTheFilesAndTheDiff_AndNoFailure()
@@ -326,7 +336,7 @@ public class DiffServiceGitTests : IDisposable
 
         Assert.Empty(change.Files);
         Assert.Null(change.Diff);
-        Assert.StartsWith("git exited with code 128: fatal: not a git repository", change.Failure);
+        AssertGitError(change.Failure);
     }
 
     // A base commit that is not in the checkout (a shallow clone, for example) is a failure, not an empty change.
@@ -341,12 +351,12 @@ public class DiffServiceGitTests : IDisposable
         var change = DiffService.ReadChange(_root, new string('1', 40), Git("rev-parse", "HEAD"));
 
         Assert.Empty(change.Files);
-        Assert.Equal($"git exited with code 128: fatal: bad object {new string('1', 40)}", change.Failure);
+        AssertGitError(change.Failure);
     }
 
     // A checkout that git does not trust, because another user owns it ("dubious ownership"), is a failure. GIT_TEST_ASSUME_DIFFERENT_OWNER makes
-    // git treat the checkout as owned by another user, for this test's git calls only.
-    [Fact]
+    // git treat the checkout as owned by another user, for this test's git calls only; the test is skipped where git does not honour it.
+    [DubiousOwnershipFact]
     public void ReadChange_AnUntrustedCheckout_IsAFailure()
     {
         Git("init", "-q");
@@ -360,7 +370,7 @@ public class DiffServiceGitTests : IDisposable
             var change = DiffService.ReadChange(_root, head, head);
 
             Assert.Empty(change.Files);
-            Assert.StartsWith("git exited with code 128: fatal: detected dubious ownership in repository", change.Failure);
+            AssertGitError(change.Failure);
         }
         finally
         {
