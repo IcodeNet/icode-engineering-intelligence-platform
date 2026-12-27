@@ -72,7 +72,7 @@ public static class MergeRiskCodes
 
 /// <summary>
 /// Writes the merge risk line of <c>report.md</c> (<c>report.mergeRisk.enabled</c>), between <see cref="StartMarker"/> and <see cref="EndMarker"/> so that the
-/// pull request comment can show it right after its header. The line names the level with its plain meaning, the commit it covers (the short SHA, linked to
+/// pull request comment can show it right after its header. The line names the level with its place on the five-level scale ("level 3 of 5") and its plain meaning, the commit it covers (the short SHA, linked to
 /// the full commit when the server and repository are known, otherwise followed by the full SHA) and the first <see cref="MaxReasonsShown"/> reasons.
 /// Every word is fixed text, a level name, a count or a validated SHA, so nothing needs escaping.
 /// </summary>
@@ -97,6 +97,24 @@ public static class MergeRiskMarkdown
         _ => "unknown level",
     };
 
+    /// <summary>The number of levels on the merge risk scale, Minimal (level 1) to Critical (level 5).</summary>
+    public const int LevelCount = 5;
+
+    /// <summary>The place of a level on the scale, from 1 (Minimal) to <see cref="LevelCount"/> (Critical); null for a name that is not a level.</summary>
+    public static int? LevelNumber(string level) =>
+        Enum.TryParse<MergeRiskLevel>(level, ignoreCase: false, out var parsed) && Enum.IsDefined(parsed) && parsed.ToString() == level ? (int)parsed + 1 : null;
+
+    /// <summary>
+    /// The bold head of the line: the level name and its place on the scale, such as <c>**Merge risk: Moderate (level 3 of 5)**</c>, then the plain meaning
+    /// in brackets. A name that is not a level shows as <c>unknown</c>, with no place on the scale.
+    /// </summary>
+    public static string Headline(string level)
+    {
+        if (LevelNumber(level) is not { } number)
+            return $"**Merge risk: unknown** ({Meaning("unknown")})";
+        return string.Create(CultureInfo.InvariantCulture, $"**Merge risk: {level} (level {number} of {LevelCount})** ({Meaning(level)})");
+    }
+
     /// <summary>True for a 40-character lower-case hexadecimal commit SHA.</summary>
     public static bool IsFullSha(string? sha) => sha != null && FullSha.IsMatch(sha);
 
@@ -117,8 +135,7 @@ public static class MergeRiskMarkdown
     /// <summary>The line itself, without the markers.</summary>
     public static string Line(MergeRiskSummary risk, string? commitUrlPrefix = null)
     {
-        var level = Enum.TryParse<MergeRiskLevel>(risk.Level, ignoreCase: false, out var parsed) && Enum.IsDefined(parsed) ? parsed.ToString() : "unknown";
-        var text = $"**Merge risk: {level}** ({Meaning(level)})";
+        var text = Headline(risk.Level);
         if (IsFullSha(risk.Sha))
         {
             var sha = risk.Sha!;
