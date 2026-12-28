@@ -462,7 +462,7 @@ public static partial class SarifIngest
         }
         truncated = listing.DepthCut || listing.Stopped;
         if (listing.Stopped)
-            notes.Add($"Ingest: the ingest directory holds more than {IngestLimits.MaxEntriesListed} entries; only the first {IngestLimits.MaxEntriesListed} were listed");
+            notes.Add($"Ingest: the ingest directory holds more than {IngestLimits.MaxEntriesListed} entries; {IngestLimits.MaxEntriesListed} were listed, chosen by the order the file system returned them in and then by name, not the first {IngestLimits.MaxEntriesListed} by name");
         listing.Files.Sort(StringComparer.Ordinal);
         return listing.Files;
     }

@@ -64,7 +64,7 @@ public sealed class SarifIngestListFilesCleanSnapshotTests : IDisposable
     private (List<string> Files, List<string> Notes, bool Truncated) List() => List(_dir);
 
     private static string CapNote =>
-        $"Ingest: the ingest directory holds more than {IngestLimits.MaxEntriesListed} entries; only the first {IngestLimits.MaxEntriesListed} were listed";
+        $"Ingest: the ingest directory holds more than {IngestLimits.MaxEntriesListed} entries; {IngestLimits.MaxEntriesListed} were listed, chosen by the order the file system returned them in and then by name, not the first {IngestLimits.MaxEntriesListed} by name";
 
     // ---- ListFiles ----
 

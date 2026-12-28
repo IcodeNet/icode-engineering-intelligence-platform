@@ -580,7 +580,7 @@ public sealed class SarifIngestCollectSnapshotTests : IDisposable
             finding SarifIngest-adv.R1 | adv.R1 | Major | src/a.cs | 1 | Ingest | adv=1 noInline=0 secret=0 gates=0 | m | -
             finding SarifIngest-gate.R1 | gate.R1 | Major | src/a.cs | 1 | Ingest | adv=0 noInline=1 secret=0 gates=0 | m | -
             finding SarifIngest-gate.ingest-incomplete | gate.ingest-incomplete | Major |  | - | Ingest | adv=0 noInline=1 secret=0 gates=1 | Scanner results for source 'gate' were not fully read, so the gate cannot rely on them: the ingest directory listing is incomplete (more than 2000 entries or deeper than 5 levels), so a matching file may not have been read | Fix the scanner job or the ingest settings so every result is read.
-            note Ingest: the ingest directory holds more than 2000 entries; only the first 2000 were listed
+            note Ingest: the ingest directory holds more than 2000 entries; 2000 were listed, chosen by the order the file system returned them in and then by name, not the first 2000 by name
             note Ingest source 'adv': the ingest directory listing is incomplete (more than 2000 entries or deeper than 5 levels), so a matching file may not have been read
             limit SarifIngest | cap | - | The ingest directory listing is incomplete (more than 2000 entries or deeper than 5 levels), so a matching scanner file may not have been read.
 
