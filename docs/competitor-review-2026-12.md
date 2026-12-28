@@ -325,7 +325,7 @@ On 27 December 2026 the owner compared one CodeRabbit review with EIP's comment 
 
 ### 34. Walkthrough grouped by the code under change (S)
 
-- **Delivered** in [pull request #456](https://github.com/IcodeNet/icode-engineering-intelligence-platform/pull/456): a changed source file and the changed tests that carry its name share one walkthrough row with the changed documents that name it, such as "`SarifIngest.cs` and its 2 test files"; see [Walkthrough](wiki/Policy-cookbook.md#walkthrough).
+- **Delivered:** a changed source file and the changed tests that carry its name share one walkthrough row with the changed documents that name it, such as "`SarifIngest.cs` and its 2 test files"; see [Walkthrough](wiki/Policy-cookbook.md#walkthrough).
 - **What it is.** Walkthrough rows that keep a source file with its tests and the documents that name it, such as "`SarifIngest.cs` and its 2 test files", instead of one row for the whole `review-host/src` folder and another for documentation.
 - **Who has it.** CodeRabbit's walkthrough groups the files by layer, each with its source, tests and documents and a summary of what changed [R8].
 - **How it fits.** Deterministic: a test file joins the source file whose name it carries (`SarifIngest*Tests.cs` with `SarifIngest.cs`), and a changed document joins it when it names that file; anything else stays in today's folder rows. The prose per area (feature 17, on `master`) then describes each group.
