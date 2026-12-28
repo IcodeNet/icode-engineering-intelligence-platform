@@ -96,6 +96,46 @@ public class LinkedIssueProviderTests
     }
 
     [Theory]
+    // Only the ASCII digits 0 to 9 make an issue number. In .NET, \d also matches other scripts' digits, such as the Arabic-Indic one and two
+    // (U+0661, U+0662), the fullwidth one and two (U+FF11, U+FF12) and the Devanagari one (U+0967); these are ignored, without an exception.
+    [InlineData("Fixes #\u0661\u0662")]
+    [InlineData("Fixes #\uFF11\uFF12")]
+    [InlineData("Closes #\u0967")]
+    [InlineData("Fixes #1\u0662")]
+    [InlineData("#1\u0662")]
+    [InlineData("Closes acme-co/acme-billing#1\u0662")]
+    [InlineData("Fixes https://github.com/acme-co/acme-billing/issues/1\u0662")]
+    [InlineData("Fixes https://github.com/acme-co/acme-billing/issues/7#issuecomment-1\u0662")]
+    [InlineData("Closes acme-co/acme-billing#\u0661\u0662")]
+    [InlineData("Fixes https://github.com/acme-co/acme-billing/issues/\u0661\u0662")]
+    [InlineData("Fixes https://github.com/acme-co/acme-billing/issues/7#issuecomment-\u0661\u0662")]
+    // A number of more than 9 digits is too long to be an issue number, so it is ignored, including one past the largest int (2147483647).
+    [InlineData("Fixes #99999999999")]
+    [InlineData("Fixes #2147483648")]
+    [InlineData("Fixes #0000000001")]
+    [InlineData("Closes acme-co/acme-billing#99999999999")]
+    [InlineData("Fixes https://github.com/acme-co/acme-billing/issues/99999999999")]
+    public void Parser_NonAsciiOrTooLongNumbers_AreIgnored(string text)
+    {
+        Assert.Empty(LinkedIssueReferenceParser.Parse(text, Repo));
+    }
+
+    [Fact]
+    public void Parser_MixedDigitNumber_IsIgnoredButTheAsciiNumberIsRead()
+    {
+        Assert.Empty(LinkedIssueReferenceParser.Parse("Fixes #1\u0662", Repo));
+        var reference = Assert.Single(LinkedIssueReferenceParser.Parse("Fixes #1", Repo));
+        Assert.Equal(1, reference.Number);
+    }
+
+    [Fact]
+    public void Parser_NonAsciiAndTooLongNumbers_LeaveTheNormalReferences()
+    {
+        var references = LinkedIssueReferenceParser.Parse("Fixes #\u0661\u0662, fixes #99999999999, closes #7 and resolves #999999999", Repo);
+        Assert.Equal([7, 999999999], references.Select(r => r.Number));
+    }
+
+    [Theory]
     // A repository named ".." would make the API path climb a level, so it is not a reference at all.
     [InlineData("Closes acme-co/..#1")]
     [InlineData("Closes acme-co/.#1")]
