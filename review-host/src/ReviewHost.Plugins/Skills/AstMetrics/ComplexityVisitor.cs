@@ -23,14 +23,15 @@ internal sealed class ComplexityVisitor
         return _results;
     }
 
+    /// <summary>
+    /// Adds the metrics of every function under <paramref name="node"/>, in source order, the enclosing function before the functions nested in it.
+    /// The walk goes on into a function's body, so a nested function (a local function, a lambda, an arrow function or callback, a nested <c>def</c>)
+    /// gets metrics of its own. Its decisions count there only: <see cref="WalkChildren"/> leaves it out of the enclosing function's counts.
+    /// </summary>
     private void WalkForFunctions(Node node)
     {
         if (LanguageMap.FunctionNodeTypes.Contains(node.Type))
-        {
-            var metrics = AnalyzeFunction(node);
-            _results.Add(metrics);
-            return;
-        }
+            _results.Add(AnalyzeFunction(node));
 
         foreach (var child in node.NamedChildren)
             WalkForFunctions(child);
@@ -109,7 +110,7 @@ internal sealed class ComplexityVisitor
     }
 
     /// <summary>
-    /// Walks the named children of <paramref name="node"/>, skipping nested functions, which get no metrics of their own (see issue 449).
+    /// Walks the named children of <paramref name="node"/>, skipping nested functions, which get metrics of their own (<see cref="WalkForFunctions"/>).
     /// Only the third named child of an <c>if_statement</c> counts as its else branch.
     /// </summary>
     private static void WalkChildren(
@@ -178,25 +179,41 @@ internal sealed class ComplexityVisitor
         if (named.Count >= 2) FlattenLogicalOperators(named[1], operators);
     }
 
+    /// <summary>
+    /// The function's name: its own name, or for a function with none (<see cref="LanguageMap.AnonymousFunctionNodeTypes"/>) the variable, property
+    /// or key it is assigned to (the whole left-hand side of an assignment, such as <c>button.Click</c>), else <c>&lt;anonymous&gt;@L</c> with its
+    /// first line and <c>:C</c> with the column of its first character, such as <c>&lt;anonymous&gt;@L12:C17</c> for a callback. The column is
+    /// counted from 1 in UTF-16 code units (the 16-bit pieces .NET stores text in), the way .NET and VS Code count, so a character outside the
+    /// Basic Multilingual Plane, such as most emoji, counts as 2. The column keeps the messages of two callbacks on one line apart, so a reader can
+    /// tell them apart; the v2 fingerprint leaves the line and column out (<see cref="ReviewHost.Core.FingerprintHelper.NormaliseText"/>), so a
+    /// dismissal survives a moved callback, and its occurrence index keeps the two fingerprints apart.
+    /// Any other node with no name, such as a C# operator, is named by its node type.
+    /// </summary>
     private static string ResolveFunctionName(Node funcNode)
     {
         var nameField = TryGetField(funcNode, "name");
         if (nameField != null)
             return nameField.Text ?? nameField.Type;
 
-        if (funcNode.Type == "arrow_function" || funcNode.Type == "function_expression")
-        {
-            var parent = funcNode.Parent;
-            if (parent?.Type is "variable_declarator" or "assignment_expression" or "pair")
-            {
-                var lhs = TryGetField(parent, "name") ?? TryGetField(parent, "key") ?? TryGetField(parent, "left");
-                if (lhs != null)
-                    return lhs.Text ?? "(anonymous)";
-            }
-            return "(anonymous)";
-        }
+        if (!LanguageMap.AnonymousFunctionNodeTypes.Contains(funcNode.Type))
+            return funcNode.Type;
 
-        return funcNode.Type;
+        return AssignedName(funcNode) ?? $"<anonymous>@L{funcNode.StartPosition.Row + 1}:C{funcNode.StartPosition.Column + 1}";
+    }
+
+    /// <summary>
+    /// The text of the variable, property or key that a function with no name of its own is assigned to, or null when it is not assigned.
+    /// A C# property with an initialiser (<c>public Func&lt;int, bool&gt; IsLarge { get; } = x =&gt; x &gt; 10;</c>) holds the function directly in its
+    /// <c>property_declaration</c>, so it names the function too; the body of an expression-bodied property (<c>=&gt; ...</c>) sits in an
+    /// <c>arrow_expression_clause</c> and does not.
+    /// </summary>
+    private static string? AssignedName(Node funcNode)
+    {
+        var parent = funcNode.Parent;
+        if (parent?.Type is not ("variable_declarator" or "assignment_expression" or "assignment" or "pair" or "public_field_definition" or "field_definition" or "property_declaration"))
+            return null;
+        var holder = TryGetField(parent, "name") ?? TryGetField(parent, "key") ?? TryGetField(parent, "left") ?? TryGetField(parent, "property");
+        return string.IsNullOrEmpty(holder?.Text) ? null : holder.Text;
     }
 
     private static Node? TryGetField(Node node, string fieldName)

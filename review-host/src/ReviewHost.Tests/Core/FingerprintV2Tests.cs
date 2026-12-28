@@ -35,6 +35,20 @@ public class FingerprintV2Tests
         Assert.Equal(V2(Make(message: "Complexity 12 over  limit 10")), V2(Make(message: "Complexity 31 over limit 25")));
     }
 
+    /// <summary>A finding of the unnamed-function check (rule <c>PrRisk</c>, id <c>PrRisk-FunctionComplexity</c>) with <paramref name="message"/>.</summary>
+    private static Finding FunctionLimit(string message, int? line = 10) => Make(rule: "PrRisk", line: line, message: message) with { Id = FindingTaxonomy.FunctionComplexityId };
+
+    [Fact]
+    public void NormaliseText_ReplacesThePositionOfAnUnnamedFunction_AndNothingElseThatLooksLikeIt()
+    {
+        Assert.Equal("Function `<anonymous>@L_:C_` is over its per-function limits: cyclomatic complexity X (limit X).",
+            FingerprintHelper.NormaliseText(FunctionLimit("Function `<anonymous>@L12:C17` is over its per-function limits: cyclomatic complexity 21 (limit 15).")));
+        // Without the <anonymous> prefix the text is not the name of an unnamed function, so it keeps its letters and numbers as before.
+        Assert.Equal("see user@L12:C17", FingerprintHelper.NormaliseText(FunctionLimit("see user@L12:C17")));
+        // A finding of any other check keeps the text, whatever it holds.
+        Assert.Equal("see `<anonymous>@L12:C17`", FingerprintHelper.NormaliseText(Make(message: "see `<anonymous>@L12:C17`")));
+    }
+
     [Fact]
     public void V2_DiffersByRuleFileAndMessage()
     {
@@ -64,6 +78,19 @@ public class FingerprintV2Tests
     }
 
     [Fact]
+    public void V2_CountsUnnamedFunctionsOnOneLine_LeftToRight_WhateverTheListOrder()
+    {
+        // C98 comes after C428 as text but before it as a number; the occurrence index follows the number, not the list order.
+        var leftFirst = FingerprintHelper.PopulateFingerprintsV2(new[] { FunctionLimit("Function `<anonymous>@L2:C98` is over.", 2), FunctionLimit("Function `<anonymous>@L2:C428` is over.", 2) });
+        var rightFirst = FingerprintHelper.PopulateFingerprintsV2(new[] { FunctionLimit("Function `<anonymous>@L2:C428` is over.", 2), FunctionLimit("Function `<anonymous>@L2:C98` is over.", 2) });
+
+        Assert.Equal(leftFirst[0].FingerprintV2, rightFirst[1].FingerprintV2);
+        Assert.Equal(leftFirst[1].FingerprintV2, rightFirst[0].FingerprintV2);
+        Assert.Equal(98, FingerprintHelper.AnonymousColumn(leftFirst[0]));
+        Assert.Equal(0, FingerprintHelper.AnonymousColumn(FunctionLimit("Function `Total` is over.")));
+    }
+
+    [Fact]
     public void V2_DoesNotUseTheLine_WhenTheLineIsMissing()
     {
         Assert.Equal(V2(Make(line: null)), V2(Make(line: 7)));
@@ -89,5 +116,28 @@ public class FingerprintV2Tests
         Assert.Equal(slashOnly[1].FingerprintV2, withTwin[1].FingerprintV2);
         Assert.NotEqual(slashOnly[0].FingerprintV2, withTwin[0].FingerprintV2);
         Assert.NotEqual(withTwin[0].FingerprintV2, withTwin[1].FingerprintV2);
+    }
+
+    /// <summary>The v2 fingerprint as it was before unnamed-function positions were normalised (no position token, no column order).</summary>
+    private static string V2BeforePositionNormalising(Finding f, int occurrence)
+    {
+        static string Hex(string text) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
+        var text = System.Text.RegularExpressions.Regex.Replace(FingerprintHelper.StabilizeMessage(f.Message, 400), @"\s+", " ").Trim();
+        return Hex($"v2:{f.Rule}:{f.File}:{Hex(text)}:{occurrence}")[..32];
+    }
+
+    [Fact]
+    public void V2_LeavesTheNameOfAnUnnamedFunction_InAMessageFromAnyOtherCheck()
+    {
+        // Two findings of one rule on one line whose text names unnamed functions: they are not from the unnamed-function check, so their text is
+        // not normalised (each stays its own group with index 0) and they are not ordered by the column.
+        var right = Make(line: 2, message: "Scanner note: `<anonymous>@L2:C900` is over.");
+        var left = Make(line: 2, message: "Scanner note: `<anonymous>@L2:C17` is over.");
+
+        var result = FingerprintHelper.PopulateFingerprintsV2(new[] { right, left });
+
+        Assert.Equal(V2BeforePositionNormalising(right, 0), result[0].FingerprintV2);
+        Assert.Equal(V2BeforePositionNormalising(left, 0), result[1].FingerprintV2);
+        Assert.Equal(0, FingerprintHelper.AnonymousColumn(right));
     }
 }

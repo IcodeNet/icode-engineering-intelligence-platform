@@ -40,8 +40,8 @@ internal static class DocCommentReader
     /// <summary>
     /// The named declarations under <paramref name="root"/>, in source order. This traversal is the docstring check's own, apart from the complexity one
     /// (<see cref="ComplexityVisitor"/>): it goes through anonymous functions (an arrow function, a function expression, a C# local function) to the named
-    /// declarations inside them, so <c>(() => { function run() {} })();</c> finds <c>run</c>. Like the complexity traversal it does not look inside a named
-    /// declaration, so a function nested in a named one is not counted.
+    /// declarations inside them, so <c>(() => { function run() {} })();</c> finds <c>run</c>. It does not look inside a named declaration, so a function
+    /// nested in a named one is not counted; the complexity traversal, unlike it, gives every nested function metrics of its own.
     /// </summary>
     public static IReadOnlyList<DocumentableFunction> FindDeclarations(Node root, string? languageId)
     {

@@ -46,19 +46,35 @@ internal static class LanguageMap
         return new Language(languageId);
     }
 
-    /// <summary>Node types that represent function/method declarations per language.</summary>
+    /// <summary>
+    /// Node types that represent a function per language: declarations and methods, and the functions with no name of their own
+    /// (<see cref="AnonymousFunctionNodeTypes"/>). Each one gets its own metrics, also when it is nested in another function.
+    /// </summary>
     internal static readonly HashSet<string> FunctionNodeTypes = new(StringComparer.Ordinal)
     {
         // C#
         "method_declaration", "constructor_declaration", "local_function_statement",
         "operator_declaration", "conversion_operator_declaration",
+        "lambda_expression", "anonymous_method_expression",
         // TypeScript / JavaScript
         "function_declaration", "method_definition", "arrow_function", "function_expression",
         "generator_function_declaration", "generator_function",
         // Python
-        "function_definition",
+        "function_definition", "lambda",
         // Java
-        // method_declaration and constructor_declaration already covered
+        // method_declaration, constructor_declaration and lambda_expression already covered
+    };
+
+    /// <summary>
+    /// Function node types that can have no name of their own: a lambda (a short function written inline, such as <c>x =&gt; x &gt; 0</c>),
+    /// a C# anonymous method (<c>delegate { ... }</c>), and a JavaScript or TypeScript arrow function or function expression, often a callback
+    /// (a function passed to another function, which calls it). Such a function is named by the variable it is assigned to, or by its line.
+    /// </summary>
+    internal static readonly HashSet<string> AnonymousFunctionNodeTypes = new(StringComparer.Ordinal)
+    {
+        "lambda_expression", "anonymous_method_expression", // C#, Java
+        "arrow_function", "function_expression", "generator_function", // TypeScript / JavaScript
+        "lambda", // Python
     };
 
     /// <summary>
