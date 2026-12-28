@@ -421,11 +421,17 @@ public static class GoldenCaseEngine
         "PrHygiene" => new PrHygieneSkill().Evaluate(ctx),
         "ReasoningStub" => new ReasoningStubPlugin().Run(ctx),
         "CustomRules" => new CustomRulesSkill().Evaluate(ctx),
+        "AICodeReview" => EvaluateAiReview(ctx),
+        _ => EvaluateOptIn(name, ctx),
+    };
+
+    // The opt-in checks, apart from the others so each switch stays within the per-function limits.
+    private static IReadOnlyList<Finding> EvaluateOptIn(string name, ReviewContext ctx) => name switch
+    {
         "ActionPinning" => new ActionPinningSkill().Evaluate(ctx),
         "DependencyReview" => new DependencyReviewSkill().Evaluate(ctx),
         "AiInventory" => new AiInventorySkill().Evaluate(ctx),
         "Portability" => new PortabilitySkill().Evaluate(ctx),
-        "AICodeReview" => EvaluateAiReview(ctx),
         _ => throw new ArgumentException($"Unknown golden skill '{name}'. Known: {string.Join(", ", KnownSkills)}."),
     };
 }
