@@ -58,17 +58,29 @@ public static class WalkthroughCodeGroups
 
     /// <summary>
     /// The source that <paramref name="testPath"/> joins: the longest source name that starts its test name, or null when none fits or two sources share
-    /// that name.
+    /// that name. The test name is cut only at the end of a text element (what a reader sees as one character, such as a letter with its combining marks),
+    /// so <c>q</c> followed by U+0301, which has no single precomposed character, is never split from its accent.
     /// </summary>
     internal static WalkthroughFile? SourceForTest(string testPath, IReadOnlyDictionary<string, List<WalkthroughFile>> sources)
     {
         var name = TestName(testPath);
-        for (var length = name.Length; length >= MinNameLength; length--)
+        foreach (var length in TextElementEnds(name))
         {
+            if (length < MinNameLength)
+                break;
             if (sources.TryGetValue(name[..length], out var found))
                 return found.Count == 1 ? found[0] : null;
         }
         return null;
+    }
+
+    // The UTF-16 lengths at which a text element of name ends, longest first: the whole name, then the start of each text element after the first.
+    private static IEnumerable<int> TextElementEnds(string name)
+    {
+        var starts = StringInfo.ParseCombiningCharacters(name);
+        yield return name.Length;
+        for (var i = starts.Length - 1; i > 0; i--)
+            yield return starts[i];
     }
 
     // The analysed source files of the folder rows by their match name. The combined row has no source that counts.

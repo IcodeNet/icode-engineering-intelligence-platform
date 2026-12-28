@@ -174,6 +174,31 @@ public class WalkthroughCodeGroupsTests
         Assert.DoesNotContain(ChangeWalkthroughBuilder.Build(files, FileDiff(files[0], 1, 0) + FileDiff(files[1], 1, 0))!.Areas, a => a.IsCodeGroup);
     }
 
+    [Theory]
+    [InlineData("src/a/Faq.cs", "tests/a/Faq\u0301Tests.cs", false)]
+    [InlineData("src/a/Faq\u0301.cs", "tests/a/Faq\u0301Tests.cs", true)]
+    [InlineData("src/a/Faq.cs", "tests/a/FaqTests.cs", true)]
+    public void ATestName_IsNeverCutBetweenALetterAndItsCombiningMark(string source, string test, bool joins)
+    {
+        // q followed by the combining accent U+0301 has no single precomposed character, so it stays two UTF-16 code units after NFC normalisation;
+        // the test name is cut only between whole text elements (what a reader sees as one character), so Faq + U+0301 never joins Faq.
+        var walkthrough = ChangeWalkthroughBuilder.Build(new[] { source, test }, FileDiff(source, 1, 0) + FileDiff(test, 1, 0))!;
+
+        Assert.Equal(joins, walkthrough.Areas.Any(a => a.CodeFile == source && a.Files.Any(f => f.Path == test)));
+    }
+
+    [Theory]
+    [InlineData("A\U0001D49C", true)]
+    [InlineData("\U0001D49C", false)]
+    public void TheMinimumNameLength_IsCountedInUtf16CodeUnits(string name, bool joins)
+    {
+        // U+1D49C is a letter outside the first 65,536 code points, a surrogate pair: two UTF-16 code units. A followed by it is three, enough to join;
+        // the letter alone is two, below the minimum of 3.
+        var files = new[] { $"src/a/{name}.ts", $"src/a/{name}.test.ts" };
+
+        Assert.Equal(joins, ChangeWalkthroughBuilder.Build(files, FileDiff(files[0], 1, 0) + FileDiff(files[1], 1, 0))!.Areas.Any(a => a.CodeFile == files[0]));
+    }
+
     [Fact]
     public void CodeGroups_CountTowardsTheRowCap()
     {
