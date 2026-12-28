@@ -292,6 +292,7 @@ On 27 December 2026 the owner compared one CodeRabbit review with EIP's comment 
 
 ### 29. Impact on callers and operators (M)
 
+- **Delivered:** one line under the security surface block says "Callers and operators: no change needed" or names the changes with a count each, from changed public signatures, inputs and outputs of `action.yml` and of reusable workflows, policy and schema keys, environment variable names, configuration and deployment files and database migrations, and ends with "AI reading: not checked"; `run-summary.json` 1.17 has it as `SecuritySurface.CallerImpact`. The AI review does not add a sentence to it. See [Callers and operators](wiki/Policy-cookbook.md#callers-and-operators).
 - **What it is.** One plain line under the security surface rating that says whether people who use or run the code need to change anything, for example "Callers and operators: no change needed" or "Callers and operators: 2 changes (a new required input of the action; a renamed policy key)". It looks for changed public signatures, inputs and outputs of `action.yml` and of reusable workflows, policy schema keys, environment variable names, configuration files, deployment files and database migrations.
 - **Who has it.** CodeRabbit's security architecture review ends with whether callers and operators need to change how they use or deploy the code [R7, R8].
 - **How it fits.** Deterministic, from signals EIP already reads (the interface change count of PR risk, the changed file list and the diff), with a fixed sentence per signal and no file content in the text. An AI reading, behind the AI switch, may add one sentence; with AI off the line says "AI reading: not checked".
@@ -326,7 +327,6 @@ On 27 December 2026 the owner compared one CodeRabbit review with EIP's comment 
 
 ### 34. Walkthrough grouped by the code under change (S)
 
-- **Delivered:** a changed source file and the changed tests that carry its name share one walkthrough row with the changed documents that name it, such as "`SarifIngest.cs` and its 2 test files"; see [Walkthrough](wiki/Policy-cookbook.md#walkthrough).
 - **What it is.** Walkthrough rows that keep a source file with its tests and the documents that name it, such as "`SarifIngest.cs` and its 2 test files", instead of one row for the whole `review-host/src` folder and another for documentation.
 - **Who has it.** CodeRabbit's walkthrough groups the files by layer, each with its source, tests and documents and a summary of what changed [R8].
 - **How it fits.** Deterministic: a test file joins the source file whose name it carries (`SarifIngest*Tests.cs` with `SarifIngest.cs`), and a changed document joins it when it names that file; anything else stays in today's folder rows. The prose per area (feature 17, on `master`) then describes each group.

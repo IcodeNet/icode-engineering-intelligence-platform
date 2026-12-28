@@ -5,7 +5,7 @@ EIP's runs and reports write JSON artefacts that dashboards, follow-on workflows
 | Artefact | What it is | Schema file | Schema version |
 |----------|------------|-------------|----------------|
 | `findings.json` | Run metadata and every finding of the run, suppressed ones included | [`schemas/findings.schema.json`](../schemas/findings.schema.json) | 1.8 |
-| `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy, analysis limits, run cost, review effort, pre-merge checks, merge risk, template drift, overrides, security surface | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.16 |
+| `run-summary.json` | Digest of one run: gate result, counts, PR risk, trend aggregates, AI audit, baseline comparison, organisation policy, analysis limits, run cost, review effort, pre-merge checks, merge risk, template drift, overrides, security surface with the callers and operators line | [`schemas/run-summary.schema.json`](../schemas/run-summary.schema.json) | 1.17 |
 | `routing.json` | Reviewers suggested from CODEOWNERS; written on every run, with an empty `suggestedReviewers` when CODEOWNERS yields no match | [`schemas/routing.schema.json`](../schemas/routing.schema.json) | 1.8 |
 | `baseline.json` | The v2 fingerprints of the active findings, published from the default branch and read as `EIP_BASELINE_PATH` | [`schemas/baseline.schema.json`](../schemas/baseline.schema.json) | 1.0 |
 | `dashboard-record.json` | One compact record of the run for a dashboard: counts, gate, risk, AI usage and, unless `dashboard.details` is false, one entry per finding ([Dashboard record](dashboard-record.md)) | [`schemas/dashboard-record.schema.json`](../schemas/dashboard-record.schema.json) | 1.2 |
@@ -145,7 +145,7 @@ The fix effort in the table then gives way to two rules, in this order:
 1. A finding with a deterministic patch (`fix` in `findings.json`, such as a custom rule with a `replacement`) is a `Quick win`, whatever the table says.
 2. A function over its per-function limits (`PrRisk-FunctionComplexity`) is a `Larger change` when its worst metric is more than 1.5 times its limit, and `Moderate` otherwise. At half as much again as the limit, one extracted helper can no longer bring the function under it, so the fix is a redesign of the function rather than one step. The worst metric is the one with the highest value divided by its limit, among cyclomatic complexity, cognitive complexity, conditionals, branches and nesting depth. With the default limit of 15, a cyclomatic complexity of 22 is `Moderate` and 23 is a `Larger change`; with the nesting limit of 5, a depth of 7 is `Moderate` and 8 is a `Larger change`.
 
-A test (`FindingTaxonomyTests.EveryRuleInTheSource_HasATableEntry`) reads the Review Host source and fails when a rule has no entry. It reads every `Rule =` assignment and the rule argument of every call to `PrHygieneSkill.Make` (the helper that takes the rule as a parameter), resolving a string literal or a string constant, every constant whose name holds `Rule`, and every literal `PrRisk-` and `DependencyReview-` finding id. A string constant is a bare name declared in the same file or `TypeName.Const`, where `TypeName` is the type that declares it; a member of an instance, such as `x.Rule`, is never read as a constant. It also fails on a `Rule =` value it cannot resolve and on an interpolated `PrRisk-` or `DependencyReview-` id, except for a short list of expressions, each allowed only in its own file: the `rule` parameter inside `PrHygieneSkill.Make`, whose callers are checked instead, and expressions where the rule comes from the policy, a scanner or the AI model, so a new rule cannot ship without a category.
+A test (`FindingTaxonomyTests.EveryRuleInTheSource_HasATableEntry`) reads the Review Host source and fails when a rule has no entry. It reads every `Rule =` assignment, resolving a string literal or a string constant, every constant whose name holds `Rule`, and every literal `PrRisk-` and `DependencyReview-` finding id. It also fails on a `Rule =` value it cannot resolve and on an interpolated `PrRisk-` or `DependencyReview-` id, except for a short list of expressions where the rule comes from the policy, a scanner or the AI model, so a new rule cannot ship without a category.
 
 A reader of 1.7 or earlier does not see `standardCategory` or `fixEffort`.
 
@@ -355,6 +355,7 @@ A `risk-tier-*` reason names where the tier comes from: the risk score from 0 to
 |----------|---------|
 | `Level` | `High` (a High signal, or three or more signals of any level), `Medium` (one or two signals, none High) or `Low` (no signal). |
 | `Signals` | Every signal that fired, High signals first and then in the order of the table below. Each has a `Code`, the `Level` it gives on its own (`High` or `Medium`), a `Count` of the files, lines or findings it counts, and a `Text`, a fixed sentence with that count that never holds a file name, pull request text or a finding message. An empty array means `Low`. |
+| `CallerImpact` | Whether callers and operators need to change anything (since 1.17); see [Callers and operators](#callers-and-operators). |
 
 | Code | Level | What it counts | Text, for example |
 |------|-------|----------------|-------------------|
@@ -364,6 +365,31 @@ A `risk-tier-*` reason names where the tier comes from: the risk score from 0 to
 | `new-dependency` | Medium | Dependency manifests and lockfiles with added lines, together with the lockfiles that the dependency review (when it ran) lists added packages for, once per file | 1 dependency manifest or lockfile has added lines or added packages, so the change may add a dependency. |
 | `ownership-or-policy` | High | Changed CODEOWNERS files, the repository policy file and files under `.github/eip/` | 1 CODEOWNERS or policy file changes, so who reviews or what EIP checks may change. |
 | `unpinned-actions` | Medium | Active `ActionPinning-Unpinned` findings of the [action pinning check](wiki/Policy-cookbook.md#action-pinning) | 1 action reference is not pinned to a full commit SHA. |
+
+### Callers and operators
+
+`SecuritySurface.CallerImpact` (since 1.17) says whether the people who call or run the code need to change anything: the [callers and operators](wiki/Policy-cookbook.md#callers-and-operators) line under the security surface block of `report.md`. It is never `null` when `SecuritySurface` is set. It never moves the rating and never affects the gate. A reader of 1.16 or earlier finds no `CallerImpact` and treats it as absent.
+
+| Property | Meaning |
+|----------|---------|
+| `Changes` | Every kind of change that was found, in the order of the table below. Each has a `Code`, a `Count` (at least 1) of the signatures, inputs, keys, names or files it counts, and a `Text`, a fixed phrase with that count that never holds a file name, key, variable name or line of the change. An empty array means "no change needed". |
+| `Total` | The sum of the counts, as the line shows it ("2 changes"); `0` means no change needed. |
+| `AiReading` | "AI reading: not checked (AI review is off)." or, with AI review on, "AI reading: not checked (the AI review does not read the impact on callers and operators)." |
+
+| Code | What it counts | Text, for example |
+|------|----------------|-------------------|
+| `public-signature` | Added lines that change a public interface or signature, the interface change count of PR risk | 1 changed public interface or signature |
+| `action-required-input` | New inputs of an action or reusable workflow (its secrets included) with `required: true` | 1 new required input of an action or reusable workflow |
+| `action-input-becomes-required` | Inputs that were there and get `required: true` | 1 input of an action or reusable workflow that becomes required |
+| `action-removed-input-or-output` | Input, output and secret names that are removed and not added back | 1 removed or renamed input or output of an action or reusable workflow |
+| `policy-key` | Keys of a policy file and properties of a JSON Schema file that are removed and not added back, keys under a removed key counted with it | 1 removed or renamed key of a policy file or schema |
+| `new-environment-variable` | Environment variable names that the changed code starts to read, and keys added to an example environment file | 1 environment variable that the changed code starts to read |
+| `removed-environment-variable` | Environment variable names that the changed code stops reading, and keys removed from an example environment file | 1 environment variable that the changed code stops reading |
+| `configuration` | Changed configuration files | 1 changed configuration file |
+| `deployment` | Changed deployment files | 1 changed deployment file |
+| `database-migration` | Changed database migrations | 1 database migration |
+
+A reader treats a code it does not know as unknown, so a later minor version can add codes.
 ## Template drift
 
 `run-summary.json` has a `Templates` object (since 1.11) on every run: the result of the [template drift check](wiki/Policy-cookbook.md#template-drift), which compares the files that the `templates` policy section manages (the pull request template and the issue forms) with the policy, as they are at the base commit. Without a `templates` section it is `{ "Status": "NotUsed", "Files": [] }`. It never affects the gate. `dashboard-record.json` carries the same values in lower camel case as `templates` (since 1.2). A reader of version 1.10 or earlier finds no `Templates` and treats it as absent.

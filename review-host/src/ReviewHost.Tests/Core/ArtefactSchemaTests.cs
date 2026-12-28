@@ -124,7 +124,12 @@ public class ArtefactSchemaTests : IDisposable
         [
             new SecuritySurfaceSignal(SecuritySurfaceCodes.OwnershipOrPolicy, "High", 1, "1 CODEOWNERS or policy file changes, so who reviews or what EIP checks may change."),
             new SecuritySurfaceSignal(SecuritySurfaceCodes.SensitivePaths, "Medium", 2, "2 changed files have a path about auth, crypto, secrets or permissions.")
-        ]
+        ],
+        CallerImpact = new CallerImpactSummary
+        {
+            Changes = [new CallerImpactChange(CallerImpactCodes.RequiredInput, 1, "1 new required input of an action or reusable workflow")],
+            AiReading = CallerImpactMarkdown.AiOff
+        }
     };
 
     private static TemplatesDriftSummary RichTemplates() => new()
@@ -447,8 +452,15 @@ public class ArtefactSchemaTests : IDisposable
         using var rich = ReadJson(Path.Combine(Sample("rich"), "run-summary.json"));
         using var minimal = ReadJson(Path.Combine(Sample("minimal"), "run-summary.json"));
         var surface = rich.RootElement.GetProperty("SecuritySurface");
-        Assert.Equal(new[] { "Level", "Signals" }, surface.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal(new[] { "Level", "Signals", "CallerImpact" }, surface.EnumerateObject().Select(p => p.Name).ToArray());
         Assert.Equal("High", surface.GetProperty("Level").GetString());
+        // Since 1.17: whether callers and operators need to change anything.
+        var impact = surface.GetProperty("CallerImpact");
+        Assert.Equal(new[] { "Changes", "Total", "AiReading" }, impact.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal(1, impact.GetProperty("Total").GetInt32());
+        Assert.Equal(new[] { "Code", "Count", "Text" }, impact.GetProperty("Changes")[0].EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal("action-required-input", impact.GetProperty("Changes")[0].GetProperty("Code").GetString());
+        Assert.Equal(CallerImpactMarkdown.AiOff, impact.GetProperty("AiReading").GetString());
         Assert.Equal(new[] { "Code", "Level", "Count", "Text" }, surface.GetProperty("Signals")[0].EnumerateObject().Select(p => p.Name).ToArray());
         Assert.Equal("ownership-or-policy", surface.GetProperty("Signals")[0].GetProperty("Code").GetString());
         Assert.Equal(JsonValueKind.Null, minimal.RootElement.GetProperty("SecuritySurface").ValueKind);

@@ -1,10 +1,9 @@
 <!-- eip-walkthrough:start -->
 ### Walkthrough
 
-The change touches 6 areas.
+The change touches 5 areas.
 
-- `src/orders/checkout.ts` and its test file: 2 files change, with 60 lines added and 30 removed. They are 1 source file and 1 test file. The largest change is in `src/orders/checkout.ts` (+40 / −25).
-- `src/orders`: 1 file changes, with 60 lines added and none removed. It is a source file. It adds `pricing.ts`. No test file changes in this area.
+- `src/orders`: 3 files change, with 120 lines added and 30 removed. They are 2 source files and 1 test file. It adds `pricing.ts`. The largest change is in `checkout.ts` (+40 / −25).
 - `src/legacy`: it deletes `oldExport.ts`, 30 lines in all.
 - `src/billing`: 1 file changes, with 12 lines added and 3 removed. It is a source file. No test file changes in this area.
 - `.github/workflows`: 1 file changes, with 4 lines added and 1 removed. It is a config file.
@@ -12,8 +11,7 @@ The change touches 6 areas.
 
 | Area | Files | Lines | What changed |
 | --- | --- | --- | --- |
-| `src/orders/checkout.ts` and its test file | 2 | +60 / −30 | 1 source, 1 test; largest `src/orders/checkout.ts` (+40 / −25) |
-| `src/orders` | 1 | +60 / −0 | 1 source; adds `pricing.ts` |
+| `src/orders` | 3 | +120 / −30 | 2 source, 1 test; adds `pricing.ts`; largest `checkout.ts` (+40 / −25) |
 | `src/legacy` | 0 | +0 / −0 | deletes `oldExport.ts` (−30) |
 | `src/billing` | 1 | +12 / −3 | 1 source |
 | `.github/workflows` | 1 | +4 / −1 | 1 config |

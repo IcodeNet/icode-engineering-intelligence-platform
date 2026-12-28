@@ -65,10 +65,10 @@ internal static class AstMetricsCache
     public static int TestFunctionsLeftOut => Metrics.Count(f => ReviewEffortEstimator.IsTest(f.File));
 
     /// <summary>
-    /// The words of a dimension summary that say the total leaves the tests out: <c>3 test function(s) left out</c> when the change touches functions in test
-    /// files, or <c>no test functions changed</c> when it touches none.
+    /// The words of a dimension summary that say the total leaves the tests out: <c>tests left out</c>, or
+    /// <c>3 test function(s) left out</c> when the change touches functions in test files.
     /// </summary>
-    public static string TestsLeftOutNote => TestFunctionsLeftOut is var n && n > 0 ? $"{n} test function(s) left out" : "no test functions changed";
+    public static string TestsLeftOutNote => TestFunctionsLeftOut is var n && n > 0 ? $"{n} test function(s) left out" : "tests left out";
 
     /// <summary>Total cyclomatic complexity across the touched functions in source files (tests left out).</summary>
     public static int TotalCyclomaticComplexity => SourceMetrics.Sum(f => f.CyclomaticComplexity);

@@ -19,12 +19,16 @@ namespace ReviewHost.Skills;
 /// <param name="Findings">Every finding of the run, suppressed ones included.</param>
 /// <param name="DependencyReviewRan">True when the dependency review check ran and finished; its findings then decide the new dependency signal.</param>
 /// <param name="RepositoryPolicyPath">The repository-relative path of the repository policy file, or null when there is none inside the checkout.</param>
+/// <param name="AiOn">True when AI review is on, for the AI reading of the callers and operators line.</param>
+/// <param name="RepoRoot">The checkout, or null, for the callers and operators line (<see cref="CallerImpactInput.RepoRoot"/>).</param>
 public sealed record SecuritySurfaceInput(
     IReadOnlyList<string> ChangedFiles,
     string? UnifiedDiff,
     IReadOnlyList<Finding> Findings,
     bool DependencyReviewRan,
-    string? RepositoryPolicyPath = null);
+    string? RepositoryPolicyPath = null,
+    bool AiOn = false,
+    string? RepoRoot = null);
 
 /// <summary>
 /// Works out the security surface of a change from fixed path and line rules and from the findings EIP already computes. Each signal gives a level on its own:
@@ -39,7 +43,8 @@ public sealed record SecuritySurfaceInput(
 /// <item><b>ownership-or-policy (High):</b> a changed CODEOWNERS file, the repository policy file, or any file under <c>.github/eip/</c>.</item>
 /// <item><b>unpinned-actions (Medium):</b> active unpinned action findings of the action pinning check.</item>
 /// </list>
-/// The rating is High when a signal is High or three or more signals fire, Medium when one or two fire, and Low when none does.
+/// The rating is High when a signal is High or three or more signals fire, Medium when one or two fire, and Low when none does. Under it the
+/// callers and operators line (<see cref="CallerImpactBuilder"/>) says whether people who call or run the code need to change anything; it never moves the rating.
 /// </summary>
 public static class SecuritySurfaceBuilder
 {
@@ -123,7 +128,8 @@ public static class SecuritySurfaceBuilder
         return new SecuritySurfaceSummary
         {
             Level = Rate(signals).ToString(),
-            Signals = signals.OrderByDescending(s => s.Level == nameof(SecuritySurfaceLevel.High)).ToList()
+            Signals = signals.OrderByDescending(s => s.Level == nameof(SecuritySurfaceLevel.High)).ToList(),
+            CallerImpact = CallerImpactBuilder.Build(new CallerImpactInput(input.ChangedFiles, input.UnifiedDiff, input.AiOn, input.RepoRoot, input.RepositoryPolicyPath))
         };
     }
 
