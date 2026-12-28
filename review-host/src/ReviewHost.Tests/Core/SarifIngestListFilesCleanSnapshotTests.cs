@@ -64,7 +64,7 @@ public sealed class SarifIngestListFilesCleanSnapshotTests : IDisposable
     private (List<string> Files, List<string> Notes, bool Truncated) List() => List(_dir);
 
     private static string CapNote =>
-        $"Ingest: the ingest directory holds more than {IngestLimits.MaxEntriesListed} entries; only the first {IngestLimits.MaxEntriesListed} were listed";
+        $"Ingest: the ingest directory holds more than {IngestLimits.MaxEntriesListed} entries; {IngestLimits.MaxEntriesListed} were listed (folders included), chosen by the order the file system returned them in and then by name, so not necessarily the first {IngestLimits.MaxEntriesListed} by name";
 
     // ---- ListFiles ----
 
@@ -141,7 +141,7 @@ public sealed class SarifIngestListFilesCleanSnapshotTests : IDisposable
     public void ExactlyOneEntryOverMaxEntriesListed_InOneDirectory_ListsTheFirstByName_AddsTheNote_AndIsTruncated()
     {
         // With exactly MaxEntriesListed + 1 entries every entry is read, so the first MaxEntriesListed by name are listed. With more, the
-        // listing keeps whichever MaxEntriesListed + 1 entries the file system returns first, not the first by name.
+        // listing reads whichever MaxEntriesListed + 1 entries the file system returns first and keeps the first MaxEntriesListed of those by name, which need not be the first by name of all the entries.
         for (var i = 0; i < IngestLimits.MaxEntriesListed + 1; i++)
             Touch($"x{i:D4}.txt");
         var (files, notes, truncated) = List();
