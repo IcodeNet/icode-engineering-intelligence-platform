@@ -138,14 +138,64 @@ public sealed class SarifIngestListFilesCleanSnapshotTests : IDisposable
     }
 
     [Fact]
-    public void OneEntryOverMaxEntriesListed_InOneDirectory_ListsTheFirstByName_AddsTheNote_AndIsTruncated()
+    public void ExactlyOneEntryOverMaxEntriesListed_InOneDirectory_ListsTheFirstByName_AddsTheNote_AndIsTruncated()
     {
+        // With exactly MaxEntriesListed + 1 entries every entry is read, so the first MaxEntriesListed by name are listed. With more, the
+        // listing keeps whichever MaxEntriesListed + 1 entries the file system returns first, not the first by name.
         for (var i = 0; i < IngestLimits.MaxEntriesListed + 1; i++)
             Touch($"x{i:D4}.txt");
         var (files, notes, truncated) = List();
         Assert.Equal(Enumerable.Range(0, IngestLimits.MaxEntriesListed).Select(i => $"x{i:D4}.txt"), files);
         Assert.Equal(new[] { CapNote }, notes);
         Assert.True(truncated);
+    }
+
+    /// <summary>Calls <c>ListFiles</c> on the test directory with a <see cref="SarifIngest.ListingProbe"/> set, and returns the listing and the probe.</summary>
+    private ((List<string> Files, List<string> Notes, bool Truncated) Listing, SarifIngest.ListingProbe Probe) ListWithProbe()
+    {
+        var probe = new SarifIngest.ListingProbe();
+        SarifIngest.ListingProbe.Current.Value = probe;
+        try
+        {
+            return (List(), probe);
+        }
+        finally
+        {
+            SarifIngest.ListingProbe.Current.Value = null;
+        }
+    }
+
+    [Fact]
+    public void AfterTheEntryCap_NoMoreFoldersAreOpened()
+    {
+        // 'a' sorts before the files, so it is queued first. With MaxEntriesListed - 2 files the whole tree fits and both folders are opened.
+        Touch("a/inside.txt");
+        for (var i = 0; i < IngestLimits.MaxEntriesListed - 2; i++)
+            Touch($"x{i:D4}.txt");
+        var (listing, probe) = ListWithProbe();
+        Assert.False(listing.Truncated);
+        Assert.Equal(2, probe.EntriesReadPerFolder.Count);
+
+        // Two more files put the top folder over the cap, so the walk stops there and 'a', still queued, is never opened.
+        Touch($"x{IngestLimits.MaxEntriesListed - 2:D4}.txt");
+        Touch($"x{IngestLimits.MaxEntriesListed - 1:D4}.txt");
+        (listing, probe) = ListWithProbe();
+        Assert.True(listing.Truncated);
+        Assert.Equal(new[] { CapNote }, listing.Notes);
+        Assert.Equal(new[] { IngestLimits.MaxEntriesListed + 1 }, probe.EntriesReadPerFolder);
+    }
+
+    [Fact]
+    public void NoMoreThanMaxEntriesListedPlusOneEntries_AreReadFromAnyOneFolder()
+    {
+        // One entry over what a folder is read for: reading it, or sorting before taking, would read MaxEntriesListed + 2.
+        for (var i = 0; i < IngestLimits.MaxEntriesListed + 2; i++)
+            Touch($"big/x{i:D4}.txt");
+        var (listing, probe) = ListWithProbe();
+        Assert.True(listing.Truncated);
+        // 'big' itself is the first entry counted, so MaxEntriesListed - 1 of its files are listed.
+        Assert.Equal(IngestLimits.MaxEntriesListed - 1, listing.Files.Count);
+        Assert.Equal(new[] { 1, IngestLimits.MaxEntriesListed + 1 }, probe.EntriesReadPerFolder);
     }
 
     [Fact]
