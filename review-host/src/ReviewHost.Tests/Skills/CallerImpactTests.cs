@@ -7,7 +7,7 @@ namespace ReviewHost.Tests.Skills;
 /// The callers and operators line under the security surface rating (<see cref="CallerImpactBuilder"/>, <see cref="CallerImpactMarkdown"/>): each kind of
 /// change, the changes that need nothing from callers (a private method, a new optional input, a new action, a value change), test and documentation files,
 /// the YAML section from the file at head or from the hunk header, policy keys in less common YAML shapes (a dot in a key, quoted values over several
-/// lines, flow mappings, an anchor, a later hunk), the read cap, the AI reading and the line in the report.
+/// lines, flow mappings, an anchor or a tag, a later hunk), the read cap, the AI reading and the line in the report.
 /// </summary>
 public class CallerImpactTests : IDisposable
 {
@@ -254,6 +254,19 @@ public class CallerImpactTests : IDisposable
     }
 
     [Fact]
+    public void QuoteInsideAnAnchoredOrTaggedBlockScalar_OpensNoQuotedValue()
+    {
+        // An anchor (&m) or a tag (!!str) before | or > still opens a block scalar, so the quotes in its text open and close nothing.
+        WriteHead("config/acme-policy.yml", "msg: &m |\n  Example: \"unterminated\ngate:\n  level: 1\nmsg2: |\n  closes\"\nz: 1\n");
+        var anchored = Diff("config/acme-policy.yml", 3, "gate:", "  level: 1", "-  legacy: true");
+        Assert.Equal(1, Count(Build(anchored, repoRoot: _dir), CallerImpactCodes.PolicyKey));
+
+        WriteHead("config/acme-policy.yml", "a: !!str >\n  Example: \"unterminated\ngate:\n  level: 1\nmsg2: |\n  closes\"\nz: 1\n");
+        var tagged = Diff("config/acme-policy.yml", 3, "gate:", "  level: 1", "-  legacy: true");
+        Assert.Equal(1, Count(Build(tagged, repoRoot: _dir), CallerImpactCodes.PolicyKey));
+    }
+
+    [Fact]
     public void HunkBelowAQuoteThatNeverCloses_IsPlacedFromTheHunk()
     {
         // At head the quoted value of note never closes, so the file's structure cannot be read; the hunk is read on its own.
@@ -298,6 +311,15 @@ public class CallerImpactTests : IDisposable
         // An anchor (&settings) names the mapping so other places can reuse it; gate is still the parent of legacy.
         WriteHead("config/acme-policy.yml", "gate: &settings\n  level: high\nlegacy: true\n");
         var diff = Diff("config/acme-policy.yml", 1, "gate: &settings", "  level: high", "-  legacy: true", "legacy: true");
+        Assert.Equal(1, Count(Build(diff, repoRoot: _dir), CallerImpactCodes.PolicyKey));
+    }
+
+    [Fact]
+    public void MappingWithOnlyATag_IsTheParentOfItsKeys()
+    {
+        // A tag (!!map) names the type of the value; g is still the parent of legacy.
+        WriteHead("config/acme-policy.yml", "g: !!map\n  level: high\nlegacy: true\n");
+        var diff = Diff("config/acme-policy.yml", 1, "g: !!map", "  level: high", "-  legacy: true", "legacy: true");
         Assert.Equal(1, Count(Build(diff, repoRoot: _dir), CallerImpactCodes.PolicyKey));
     }
 

@@ -83,7 +83,7 @@ internal sealed class YamlKeyTracker
     // An anchor alone: the name of a mapping that opens on the next lines.
     private static readonly Regex AnchorOnly = new(@"^&[^\s]+$", RegexOptions.CultureInvariant, MatchTimeout);
 
-    // The mappings above the line, with Block true for a block scalar, whose lines are text in which a quote opens nothing.
+    // The mappings above the line, with Block true for a block scalar (also after an anchor or a tag), whose lines are text in which a quote opens nothing.
     private readonly List<(int Indent, string Key, bool Block)> _stack = [];
     private char _quote;
     private string[] _itemKeys = [];
@@ -128,8 +128,10 @@ internal sealed class YamlKeyTracker
         var value = Value(raw);
         if (Match(AnchorOnly, value) != null)
             value = "";
-        if (value.Length == 0 || value[0] is '|' or '>')
-            _stack.Add((match.Groups["lead"].Length, key, value.Length > 0));
+        // The value after its anchors and tags: an empty one opens a mapping, and one that starts with | or > a block scalar.
+        var body = value[Math.Min(value.Length, Match(Properties, value + " ")?.Length ?? 0)..];
+        if (body.Length == 0 || body[0] is '|' or '>')
+            _stack.Add((match.Groups["lead"].Length, key, body.Length > 0));
         return new YamlKeyLine(parents, key, value);
     }
 
