@@ -371,7 +371,7 @@ public class PrCheckModeTests : IDisposable
         ArtifactWriter.Write(dir, new[] { ErrorMode(), ErrorMode() with { Id = PrHygieneSkill.TitlePatternId, BlocksAtAnySeverity = false } });
 
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, "findings.json")));
-        Assert.Equal("1.7", doc.RootElement.GetProperty("schemaVersion").GetString());
+        Assert.Equal("1.8", doc.RootElement.GetProperty("schemaVersion").GetString());
         var findings = doc.RootElement.GetProperty("findings");
         Assert.True(findings[0].GetProperty("blocksAtAnySeverity").GetBoolean());
         Assert.False(findings[1].TryGetProperty("blocksAtAnySeverity", out _));
