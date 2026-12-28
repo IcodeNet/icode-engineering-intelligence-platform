@@ -489,13 +489,20 @@ public static partial class SarifIngest
         ReturnSpecialDirectories = false
     };
 
-    /// <summary>The first <see cref="IngestLimits.MaxEntriesListed"/> + 1 entries of <paramref name="current"/>, sorted by name (ordinal); null when the directory cannot be read.</summary>
+    /// <summary>
+    /// The first <see cref="IngestLimits.MaxEntriesListed"/> + 1 entries that the file system returns for <paramref name="current"/>, then
+    /// sorted by name (ordinal); null when the directory cannot be read. The entries are taken before they are sorted, so a huge directory is
+    /// never read in full; when it holds more entries than that, which ones are kept depends on the file system's order, not on their names.
+    /// </summary>
     private static List<FileSystemInfo>? EntriesOf(string current, EnumerationOptions options)
     {
         try
         {
-            return new DirectoryInfo(current)
-                .EnumerateFileSystemInfos("*", options)
+            IEnumerable<FileSystemInfo> found = new DirectoryInfo(current).EnumerateFileSystemInfos("*", options);
+            var probe = ListingProbe.Current.Value;
+            if (probe != null)
+                found = probe.Count(found);
+            return found
                 .Take(IngestLimits.MaxEntriesListed + 1)
                 .OrderBy(e => e.Name, StringComparer.Ordinal)
                 .ToList();
@@ -503,6 +510,31 @@ public static partial class SarifIngest
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Test-only: records how much of the file system one <see cref="ListFiles"/> walk reads. A test sets <see cref="Current"/> before the walk;
+    /// when it is not set (always, outside tests) <see cref="EntriesOf"/> reads exactly as it would without it.
+    /// </summary>
+    internal sealed class ListingProbe
+    {
+        /// <summary>The probe of the current call flow, so tests that run at the same time do not share one.</summary>
+        internal static readonly AsyncLocal<ListingProbe?> Current = new();
+
+        /// <summary>The entries read from each folder that was opened, in the order the folders were opened.</summary>
+        internal List<int> EntriesReadPerFolder { get; } = new();
+
+        /// <summary>Passes <paramref name="entries"/> through and counts each entry the walk takes from the file system.</summary>
+        internal IEnumerable<FileSystemInfo> Count(IEnumerable<FileSystemInfo> entries)
+        {
+            var folder = EntriesReadPerFolder.Count;
+            EntriesReadPerFolder.Add(0);
+            foreach (var entry in entries)
+            {
+                EntriesReadPerFolder[folder]++;
+                yield return entry;
+            }
         }
     }
 
