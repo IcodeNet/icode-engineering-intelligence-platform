@@ -61,7 +61,7 @@ public static class FingerprintHelper
     /// Populate <see cref="Finding.FingerprintV2"/> on every finding (the list order is kept).
     /// Algorithm: SHA256("v2:" + rule + ":" + normalisedFile + ":" + SHA256(normalisedMatchedText) + ":" + occurrenceIndex),
     /// truncated to 32 hex chars. It has no line number, so a finding keeps its fingerprint when lines shift.
-    /// The matched text is the finding message with numbers, hashes and GUIDs replaced and whitespace collapsed
+    /// The matched text is the finding message with the position of an unnamed function, numbers, hashes and GUIDs replaced and whitespace collapsed
     /// (never a source snippet, so a secret value cannot enter the input), and it is hashed before it is combined.
     /// The occurrence index is the zero-based position of the finding among findings with the same rule, file and
     /// normalised text, ordered by line (findings without a line first) and then by their order in the list, so identical
@@ -93,10 +93,25 @@ public static class FingerprintHelper
         return result;
     }
 
-    /// <summary>Normalised matched text for v2: variable parts replaced, whitespace collapsed, at most 200 characters.</summary>
+    /// <summary>
+    /// The position in the name of a function with no name of its own, <c>&lt;anonymous&gt;@L12:C17</c> (line 12, column 17), which the
+    /// number pattern leaves alone because a letter comes right before each number. Only the v2 text replaces it.
+    /// </summary>
+    private static readonly Regex AnonymousPositionPattern = new(@"<anonymous>@L\d+:C\d+", RegexOptions.Compiled);
+
+    /// <summary>What <see cref="AnonymousPositionPattern"/> is replaced with.</summary>
+    public const string AnonymousPositionToken = "<anonymous>@L_:C_";
+
+    /// <summary>
+    /// Normalised matched text for v2: the position of an unnamed function (<c>&lt;anonymous&gt;@L12:C17</c> becomes
+    /// <see cref="AnonymousPositionToken"/>), numbers, hashes and GUIDs replaced, whitespace collapsed, at most 200 characters.
+    /// So the fingerprint of a finding on an unnamed callback stays the same when the callback moves; the occurrence index keeps two such
+    /// findings in one file apart.
+    /// </summary>
     public static string NormaliseText(string? message)
     {
-        var text = Regex.Replace(StabilizeMessage(message ?? "", 400), @"\s+", " ").Trim();
+        var positionless = AnonymousPositionPattern.Replace(message ?? "", AnonymousPositionToken);
+        var text = Regex.Replace(StabilizeMessage(positionless, 400), @"\s+", " ").Trim();
         return text.Length > 200 ? text[..200] : text;
     }
 

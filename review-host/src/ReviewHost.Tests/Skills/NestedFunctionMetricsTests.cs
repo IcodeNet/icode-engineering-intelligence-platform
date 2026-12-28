@@ -1,3 +1,5 @@
+using ReviewHost.Contracts;
+using ReviewHost.Core;
 using ReviewHost.Skills.AstMetrics;
 
 namespace ReviewHost.Tests.Skills;
@@ -182,16 +184,72 @@ public class NestedFunctionMetricsTests : IDisposable
     }
 
     [Fact]
-    public void ACallbackAfterNonAsciiText_IsNamedByItsColumnInCharacters()
+    public void ACallbackAfterNonAsciiText_IsNamedByItsColumnInUtf16CodeUnits()
     {
-        // "é" is two bytes in UTF-8 but one character, as an editor counts it.
-        var results = Parse("src/greet.ts", "typescript", """
+        // The column counts UTF-16 code units, as .NET and VS Code do: "é" is two bytes in UTF-8 but one code unit, and an emoji outside the
+        // Basic Multilingual Plane, such as "😀", is two code units.
+        var accent = Parse("src/greet.ts", "typescript", """
             export function greet(xs: string[]): string[] {
               const s = "é"; return xs.map((x) => x + s);
             }
             """);
+        var emoji = Parse("src/greet.ts", "typescript", """
+            export function greet(xs: string[]): string[] {
+              const s = "😀"; return xs.map((x) => x + s);
+            }
+            """);
 
-        Assert.Equal(new[] { "greet", "<anonymous>@L2:C32" }, results.Select(f => f.FunctionName));
+        Assert.Equal(new[] { "greet", "<anonymous>@L2:C32" }, accent.Select(f => f.FunctionName));
+        Assert.Equal(new[] { "greet", "<anonymous>@L2:C33" }, emoji.Select(f => f.FunctionName));
+    }
+
+    /// <summary>The <c>PrRisk-FunctionComplexity</c> findings of <paramref name="code"/>, with their v2 fingerprints, as a run gives them.</summary>
+    private List<Finding> OverLimitFindings(string path, string language, string code)
+    {
+        var findings = AstFindingBuilder.BuildFunctionFindings(Parse(path, language, code), new PrRiskConfig(), _ => true);
+        return FingerprintHelper.PopulateFingerprintsV2(findings).ToList();
+    }
+
+    private static string Conditions(string name) =>
+        string.Join(" && ", Enumerable.Range(1, 16).Select(i => $"{name} > {i} || {name} < -{i}"));
+
+    [Fact]
+    public void AnUnnamedCallbackMovedDownOneLine_KeepsItsFingerprintV2()
+    {
+        // A dismissal is matched by the v2 fingerprint, which has no line number; the position in "<anonymous>@L<line>:C<column>" must not
+        // bring one back, or moving the callback would undo the dismissal.
+        var before = OverLimitFindings("src/filter.ts", "typescript", $$"""
+            export function filter(xs: number[]): number[] {
+              return xs.filter((x) => {{Conditions("x")}});
+            }
+            """);
+        var after = OverLimitFindings("src/filter.ts", "typescript", $$"""
+            export function filter(xs: number[]): number[] {
+              const ys = xs;
+                return ys.filter((x) => {{Conditions("x")}});
+            }
+            """);
+
+        var moved = (Assert.Single(before), Assert.Single(after));
+        Assert.Contains("`<anonymous>@L2:C20`", moved.Item1.Message);
+        Assert.Contains("`<anonymous>@L3:C22`", moved.Item2.Message);
+        Assert.Equal(moved.Item1.FingerprintV2, moved.Item2.FingerprintV2);
+    }
+
+    [Fact]
+    public void TwoUnnamedCallbacksOnOneLine_KeepDistinctFingerprintV2Values()
+    {
+        // The normalised text of the two findings is the same, so the occurrence index (their order by line, then by list order) keeps them apart.
+        var findings = OverLimitFindings("src/pick.ts", "typescript", $$"""
+            export function pick(xs: number[]): number[] {
+              return xs.map((x) => ({{Conditions("x")}}) ? x : 0).filter((y) => {{Conditions("y")}});
+            }
+            """);
+
+        Assert.Equal(2, findings.Count);
+        Assert.NotEqual(findings[0].Message, findings[1].Message);
+        Assert.Equal(FingerprintHelper.NormaliseText(findings[0].Message), FingerprintHelper.NormaliseText(findings[1].Message));
+        Assert.NotEqual(findings[0].FingerprintV2, findings[1].FingerprintV2);
     }
 
     [Fact]

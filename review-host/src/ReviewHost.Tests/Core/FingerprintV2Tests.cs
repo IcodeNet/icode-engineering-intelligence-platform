@@ -36,6 +36,15 @@ public class FingerprintV2Tests
     }
 
     [Fact]
+    public void NormaliseText_ReplacesThePositionOfAnUnnamedFunction_AndNothingElseThatLooksLikeIt()
+    {
+        Assert.Equal("Function `<anonymous>@L_:C_` is over its per-function limits: cyclomatic complexity X (limit X).",
+            FingerprintHelper.NormaliseText("Function `<anonymous>@L12:C17` is over its per-function limits: cyclomatic complexity 21 (limit 15)."));
+        // Without the <anonymous> prefix the text is not the name of an unnamed function, so it keeps its letters and numbers as before.
+        Assert.Equal("see user@L12:C17", FingerprintHelper.NormaliseText("see user@L12:C17"));
+    }
+
+    [Fact]
     public void V2_DiffersByRuleFileAndMessage()
     {
         var baseV2 = V2(Make());

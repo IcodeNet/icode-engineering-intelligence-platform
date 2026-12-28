@@ -182,8 +182,11 @@ internal sealed class ComplexityVisitor
     /// <summary>
     /// The function's name: its own name, or for a function with none (<see cref="LanguageMap.AnonymousFunctionNodeTypes"/>) the variable, property
     /// or key it is assigned to (the whole left-hand side of an assignment, such as <c>button.Click</c>), else <c>&lt;anonymous&gt;@L</c> with its
-    /// first line and <c>:C</c> with the column of its first character, counted from 1 in characters as an editor shows it, such as
-    /// <c>&lt;anonymous&gt;@L12:C17</c> for a callback. The column keeps two callbacks on one line apart, so their findings never share a fingerprint.
+    /// first line and <c>:C</c> with the column of its first character, such as <c>&lt;anonymous&gt;@L12:C17</c> for a callback. The column is
+    /// counted from 1 in UTF-16 code units (the 16-bit pieces .NET stores text in), the way .NET and VS Code count, so a character outside the
+    /// Basic Multilingual Plane, such as most emoji, counts as 2. The column keeps the messages of two callbacks on one line apart, so a reader can
+    /// tell them apart; the v2 fingerprint leaves the line and column out (<see cref="ReviewHost.Core.FingerprintHelper.NormaliseText"/>), so a
+    /// dismissal survives a moved callback, and its occurrence index keeps the two fingerprints apart.
     /// Any other node with no name, such as a C# operator, is named by its node type.
     /// </summary>
     private static string ResolveFunctionName(Node funcNode)
