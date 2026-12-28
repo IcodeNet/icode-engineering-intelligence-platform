@@ -190,7 +190,7 @@ public class DocstringCoverageTests : IDisposable
     }
 
     [Fact]
-    public void ANamedFunctionInsideAnAnonymousWrapper_IsCounted_AndTheComplexityTraversalIsUnchanged()
+    public void ANamedFunctionInsideAnAnonymousWrapper_IsCounted_AndTheComplexityTraversalIsItsOwn()
     {
         const string source = "(() => { function run() {} })();\n";
         var coverage = Measure(NewFile("src/boot.js", source), "src/boot.js");
@@ -199,9 +199,9 @@ public class DocstringCoverageTests : IDisposable
         Assert.Equal((1, 0), (coverage.Total, coverage.Documented));
         Assert.Equal("run", Assert.Single(coverage.Undocumented).Name);
 
-        // The complexity metrics still stop at the arrow function and count run inside it.
+        // The complexity traversal is its own: it gives the arrow function and run metrics each.
         using var service = new AstMetricsService();
-        Assert.Equal("(anonymous)", Assert.Single(service.ParseFile("src/boot.js", source, "javascript")).FunctionName);
+        Assert.Equal(new[] { "<anonymous>@L1", "run" }, service.ParseFile("src/boot.js", source, "javascript").Select(f => f.FunctionName));
     }
 
     [Fact]

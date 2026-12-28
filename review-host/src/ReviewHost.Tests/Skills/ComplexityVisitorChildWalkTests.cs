@@ -3,7 +3,7 @@ using ReviewHost.Skills.AstMetrics;
 namespace ReviewHost.Tests.Skills;
 
 /// <summary>
-/// Pins how <see cref="ComplexityVisitor"/> walks the children of a node: nested functions are skipped,
+/// Pins how <see cref="ComplexityVisitor"/> walks the children of a node: nested functions are skipped (they get metrics of their own),
 /// only the third named child of an <c>if_statement</c> is treated as its else branch, and each child knows its parent,
 /// so a chain of logical operators is counted once.
 /// </summary>
@@ -20,9 +20,9 @@ public class ComplexityVisitorChildWalkTests : IDisposable
     }
 
     [Fact]
-    public void ALocalFunction_IsNotCountedInTheEnclosingMethod()
+    public void ALocalFunction_IsNotCountedInTheEnclosingMethod_AndGetsItsOwnMetrics()
     {
-        var metrics = Single("""
+        var results = _service.ParseFile("src/Foo.cs", """
             public class Foo {
                 public int Outer() {
                     int Inner(int x) {
@@ -32,13 +32,15 @@ public class ComplexityVisitorChildWalkTests : IDisposable
                     return Inner(1);
                 }
             }
-            """);
+            """, "c_sharp");
 
-        Assert.Equal("Outer", metrics.FunctionName);
+        Assert.Equal(new[] { "Outer", "Inner" }, results.Select(f => f.FunctionName));
+        var metrics = results[0];
         Assert.Equal(1, metrics.CyclomaticComplexity);
         Assert.Equal(0, metrics.CognitiveComplexity);
         Assert.Equal(0, metrics.MaxNestingDepth);
         Assert.Equal(0, metrics.ConditionalCount);
+        Assert.Equal((2, 1, 1), (results[1].CyclomaticComplexity, results[1].CognitiveComplexity, results[1].ConditionalCount));
     }
 
     [Fact]

@@ -23,14 +23,15 @@ internal sealed class ComplexityVisitor
         return _results;
     }
 
+    /// <summary>
+    /// Adds the metrics of every function under <paramref name="node"/>, in source order, the enclosing function before the functions nested in it.
+    /// The walk goes on into a function's body, so a nested function (a local function, a lambda, an arrow function or callback, a nested <c>def</c>)
+    /// gets metrics of its own. Its decisions count there only: <see cref="WalkChildren"/> leaves it out of the enclosing function's counts.
+    /// </summary>
     private void WalkForFunctions(Node node)
     {
         if (LanguageMap.FunctionNodeTypes.Contains(node.Type))
-        {
-            var metrics = AnalyzeFunction(node);
-            _results.Add(metrics);
-            return;
-        }
+            _results.Add(AnalyzeFunction(node));
 
         foreach (var child in node.NamedChildren)
             WalkForFunctions(child);
@@ -109,7 +110,7 @@ internal sealed class ComplexityVisitor
     }
 
     /// <summary>
-    /// Walks the named children of <paramref name="node"/>, skipping nested functions, which get no metrics of their own (see issue 449).
+    /// Walks the named children of <paramref name="node"/>, skipping nested functions, which get metrics of their own (<see cref="WalkForFunctions"/>).
     /// Only the third named child of an <c>if_statement</c> counts as its else branch.
     /// </summary>
     private static void WalkChildren(
@@ -178,25 +179,31 @@ internal sealed class ComplexityVisitor
         if (named.Count >= 2) FlattenLogicalOperators(named[1], operators);
     }
 
+    /// <summary>
+    /// The function's name: its own name, or for a function with none (<see cref="LanguageMap.AnonymousFunctionNodeTypes"/>) the variable, property
+    /// or key it is assigned to, else <c>&lt;anonymous&gt;@L</c> and its first line, such as <c>&lt;anonymous&gt;@L12</c> for a callback.
+    /// Any other node with no name, such as a C# operator, is named by its node type.
+    /// </summary>
     private static string ResolveFunctionName(Node funcNode)
     {
         var nameField = TryGetField(funcNode, "name");
         if (nameField != null)
             return nameField.Text ?? nameField.Type;
 
-        if (funcNode.Type == "arrow_function" || funcNode.Type == "function_expression")
-        {
-            var parent = funcNode.Parent;
-            if (parent?.Type is "variable_declarator" or "assignment_expression" or "pair")
-            {
-                var lhs = TryGetField(parent, "name") ?? TryGetField(parent, "key") ?? TryGetField(parent, "left");
-                if (lhs != null)
-                    return lhs.Text ?? "(anonymous)";
-            }
-            return "(anonymous)";
-        }
+        if (!LanguageMap.AnonymousFunctionNodeTypes.Contains(funcNode.Type))
+            return funcNode.Type;
 
-        return funcNode.Type;
+        return AssignedName(funcNode) ?? $"<anonymous>@L{funcNode.StartPosition.Row + 1}";
+    }
+
+    /// <summary>The text of the variable, property or key that a function with no name of its own is assigned to, or null when it is not assigned.</summary>
+    private static string? AssignedName(Node funcNode)
+    {
+        var parent = funcNode.Parent;
+        if (parent?.Type is not ("variable_declarator" or "assignment_expression" or "assignment" or "pair" or "public_field_definition" or "field_definition"))
+            return null;
+        var holder = TryGetField(parent, "name") ?? TryGetField(parent, "key") ?? TryGetField(parent, "left") ?? TryGetField(parent, "property");
+        return string.IsNullOrEmpty(holder?.Text) ? null : holder.Text;
     }
 
     private static Node? TryGetField(Node node, string fieldName)
