@@ -2,7 +2,7 @@
 
 The iCode Engineering Intelligence Platform (EIP) reviews every pull request with deterministic rules, publishes the result through native GitHub surfaces and leaves evidence of every run. This page lists the properties that matter to an engineering organisation that has to answer for what ships, and shows how to check each one yourself.
 
-Every claim names the file or artefact that backs it. Planned work is labelled as planned.
+Every claim names the file or artefact that backs it, and describes what EIP does now. Work that is not built is listed in the [roadmap](roadmap.md).
 
 Adoption path: [wiki home](wiki/Home.md). Set-up: [Quickstart](quickstart.md).
 
@@ -114,7 +114,7 @@ The host contains no telemetry or usage-reporting code. The build downloads NuGe
 
 Suppressed findings stay in `findings.json` with `IsSuppressed`, `SuppressionReason` and `SuppressionSource` (`inline` or `policy`). The workflow keeps artefacts for 14 days; Azure Blob persistence keeps them longer.
 
-**Built, with the multi-repository view planned.** With a baseline file, each finding is `new` or `existing` and the run summary lists resolved findings, keyed by a line-independent fingerprint (`eip/v2`). Trends across runs are reported by the [trend report](wiki/Trend-report.md). The reusable workflow can publish the default-branch baseline and give it to pull request runs (`publish-baseline`, `use-baseline`), and the trend report records per-finding outcomes. Remaining lifecycle work is on the [roadmap](roadmap.md).
+**Built, for each repository.** With a baseline file, each finding is `new` or `existing` and the run summary lists resolved findings, keyed by a line-independent fingerprint (`eip/v2`). Trends across runs are reported by the [trend report](wiki/Trend-report.md). The reusable workflow can publish the default-branch baseline and give it to pull request runs (`publish-baseline`, `use-baseline`), and the trend report records per-finding outcomes. Findings are tracked within one repository; across repositories, the [fleet view](dashboard-aggregate.md#fleet-view) of the dashboard aggregate shows a gate trend per repository.
 
 **Verify it.** Read `FingerprintHelper.cs`, `ArtifactWriter.cs`, `RunSummaryWriter.cs` and `SuppressionEngine.cs`, then download the artefacts from any run.
 

@@ -68,9 +68,9 @@ Stages 3 and 4 are independent: a single team can reach stage 4 without stage 3.
 
 The policy is YAML. The base file is [review-host/policy/policy.yml](../../review-host/policy/policy.yml); your repository adds `.github/eip/policy.yml`. A section in your file replaces the whole base section unless an organisation policy is set, so every snippet in this wiki is a complete section. With an organisation policy the layers merge key by key; see [Organisation policy](Organisation-policy.md). See [Policy cookbook](Policy-cookbook.md#how-the-overlay-works).
 
-## Capabilities that are planned
+## Capabilities that are not built
 
-Planned work is listed in the [roadmap](../roadmap.md), and pages mark it as planned wherever it matters. The leadership dashboard across repositories is delivered: see [Dashboard aggregate](../dashboard-aggregate.md).
+Work that is not built is listed in the [roadmap](../roadmap.md); the other pages describe what EIP does now. The leadership dashboard across repositories is delivered: see [Dashboard aggregate](../dashboard-aggregate.md).
 
 ## Where these pages come from
 

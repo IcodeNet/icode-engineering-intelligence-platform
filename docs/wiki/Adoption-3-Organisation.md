@@ -10,7 +10,7 @@ Roll EIP out across many repositories on one pinned version, with the same stage
 - A named policy owner for the organisation.
 - The organisation's Actions policy allows the EIP reusable workflow, pinned to a tag or SHA. See [cross-repo-consumption.md](../cross-repo-consumption.md#1-access-and-trust).
 
-## What exists and what is planned
+## What exists
 
 | Capability | Status |
 |------------|--------|
