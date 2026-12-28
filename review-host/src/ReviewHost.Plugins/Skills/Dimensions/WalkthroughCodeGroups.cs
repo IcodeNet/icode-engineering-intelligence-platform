@@ -96,7 +96,7 @@ public static class WalkthroughCodeGroups
         var documents = walkthrough.Areas.Where(a => a.IsDocsAndConfig).SelectMany(a => a.Files).Where(f => f.Kind == WalkthroughFileKind.Docs).ToList();
         if (documents.Count == 0 || string.IsNullOrEmpty(unifiedDiff))
             return;
-        var byFileName = sources.Values.SelectMany(l => l).GroupBy(f => FileName(f.Path), StringComparer.Ordinal)
+        var byFileName = sources.Values.SelectMany(l => l).GroupBy(f => Normalised(FileName(f.Path)), StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
         var named = NamesInDocuments(unifiedDiff, documents.Select(d => d.Path).ToHashSet(StringComparer.Ordinal), byFileName.Keys.ToHashSet(StringComparer.Ordinal));
         foreach (var document in documents)
@@ -111,8 +111,10 @@ public static class WalkthroughCodeGroups
 
     /// <summary>
     /// The source file names that each document names in its added and unchanged lines of the diff, only on lines 1 to <see cref="MaxDocumentLines"/>
-    /// of the new file. A name is a run of the characters that <see cref="IsNameRune"/> accepts (letters, digits, combining marks, <c>_</c>, <c>-</c> and
-    /// <c>.</c>), so a path or a code span names its last part; a full stop at its end goes.
+    /// of the new file. A name is a run of the characters that <see cref="IsNameRune"/> accepts (letters, digits and other numbers, combining marks,
+    /// <c>_</c>, <c>-</c> and <c>.</c>), with a zero-width joiner (U+200D) between two of them, so a path or a code span names its last part; a full stop
+    /// at its end goes. Each name is compared in Unicode normalisation form C (see <see cref="Normalised"/>), so <paramref name="fileNames"/> must be in
+    /// that form too.
     /// </summary>
     internal static Dictionary<string, HashSet<string>> NamesInDocuments(string unifiedDiff, HashSet<string> documents, HashSet<string> fileNames)
     {
@@ -180,7 +182,7 @@ public static class WalkthroughCodeGroups
     {
         foreach (var token in Tokens(ReadPart(line)))
         {
-            var name = token.TrimEnd('.');
+            var name = Normalised(token.TrimEnd('.'));
             if (name.Length == 0 || !fileNames.Contains(name))
                 continue;
             if (!named.TryGetValue(document, out var set))
@@ -207,36 +209,77 @@ public static class WalkthroughCodeGroups
     }
 
     // Whether the name characters from the cut go on into more of a name: a run of full stops that ends the line or comes before a character that is not
-    // part of a name does not.
+    // part of a name does not. The character before the cut is taken as part of a name: when it is not, the text has no name at its end to drop.
     private static bool NameGoesOn(string line, int cut)
     {
         var i = cut;
         while (i < line.Length && line[i] == '.')
             i++;
-        if (i == line.Length)
-            return false;
-        Rune.DecodeFromUtf16(line.AsSpan(i), out var next, out _);
-        return IsNameRune(next);
+        return i < line.Length && IsNameAt(line.AsSpan(i), afterName: true, out _);
     }
 
-    // The text without the run of name characters at its end.
+    // The text without the run of name characters at its end, which goes on past the cut. A zero-width joiner in that run is part of it when the character
+    // before it is a name character, because the character after it is.
     private static string WithoutLastName(string text)
     {
         var end = text.Length;
-        while (end > 0 && Rune.DecodeLastFromUtf16(text.AsSpan(0, end), out var last, out var width) == OperationStatus.Done && IsNameRune(last))
+        while (end > 0 && Rune.DecodeLastFromUtf16(text.AsSpan(0, end), out var last, out var width) == OperationStatus.Done && EndsName(text, end - width, last))
             end -= width;
         return text[..end];
     }
 
+    // Whether the character that starts at index start of text, read backwards from a name that follows it, is part of that name.
+    private static bool EndsName(string text, int start, Rune rune)
+    {
+        if (rune.Value != ZeroWidthJoiner)
+            return IsNameRune(rune);
+        return Rune.DecodeLastFromUtf16(text.AsSpan(0, start), out var before, out _) == OperationStatus.Done && IsNameRune(before);
+    }
+
+    /// <summary>The zero-width joiner U+200D (Unicode category Cf), an invisible character that joins emoji; it is part of a name only between two name characters.</summary>
+    internal const int ZeroWidthJoiner = 0x200D;
+
+    // Whether the character at the start of text is part of a name, given whether the character before it is; width is its length in UTF-16 code units.
+    private static bool IsNameAt(ReadOnlySpan<char> text, bool afterName, out int width)
+    {
+        Rune.DecodeFromUtf16(text, out var rune, out width);
+        if (rune.Value != ZeroWidthJoiner)
+            return IsNameRune(rune);
+        if (!afterName)
+            return false;
+        Rune.DecodeFromUtf16(text[width..], out var next, out _);
+        return IsNameRune(next);
+    }
+
+    /// <summary>
+    /// The name in Unicode normalisation form C (NFC: an accented letter written as one character where Unicode has one, so an <c>é</c> saved as an <c>e</c>
+    /// followed by the combining accent U+0301 reads as the single character U+00E9). A name that holds a lone surrogate (half of a character written as
+    /// two UTF-16 code units) cannot be normalised and stays as it is; the names of a document never hold one, because a lone surrogate ends a name.
+    /// </summary>
+    internal static string Normalised(string name)
+    {
+        try
+        {
+            return name.Normalize(NormalizationForm.FormC);
+        }
+        catch (ArgumentException)
+        {
+            return name;
+        }
+    }
+
     /// <summary>
     /// Whether a character can be part of a name: a letter or digit of any alphabet (read as a whole Unicode character, so a letter outside the Basic
-    /// Multilingual Plane such as <c>𝒜</c> counts), a combining mark (Unicode categories Mn, Mc and Me, such as the accent of an <c>e</c> followed by
-    /// U+0301), <c>_</c>, <c>-</c> or <c>.</c>.
+    /// Multilingual Plane such as <c>𝒜</c> counts), a letter number or other number (Unicode categories Nl and No, such as the Roman numeral <c>Ⅳ</c> and
+    /// the superscript <c>²</c>), a combining mark (Unicode categories Mn, Mc and Me, such as the accent of an <c>e</c> followed by U+0301), <c>_</c>,
+    /// <c>-</c> or <c>.</c>. The zero-width joiner is not one on its own; <see cref="Tokens"/> reads it as part of a name only between two of these.
     /// </summary>
     internal static bool IsNameRune(Rune rune) =>
-        Rune.IsLetterOrDigit(rune) || rune.Value is '_' or '-' or '.' || Rune.GetUnicodeCategory(rune) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark;
+        Rune.IsLetterOrDigit(rune) || rune.Value is '_' or '-' or '.' || Rune.GetUnicodeCategory(rune) is UnicodeCategory.LetterNumber or UnicodeCategory.OtherNumber
+            or UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark;
 
-    // The runs of name characters of a line, read one Unicode character at a time; a lone surrogate is read as U+FFFD, which ends a run.
+    // The runs of name characters of a line, read one Unicode character at a time; a lone surrogate is read as U+FFFD, which ends a run, and a zero-width
+    // joiner that is not between two name characters ends one too.
     private static List<string> Tokens(string text)
     {
         var parts = new List<string>();
@@ -244,8 +287,7 @@ public static class WalkthroughCodeGroups
         var i = 0;
         while (i < text.Length)
         {
-            Rune.DecodeFromUtf16(text.AsSpan(i), out var rune, out var width);
-            if (!IsNameRune(rune))
+            if (!IsNameAt(text.AsSpan(i), afterName: i > start, out var width))
             {
                 AddPart(parts, text, start, i);
                 start = i + width;

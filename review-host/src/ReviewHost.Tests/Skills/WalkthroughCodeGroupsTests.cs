@@ -313,9 +313,144 @@ public class WalkthroughCodeGroupsTests
     [InlineData(" ", false)]
     [InlineData("`", false)]
     [InlineData("\U0001F600", false)]
+    [InlineData("\u00B2", true)]
+    [InlineData("\u00BD", true)]
+    [InlineData("\u2163", true)]
+    [InlineData("\u3007", true)]
+    [InlineData("\u200D", false)]
+    [InlineData("\u200B", false)]
     public void ANameCharacter_IsALetterDigitCombiningMarkOrPunctuationOfAName(string character, bool isName)
     {
         Assert.Equal(isName, WalkthroughCodeGroups.IsNameRune(System.Text.Rune.GetRuneAt(character, 0)));
+    }
+
+    [Theory]
+    [InlineData("src/Menu/Caf\u00E9.cs", "+See `Cafe\u0301.cs`.")]
+    [InlineData("src/Menu/Cafe\u0301.cs", "+See `Caf\u00E9.cs`.")]
+    [InlineData("src/Menu/Cafe\u0301.cs", "+See `Cafe\u0301.cs`.")]
+    public void ANameWrittenInEitherFormOfAnAccent_JoinsItsSource(string source, string text)
+    {
+        // NFC normalisation: an é saved as one character or as an e followed by a combining accent is the same name.
+        var files = new[] { source, "docs/menu.md" };
+
+        var walkthrough = ChangeWalkthroughBuilder.Build(files, FileDiff(files[0], 1, 0) + FileDiff(files[1], 1, 0, "", text))!;
+
+        Assert.Equal(files, Group(walkthrough, files[0]).Files.Select(f => f.Path));
+    }
+
+    [Fact]
+    public void ADecomposedName_NextToALoneSurrogate_JoinsItsSource()
+    {
+        // A lone surrogate (half of a character written as two UTF-16 code units) ends a name and is never normalised, so it cannot stop the run.
+        var files = new[] { "src/Menu/Caf\u00E9.cs", "docs/menu.md" };
+        var text = "+\uD800Cafe\u0301.cs\uDC00 and Cafe\u0301.cs\uD800";
+
+        var walkthrough = ChangeWalkthroughBuilder.Build(files, FileDiff(files[0], 1, 0) + FileDiff(files[1], 1, 0, "", text))!;
+
+        Assert.Equal(files, Group(walkthrough, files[0]).Files.Select(f => f.Path));
+    }
+
+    [Fact]
+    public void Normalised_ComposesAnAccent_AndLeavesANameWithALoneSurrogateReadable()
+    {
+        Assert.Equal("Caf\u00E9.cs", WalkthroughCodeGroups.Normalised("Cafe\u0301.cs"));
+        Assert.Equal("Caf\u00E9.cs", WalkthroughCodeGroups.Normalised("Caf\u00E9.cs"));
+        Assert.EndsWith("\uD800", WalkthroughCodeGroups.Normalised("Cafe\u0301\uD800"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TwoSourcesThatDifferOnlyInTheFormOfAnAccent_AreOneNameAndJoinNoDocument()
+    {
+        var files = new[] { "src/Menu/Caf\u00E9.cs", "src/Old/Cafe\u0301.cs", "docs/menu.md" };
+        var diff = FileDiff(files[0], 1, 0) + FileDiff(files[1], 1, 0) + FileDiff(files[2], 1, 0, "", "+See `Caf\u00E9.cs`.");
+
+        Assert.DoesNotContain(ChangeWalkthroughBuilder.Build(files, diff)!.Areas, a => a.IsCodeGroup);
+    }
+
+    [Theory]
+    [InlineData(".", true)]
+    [InlineData("\u0301", false)]
+    public void ADecomposedNameAtTheLineCut_IsKeptOrDroppedWhole(string rest, bool kept)
+    {
+        // The pad ends the decomposed name Cafe + U+0301 + .cs just before the cut; a full stop past it ends a sentence, a further accent goes on the name.
+        var files = new[] { "src/Menu/Caf\u00E9.cs", "docs/menu.md" };
+        var pad = new string(' ', WalkthroughCodeGroups.MaxLineLength - "Cafe\u0301.cs".Length);
+        var diff = FileDiff(files[0], 1, 0) + FileDiff(files[1], 1, 0, "", $"+{pad}Cafe\u0301.cs{rest}");
+
+        Assert.Equal(kept, ChangeWalkthroughBuilder.Build(files, diff)!.Areas.Any(a => a.IsCodeGroup));
+    }
+
+    [Theory]
+    [InlineData("+See \u00B2Rules.cs.")]
+    [InlineData("+See \u2163Rules.cs.")]
+    [InlineData("+See e\u200DRules.cs.")]
+    [InlineData("+See Rules.cs\u200Dx.")]
+    [InlineData("+\u0301Rules.cs")]
+    [InlineData("+See \u0301Rules.cs.")]
+    public void ANameWithASuperscriptARomanNumeralAJoinerOrALeadingMark_DoesNotNameTheShorterSource(string text)
+    {
+        // A combining mark at the start of a line or after a space begins the name, so Rules.cs is not named: a cautious miss.
+        var files = new[] { "src/Orders/Rules.cs", "docs/rules.md" };
+
+        var walkthrough = ChangeWalkthroughBuilder.Build(files, FileDiff(files[0], 1, 0) + FileDiff(files[1], 1, 0, "", text))!;
+
+        Assert.DoesNotContain(walkthrough.Areas, a => a.IsCodeGroup);
+    }
+
+    [Theory]
+    [InlineData("+See \u200DRules.cs.")]
+    [InlineData("+See Rules.cs\u200D and more")]
+    [InlineData("+\u200DRules.cs\u200D")]
+    [InlineData("+See Rules.cs\u200D\u200Dx.")]
+    public void AJoinerThatIsNotBetweenTwoNameCharacters_EndsTheName(string text)
+    {
+        var files = new[] { "src/Orders/Rules.cs", "docs/rules.md" };
+
+        var walkthrough = ChangeWalkthroughBuilder.Build(files, FileDiff(files[0], 1, 0) + FileDiff(files[1], 1, 0, "", text))!;
+
+        Assert.Equal(files, Group(walkthrough, files[0]).Files.Select(f => f.Path));
+    }
+
+    [Fact]
+    public void ANameWithAJoinerBetweenTwoLetters_JoinsItsSource()
+    {
+        var files = new[] { "src/Orders/e\u200DRules.cs", "docs/rules.md" };
+
+        var walkthrough = ChangeWalkthroughBuilder.Build(files, FileDiff(files[0], 1, 0) + FileDiff(files[1], 1, 0, "", "+See `e\u200DRules.cs`."))!;
+
+        Assert.Equal(files, Group(walkthrough, files[0]).Files.Select(f => f.Path));
+    }
+
+    [Fact]
+    public void AJoinerAtTheLineCut_GoesOnTheNameOnlyWhenANameCharacterFollowsIt()
+    {
+        var pad = new string(' ', WalkthroughCodeGroups.MaxLineLength - "Rules.cs".Length);
+        var short1 = new string(' ', WalkthroughCodeGroups.MaxLineLength - "Rules.cs\u200D".Length);
+
+        Assert.Equal(pad, WalkthroughCodeGroups.ReadPart($"+{pad}Rules.cs\u200Dx"));
+        Assert.Equal($"{pad}Rules.cs", WalkthroughCodeGroups.ReadPart($"+{pad}Rules.cs\u200D "));
+        Assert.Equal(short1, WalkthroughCodeGroups.ReadPart($"+{short1}Rules.cs\u200Dx"));
+        Assert.Equal($"{pad}Rules.cs", WalkthroughCodeGroups.ReadPart($"+{pad}Rules.cs.\u200D "));
+        Assert.Equal(pad, WalkthroughCodeGroups.ReadPart($"+{pad}Rules.cs.\u200Dx"));
+    }
+
+    [Theory]
+    [InlineData("a")]
+    [InlineData("e\u0301")]
+    [InlineData("\u200D")]
+    [InlineData(".")]
+    [InlineData("\u00B2")]
+    public void AMillionCharacterLine_IsReadInLinearTime(string unit)
+    {
+        var files = new[] { "src/Orders/Rules.cs", "docs/rules.md" };
+        var line = "+" + string.Concat(Enumerable.Repeat(unit, 1_000_000 / unit.Length)) + " Rules.cs";
+        var diff = FileDiff(files[0], 1, 0) + FileDiff(files[1], 1, 0, "", line, "+" + new string('\u200D', 1_000_000), "+See Rules.cs.");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
+        var walkthrough = ChangeWalkthroughBuilder.Build(files, diff)!;
+
+        Assert.Equal(files, Group(walkthrough, files[0]).Files.Select(f => f.Path));
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), $"took {clock.Elapsed}");
     }
 
     [Fact]
