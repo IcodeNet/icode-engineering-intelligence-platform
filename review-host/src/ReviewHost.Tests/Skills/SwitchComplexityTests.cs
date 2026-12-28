@@ -337,7 +337,7 @@ public class SwitchComplexityTests : IDisposable
     [InlineData("case var (a, b): return 0;", 3)]
     [InlineData("case object o: return 0;", 3)]
     [InlineData("case { }: return 0;", 3)]
-    // A discard inside an "or" (`1 or _`) always matches but still counts: only a pattern whose first form always matches is left out.
+    // A discard inside an "or" (`2 or _`) always matches but still counts: only a whole pattern that always matches is left out.
     // This errs the safe way, with one path too many, never one too few.
     [InlineData("case 2 or _: return 0;", 3)]
     public void CSharp_SwitchStatement_AlwaysMatchingCase_AddsNothing(string lastCase, int expectedCyclomatic)
@@ -411,7 +411,7 @@ public class SwitchComplexityTests : IDisposable
     // A wildcard or a bare name inside an "or" (`2 | _`) always matches but still counts: only a whole pattern that always matches is left out.
     // This errs the safe way, with one path too many, never one too few.
     [InlineData("case 2 | _:", 3)]
-    [InlineData("case 2 | y:", 3)]
+    [InlineData("case (2 as y) | y:", 3)]
     public void Python_AlwaysMatchingCase_AddsNothing(string lastCase, int expectedCyclomatic)
     {
         var m = ParseSingle("src/m.py", "python", $"""
