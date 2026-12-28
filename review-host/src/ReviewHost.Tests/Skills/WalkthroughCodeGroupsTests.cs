@@ -187,13 +187,16 @@ public class WalkthroughCodeGroupsTests
         Assert.Equal(joins, walkthrough.Areas.Any(a => a.CodeFile == source && a.Files.Any(f => f.Path == test)));
     }
 
-    [Fact]
-    public void TheMinimumNameLength_IsCountedInUtf16CodeUnits()
+    [Theory]
+    [InlineData("A\U0001D49C", true)]
+    [InlineData("\U0001D49C", false)]
+    public void TheMinimumNameLength_IsCountedInUtf16CodeUnits(string name, bool joins)
     {
-        // A followed by U+1D49C (a letter outside the first 65,536 code points, a surrogate pair) is two characters but three UTF-16 code units.
-        var files = new[] { "src/a/A\U0001D49C.ts", "src/a/A\U0001D49C.test.ts" };
+        // U+1D49C is a letter outside the first 65,536 code points, a surrogate pair: two UTF-16 code units. A followed by it is three, enough to join;
+        // the letter alone is two, below the minimum of 3.
+        var files = new[] { $"src/a/{name}.ts", $"src/a/{name}.test.ts" };
 
-        Assert.Contains(ChangeWalkthroughBuilder.Build(files, FileDiff(files[0], 1, 0) + FileDiff(files[1], 1, 0))!.Areas, a => a.CodeFile == files[0]);
+        Assert.Equal(joins, ChangeWalkthroughBuilder.Build(files, FileDiff(files[0], 1, 0) + FileDiff(files[1], 1, 0))!.Areas.Any(a => a.CodeFile == files[0]));
     }
 
     [Fact]
