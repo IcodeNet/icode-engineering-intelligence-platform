@@ -49,6 +49,9 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
     private readonly YamlKeyTracker _oldTracker = new();
     private readonly YamlKeyTracker _head = new();
     private int _headLine;
+    private bool? _headEndsInQuote;
+    private bool _oldStarted;
+    private int _newLine;
     private readonly HashSet<string> _addedInterface = new(StringComparer.Ordinal);
     private readonly HashSet<string> _removedInterface = new(StringComparer.Ordinal);
     private readonly HashSet<string> _requiredAdded = new(StringComparer.Ordinal);
@@ -66,18 +69,18 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
 
     private bool IsYaml => kind is CallerImpactFileKind.Action or CallerImpactFileKind.ReusableWorkflow or CallerImpactFileKind.Policy;
 
-    /// <summary>Starts a hunk at its first new-file line: the YAML keys above it come from the file at head, or from the hunk header's context text.</summary>
+    /// <summary>
+    /// Starts a hunk at its first new-file line: the YAML keys above it come from the file at head, or from the hunk header's context text. With the file
+    /// at head, the old side of a later hunk goes on from where the last hunk left it, through the unchanged lines between the two, so a mapping that an
+    /// earlier hunk removed or renamed is still the parent of removed lines below it.
+    /// </summary>
     public void StartHunk(int newStart, string header)
     {
         if (!IsYaml)
             return;
-        if (rules.HeadLines(file) is { } lines)
+        if (rules.HeadLines(file) is { } lines && !EndsInQuote(lines))
         {
-            _head.Reset();
-            _headLine = 0;
-            AdvanceHead(lines, newStart - 1);
-            _tracker.CopyFrom(_head);
-            _oldTracker.CopyFrom(_head);
+            StartFromHead(lines, Math.Max(0, newStart - 1));
             return;
         }
         _tracker.Reset();
@@ -87,6 +90,32 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
             return;
         _tracker.Read(header[(context + 2)..].Trim());
         _oldTracker.Read(header[(context + 2)..].Trim());
+    }
+
+    // True when the file at head ends inside a quoted value, so its structure cannot be read and each hunk is placed from its own lines; read once per file.
+    private bool EndsInQuote(string[] lines)
+    {
+        if (_headEndsInQuote is { } known)
+            return known;
+        var tracker = new YamlKeyTracker();
+        foreach (var line in lines)
+            tracker.Read(line);
+        _headEndsInQuote = tracker.InQuote;
+        return tracker.InQuote;
+    }
+
+    // The new side starts from the file at head; the old side too in the first hunk, and in a later hunk it reads the lines since the last hunk.
+    // Hunks come in file order, so the file at head is read once, down to each hunk in turn.
+    private void StartFromHead(string[] lines, int before)
+    {
+        AdvanceHead(lines, before);
+        _tracker.CopyFrom(_head);
+        if (!_oldStarted)
+            _oldTracker.CopyFrom(_head);
+        for (var line = _newLine; _oldStarted && line < Math.Min(before, lines.Length); line++)
+            _oldTracker.Read(lines[line]);
+        _oldStarted = true;
+        _newLine = before;
     }
 
     // Reads the head file up to the given line, once, so every hunk of a file costs one pass over it.
@@ -110,17 +139,31 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
     private void ReadYaml(string? added, string? removed, string? context)
     {
         var code = added ?? removed ?? context;
-        if (code == null || ReadKey(removed != null, context != null, code) is not { } key || context != null || newFile)
+        if (code == null)
             return;
+        if (removed == null)
+            _newLine++;
         if (kind == CallerImpactFileKind.Policy)
         {
-            (added != null ? _addedKeys : _removedKeys).Add(KeyPath(key));
+            ReadPolicy(added, removed, context, code);
             return;
         }
+        if (ReadKey(removed != null, context != null, code) is not { } key || context != null || newFile)
+            return;
         if (InterfaceName(key) is { } name)
             (added != null ? _addedInterface : _removedInterface).Add(name);
         else if (RequiredInput(key) is { } input)
             (added != null ? _requiredAdded : _requiredRemoved).Add(input);
+    }
+
+    // The key paths of a policy line: a key line and the keys of a flow mapping on it.
+    private void ReadPolicy(string? added, string? removed, string? context, string code)
+    {
+        var paths = removed != null ? _oldTracker.ReadPaths(code) : _tracker.ReadPaths(code);
+        if (context != null)
+            _oldTracker.Read(code);
+        if (context == null && !newFile)
+            (added != null ? _addedKeys : _removedKeys).UnionWith(paths);
     }
 
     // A removed line moves the old side only, an added line the new side only and a context line both.
@@ -133,8 +176,6 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
             _oldTracker.Read(code);
         return key;
     }
-
-    private static string KeyPath(YamlKeyLine key) => string.Join('.', key.Parents.Append(key.Key));
 
     // "inputs/<name>" for the line that opens an input, output or (in a workflow) secret, or null.
     private string? InterfaceName(YamlKeyLine key)
@@ -257,10 +298,11 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
     {
         var head = HeadKeyPaths();
         var gone = _removedKeys.Where(k => !_addedKeys.Contains(k) && (head == null || !head.Contains(k))).ToHashSet(StringComparer.Ordinal);
-        return gone.Count(k => k.LastIndexOf('.') is var dot && (dot < 0 || !gone.Contains(k[..dot])));
+        return gone.Count(k => k.LastIndexOf(YamlKeyTracker.PathSeparator) is var end && (end < 0 || !gone.Contains(k[..end])));
     }
 
-    // Every key path of a policy file at head, or null for a schema file, when no key is removed or when the file cannot be read.
+    // Every key path of a policy file at head, or null for a schema file, when no key is removed, when the file cannot be read or when it ends inside a
+    // quoted value, so its structure cannot be read.
     private HashSet<string>? HeadKeyPaths()
     {
         if (kind != CallerImpactFileKind.Policy || _removedKeys.Count == 0 || rules.HeadLines(file) is not { } lines)
@@ -268,11 +310,8 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
         var tracker = new YamlKeyTracker();
         var paths = new HashSet<string>(StringComparer.Ordinal);
         foreach (var line in lines)
-        {
-            if (tracker.Read(line) is { } key)
-                paths.Add(KeyPath(key));
-        }
-        return paths;
+            paths.UnionWith(tracker.ReadPaths(line));
+        return tracker.InQuote ? null : paths;
     }
 
     private static string? Match(Regex regex, string code, string group)
