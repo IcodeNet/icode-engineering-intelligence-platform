@@ -11,4 +11,6 @@
 The rating is drawn from fixed path and line rules and from the findings of the run, not AI. It is for information only: it never adds a finding or affects the gate.
 
 </details>
+
+**Callers and operators:** 1 change (1 changed public interface or signature). AI reading: not checked (AI review is off).
 <!-- eip-security-surface:end -->

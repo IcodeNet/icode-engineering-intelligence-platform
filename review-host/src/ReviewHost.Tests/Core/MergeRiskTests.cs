@@ -446,7 +446,7 @@ public class MergeRiskTests : IDisposable
         var off = RunSummaryWriter.Build([], null, gatePassed: true);
         Assert.Null(off.MergeRisk);
         Assert.Null(DashboardRecordWriter.Build(off, [], advisory: false, includeDetails: false).MergeRisk);
-        Assert.Equal("1.16", off.SchemaVersion);
+        Assert.Equal("1.17", off.SchemaVersion);
     }
 
     // --- A failed gate is never below High ---

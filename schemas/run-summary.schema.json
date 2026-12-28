@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/IcodeNet/icode-engineering-intelligence-platform/master/schemas/run-summary.schema.json",
   "title": "EIP run-summary.json",
-  "description": "run-summary.json: a lightweight digest of one run for dashboards and follow-on workflows. Property names are PascalCase. A property that does not apply is written as null, not left out. Schema version note: this schema describes run-summary.json at schema version 1.16. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/artefact-schemas.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
-  "x-eip-schemaVersion": "1.16",
+  "description": "run-summary.json: a lightweight digest of one run for dashboards and follow-on workflows. Property names are PascalCase. A property that does not apply is written as null, not left out. Schema version note: this schema describes run-summary.json at schema version 1.17. A minor version adds optional properties; a major version is a breaking change. Read the major part of schemaVersion and ignore properties you do not know. See docs/artefact-schemas.md. Top-level additionalProperties is true so that a reader built from this schema accepts later minor versions.",
+  "x-eip-schemaVersion": "1.17",
   "type": "object",
   "properties": {
     "SchemaVersion": {
@@ -1174,6 +1174,10 @@
           "items": {
             "$ref": "#/$defs/securitySurfaceSignal"
           }
+        },
+        "CallerImpact": {
+          "$ref": "#/$defs/callerImpact",
+          "description": "Whether callers and operators need to change anything (since 1.17): report.md and the pull request comment show it as the line \"Callers and operators: …\" under the folded security surface block. A reader of 1.16 or earlier finds no CallerImpact and treats it as absent. It never moves the rating and never affects the gate."
         }
       },
       "required": [
@@ -1208,6 +1212,61 @@
       "required": [
         "Code",
         "Level",
+        "Count",
+        "Text"
+      ],
+      "additionalProperties": true
+    },
+    "callerImpact": {
+      "description": "Whether callers and operators need to change anything (since 1.17), from fixed path and line rules; see docs/artefact-schemas.md#callers-and-operators for the rules. An empty Changes array means no change needed.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "Changes": {
+          "description": "Every kind of change that was found, in the order of the codes.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/callerImpactChange"
+          }
+        },
+        "Total": {
+          "description": "The sum of the counts of Changes; 0 means no change needed.",
+          "type": "integer"
+        },
+        "AiReading": {
+          "description": "The fixed AI reading sentence: \"AI reading: not checked (AI review is off).\" or, with AI review on, \"AI reading: not checked (the AI review does not read the impact on callers and operators).\"",
+          "type": "string"
+        }
+      },
+      "required": [
+        "Changes",
+        "Total",
+        "AiReading"
+      ],
+      "additionalProperties": true
+    },
+    "callerImpactChange": {
+      "description": "One kind of change that callers and operators may have to act on (since 1.17). No pull request text, file name, key or variable name reaches it.",
+      "type": "object",
+      "properties": {
+        "Code": {
+          "description": "The fixed code: public-signature, action-required-input, action-input-becomes-required, action-removed-input-or-output, policy-key, new-environment-variable, removed-environment-variable, configuration, deployment or database-migration. Read a code you do not know as unknown.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "Count": {
+          "description": "The number of signatures, inputs, keys, names or files it counts; at least 1.",
+          "type": "integer"
+        },
+        "Text": {
+          "description": "The fixed phrase with its count, for example \"1 new required input of an action or reusable workflow\".",
+          "type": "string"
+        }
+      },
+      "required": [
+        "Code",
         "Count",
         "Text"
       ],

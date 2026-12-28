@@ -36,7 +36,7 @@ Defaults that matter when you write a section:
 | `report` | `preMergeChecks.enabled` | On: `report.md` and the comment carry the [pre-merge checks](#pre-merge-checks) table when a `prHygiene` rule is on |
 | `report` | `checkRuns.enabled` | Off: `run-summary.json` records `PreMergeChecks.CheckRunsEnabled: false`, and the opt-in `eip-check-runs.yml` makes no check run; see [pre-merge checks](#pre-merge-checks) |
 | `report` | `mergeRisk.enabled` | On: `report.md` and the comment carry the [merge risk](#merge-risk) line, and the workflow outputs `merge-risk` and `merge-risk-sha` are set |
-| `report` | `securitySurface.enabled` | On: `report.md` and the comment carry the folded [security surface](#security-surface) rating, and `run-summary.json` has `SecuritySurface` |
+| `report` | `securitySurface.enabled` | On: `report.md` and the comment carry the folded [security surface](#security-surface) rating with the [callers and operators](#callers-and-operators) line under it, and `run-summary.json` has `SecuritySurface` |
 | `report` | `reviewDetails.enabled` | On: `report.md` and the comment end with the [review details](#review-details) block |
 | `report` | `changeType.enabled` | On: `report.md` and the comment carry the [change type](#change-type) line and the [related issues](#related-issues) list |
 | `report` | `agentPrompt.enabled` | On: `report.md` and the comment carry the [prompt for AI agents](#prompt-for-ai-agents) block |
@@ -1532,6 +1532,27 @@ The security surface answers "does this change touch what guards the system?" wi
 - **Rating.** `High` when a signal is High or three or more signals fire; `Medium` when one or two fire; `Low` when none does. High signals are listed first.
 - **What is read.** Every changed file and the whole diff, so a file that `paths.exclude` leaves out still counts. Each line is a fixed sentence with a count: no file name, pull request text or finding message.
 - **Records.** `run-summary.json` has `SecuritySurface` ([Security surface](../artefact-schemas.md#security-surface)).
+
+### Callers and operators
+
+Under the folded block, outside it, one line answers "do the people who call or run this code need to change anything?", for example "**Callers and operators:** no change needed." or "**Callers and operators:** 2 changes (1 new required input of an action or reusable workflow; 1 removed or renamed key of a policy file or schema)." A caller is code or a workflow that uses this code; an operator is the person who deploys and configures it. The line counts the kinds of change below, with fixed rules and a fixed phrase per kind, and never shows a file name, key, variable name or line of the change. Test files and documentation never count, and a new file has no callers yet, so its inputs and keys do not count.
+
+| Kind | What counts |
+|------|-------------|
+| Public signature | Added lines that change a public interface or signature: the same count as the interface change dimension of PR risk ([Risk thresholds and critical paths](#risk-thresholds-and-critical-paths)), over the whole diff. A private method does not count. |
+| Required input | A new input of an action (`action.yml` or `action.yaml`) or of a reusable workflow (`on.workflow_call`, its `secrets` included) with `required: true`. A new optional input or a new output needs no change and does not count. |
+| Input that becomes required | An input that was there and gets `required: true`. |
+| Removed or renamed input or output | An input, output or reusable workflow secret whose name is removed and not added back; a renamed one counts here. |
+| Policy or schema key | A key of a policy file (the repository policy file, a YAML file under `.github/eip/`, or a file named `policy.yml`, `*-policy.yml` or `*.policy.yml`) or a property of a JSON Schema file (`*.schema.json`) that is removed and not added back. A changed value does not count, and keys under a removed key count once with it. |
+| Environment variable | A name that the changed code starts to read, or stops reading, by a literal name (such as `Environment.GetEnvironmentVariable("ACME_ORDERS_URL")`, `os.environ.get("ACME_REGION")` or `process.env.ACME_KEY`), and a key added to or removed from an example environment file (`.env.example`, `.env.sample`, `.env.template`, `.env.dist`). A name that moves between files, that a context line of the diff reads, or that the file at head still reads elsewhere does not count. |
+| Configuration file | A changed `appsettings*.json`, `application*` or `settings*` data file, example environment file, `*.config`, `*.ini`, `*.cfg`, `*.conf` or `*.properties` file, or a data file under a `config` or `settings` folder. |
+| Deployment file | A changed Dockerfile, Compose file, Helm chart, Kustomize, Terraform or Bicep file, platform file (such as `Procfile` or `fly.toml`), or a file under a deployment folder such as `deploy/`, `k8s/`, `helm/` or `infra/`. |
+| Database migration | A changed file under a `migrations` or `migrate` folder (an Entity Framework designer or model snapshot file left out, so a migration counts once), under `alembic/versions/`, a Flyway script (`V1__init.sql`) or an `.up.sql` or `.down.sql` script. |
+
+- **YAML sections.** An input is placed in its section (for example `on.workflow_call.inputs`) by reading the file at head down to the hunk. Past the cap of 50 files read from the checkout in one run (`CallerImpactBuilder.MaxFilesRead`, so a large change stays bounded), a hunk is placed from the top-level key that git writes after its `@@` header, which is enough for an action but not for a reusable workflow.
+- **AI reading.** The line ends with "AI reading: not checked (AI review is off)." With AI review on it says "AI reading: not checked (the AI review does not read the impact on callers and operators).": the AI review does not add a sentence to this line.
+- **Languages.** The environment variable rule reads C#, Python, JavaScript and TypeScript, Java, Go, Ruby and Rust forms with a literal name. A name built at run time, and other languages, are not checked. The public signature count reads what the interface change risk reads.
+- **Records.** `run-summary.json` has it as `SecuritySurface.CallerImpact` (since 1.17, [Callers and operators](../artefact-schemas.md#callers-and-operators)). It follows the `report.securitySurface.enabled` switch, never moves the rating and never affects the gate.
 - **Switch.** On by default. `false` leaves the block out and writes `SecuritySurface: null`. A value that is not a boolean is an Info `EIP-Config` finding and the block stays on.
 
 ```yaml

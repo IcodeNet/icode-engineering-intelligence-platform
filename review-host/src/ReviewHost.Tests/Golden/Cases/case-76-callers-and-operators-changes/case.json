@@ -1,0 +1,20 @@
+{
+  "description": "acme-orders-web: the change adds a required input to its action, renames a policy key, makes a settings constant public and reads a new environment variable, and adds a database migration, with AI review off. The security surface carries the line \"Callers and operators: 5 changes\" with one phrase per kind of change and \"AI reading: not checked (AI review is off)\"; the policy file also gives the ownership or policy signal.",
+  "skills": [],
+  "repoRoot": ".",
+  "changedFiles": [
+    "action.yml",
+    ".github/eip/policy.yml",
+    "src/acme-orders-web/settings.ts",
+    "db/V7__add_region.sql"
+  ],
+  "files": {
+    "action.yml": "name: acme-deploy\ninputs:\n  region:\n    description: Region.\n    required: false\n  tenant:\n    description: Tenant.\n    required: true\nruns:\n  using: composite\n  steps: []\n",
+    ".github/eip/policy.yml": "gate:\n  failThreshold: Major\nreport:\n  securitySurface:\n    on: true\n",
+    "src/acme-orders-web/settings.ts": "export const url = process.env.ACME_ORDERS_URL;\n",
+    "db/V7__add_region.sql": "ALTER TABLE orders ADD region TEXT;\n"
+  },
+  "unifiedDiff": "diff --git a/action.yml b/action.yml\n--- a/action.yml\n+++ b/action.yml\n@@ -2,4 +2,7 @@ name: acme-deploy\n inputs:\n   region:\n     description: Region.\n     required: false\n+  tenant:\n+    description: Tenant.\n+    required: true\ndiff --git a/.github/eip/policy.yml b/.github/eip/policy.yml\n--- a/.github/eip/policy.yml\n+++ b/.github/eip/policy.yml\n@@ -3,3 +3,3 @@ gate:\n report:\n   securitySurface:\n-    enabled: true\n+    on: true\ndiff --git a/src/acme-orders-web/settings.ts b/src/acme-orders-web/settings.ts\n--- a/src/acme-orders-web/settings.ts\n+++ b/src/acme-orders-web/settings.ts\n@@ -1 +1 @@\n-const url = 'https://orders.acme.example';\n+export const url = process.env.ACME_ORDERS_URL;\ndiff --git a/db/V7__add_region.sql b/db/V7__add_region.sql\nnew file mode 100644\n--- /dev/null\n+++ b/db/V7__add_region.sql\n@@ -0,0 +1 @@\n+ALTER TABLE orders ADD region TEXT;\n",
+  "policyYaml": "gate:\n  failThreshold: Blocker\n  advisoryOnly: false\n",
+  "expectGatePass": true
+}
