@@ -94,7 +94,7 @@ public class ReviewEffortEstimatorTests
     [InlineData(150.0, 0, 20)]
     [InlineData(140.0, 6, 25)]
     [InlineData(140.25, 6, 30)]
-    // The pull request #422 mix: 5 + 0.1 x 445.5 + 3 files = 52.55, rounded up to 55.
+    // The mix of 304 source and 566 test lines in 3 files: 5 + 0.1 x 445.5 + 3 files = 52.55, rounded up to 55.
     [InlineData(445.5, 3, 55)]
     // The cap: 5 + 0.1 x 2350 = 240 exactly, and anything above it says 240 too.
     [InlineData(2350.0, 0, 240)]
@@ -117,7 +117,7 @@ public class ReviewEffortEstimatorTests
     [Fact]
     public void FiveMinutesPerFiftyMovedLines_StayAtAnExactMultipleOfFive()
     {
-        // 750 moved lines weigh 150 lines, and 5 + 0.1 x 150 is 20 minutes exactly. A guard: the rounding steps make sure that 20 stays 20 and is not pushed to 25.
+        // 750 moved lines weigh 150 lines, and 5 + 0.1 x 150 is 20 minutes exactly. 20 is exact here; the three-decimal rounding in MinutesFor is a guard that would keep 20 at 20, and not push it to 25, if a floating-point sum came out a hair above 20.
         var weighted = ReviewEffortWeights.WeightedLines(0, 0, 750);
         Assert.Equal(20, ReviewEffortWeights.MinutesFor(weighted, 0));
     }
@@ -182,9 +182,9 @@ public class ReviewEffortEstimatorTests
     }
 
     [Fact]
-    public void ThePullRequest422Mix_Is55Minutes_NotThe95OfEqualWeights()
+    public void A304SourceAnd566TestLineMix_Is55Minutes_NotThe95OfEqualWeights()
     {
-        // Pull request #422: SarifIngest.cs +201 -103 and two test files +532 and +34; 304 source lines and 566 test lines in 3 files.
+        // A recent pull request of this repository: SarifIngest.cs +201 -103 and two test files +532 and +34; 304 source lines and 566 test lines in 3 files.
         const string source = "review-host/src/ReviewHost.Core/SarifIngest.cs";
         const string tests = "review-host/src/ReviewHost.Tests/Core/SarifIngestTests.cs";
         const string moreTests = "review-host/src/ReviewHost.Tests/Core/SarifIngestLimitsTests.cs";
@@ -268,7 +268,8 @@ public class ReviewEffortEstimatorTests
     {
         var diff = LinesDiff("src/Orders.cs", ["var total = Sum(items);"], []) + LinesDiff("tests/OrdersTests.cs", [], ["var total = Sum(items);"]);
         var split = ReviewEffortEstimator.SplitLines(new[] { "src/Orders.cs", "tests/OrdersTests.cs" }, diff);
-        // One moved pair: the added copy in the test file weighs a fifth, not a quarter.
+        // One moved pair: the added copy in the test file weighs a fifth, not a quarter. This test pins that weight and does not depend on the order
+        // of source and test copies; UnevenCopies_GiveTheMovedWeightToSourceCopiesFirst_WhateverTheOrderOfTheFiles tests the order.
         Assert.Equal(new ReviewEffortLineSplit(1, 1, 0, 0, 2), split);
     }
 
