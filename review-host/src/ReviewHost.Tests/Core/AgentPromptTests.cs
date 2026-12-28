@@ -47,7 +47,7 @@ public class AgentPromptTests
             "",
             "File: src/orders/checkout.ts",
             "  Line 12",
-            "    - Major | Custom-no-console-log: console.log is not allowed.",
+            "    - Major · Governance · Quick win | Custom-no-console-log: console.log is not allowed.",
             "      Suggestion: Use the structured logger.",
         }, Inside(lines));
     }
@@ -82,25 +82,25 @@ public class AgentPromptTests
         {
             "File: src/B.ts",
             "  Line 3",
-            "    - Major | Custom-no-console-log: console.log is not allowed.",
+            "    - Major · Governance · Quick win | Custom-no-console-log: console.log is not allowed.",
             "File: src/a.ts",
             "  Whole file",
-            "    - Info | R-file: console.log is not allowed.",
+            "    - Info · Not checked · Moderate | R-file: console.log is not allowed.",
             "  Line 4",
-            "    - Blocker | R-c: console.log is not allowed.",
-            "    - Minor | R-b: first",
-            "    - Minor | R-b: second",
+            "    - Blocker · Not checked · Moderate | R-c: console.log is not allowed.",
+            "    - Minor · Not checked · Moderate | R-b: first",
+            "    - Minor · Not checked · Moderate | R-b: second",
             "  Line 20",
-            "    - Minor | R-z: console.log is not allowed.",
+            "    - Minor · Not checked · Moderate | R-z: console.log is not allowed.",
             "File: src/b.ts",
             "  Line 9",
-            "    - Minor | R-b: console.log is not allowed.",
+            "    - Minor · Not checked · Moderate | R-b: console.log is not allowed.",
             "File: src/ä.ts",
             "  Line 1",
-            "    - Major | Custom-no-console-log: console.log is not allowed.",
+            "    - Major · Governance · Quick win | Custom-no-console-log: console.log is not allowed.",
             "File: (no file)",
             "  Whole file",
-            "    - Info | EIP-Config: policy note",
+            "    - Info · Configuration · Quick win | EIP-Config: policy note",
         }, content);
     }
 
@@ -117,10 +117,10 @@ public class AgentPromptTests
         {
             "File: src/a.ts",
             "  Line 4",
-            "    - Major | Custom-no-console-log: console.log is not allowed.",
-            "    - Major | Custom-no-console-log: console.log is not allowed.",
+            "    - Major · Governance · Quick win | Custom-no-console-log: console.log is not allowed.",
+            "    - Major · Governance · Quick win | Custom-no-console-log: console.log is not allowed.",
             "      Suggestion: Remove the call.",
-            "    - Major | Custom-no-console-log: console.log is not allowed.",
+            "    - Major · Governance · Quick win | Custom-no-console-log: console.log is not allowed.",
             "      Suggestion: Use the structured logger.",
         };
         var forward = AgentPromptMarkdown.Content(findings).Skip(AgentPromptMarkdown.Preamble.Count + 1).ToList();
@@ -144,11 +144,11 @@ public class AgentPromptTests
         {
             "File: src/a.ts",
             "  Whole file",
-            "    - Major | R-negative: console.log is not allowed.",
-            "    - Major | R-null: console.log is not allowed.",
-            "    - Major | R-zero: console.log is not allowed.",
+            "    - Major · Not checked · Moderate | R-negative: console.log is not allowed.",
+            "    - Major · Not checked · Moderate | R-null: console.log is not allowed.",
+            "    - Major · Not checked · Moderate | R-zero: console.log is not allowed.",
             "  Line 7",
-            "    - Major | R-line: console.log is not allowed.",
+            "    - Major · Not checked · Moderate | R-line: console.log is not allowed.",
         }, content);
         Assert.Single(content, l => l == "  Whole file");
     }
@@ -247,7 +247,7 @@ public class AgentPromptTests
         Assert.All(seen, s => Assert.DoesNotContain('\u200B', s));
         Assert.DoesNotContain("acme.example", text);
         Assert.Contains("File: docs/[REDACTED:email].md", content);
-        Assert.Contains("    - Major | R-1: Mail [REDACTED:email] now ***", content);
+        Assert.Contains("    - Major · Not checked · Moderate | R-1: Mail [REDACTED:email] now ***", content);
         Assert.Contains("      Suggestion: Ask[REDACTED:email]", content);
     }
 
@@ -309,7 +309,7 @@ public class AgentPromptTests
         var suggestion = Assert.Single(content, l => l.StartsWith("      Suggestion: ", StringComparison.Ordinal));
         Assert.Equal("      Suggestion: ".Length + AgentPromptMarkdown.MaxSuggestionChars, suggestion.Length);
         var finding = Assert.Single(content, l => l.StartsWith("    - ", StringComparison.Ordinal));
-        Assert.Equal("    - Major | ".Length + AgentPromptMarkdown.MaxRuleChars + ": ".Length + AgentPromptMarkdown.MaxMessageChars, finding.Length);
+        Assert.Equal("    - Major · Not checked · Moderate | ".Length + AgentPromptMarkdown.MaxRuleChars + ": ".Length + AgentPromptMarkdown.MaxMessageChars, finding.Length);
     }
 
     [Fact]
