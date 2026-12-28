@@ -1,0 +1,15 @@
+{
+  "description": "acme-orders-web: the same pull request as case 74 under a policy without a portability section. The check is off by default, so the unguarded test gets no finding and the gate passes.",
+  "skills": [
+    "Portability"
+  ],
+  "repoRoot": ".",
+  "changedFiles": [
+    "tests/Acme.Orders.Tests/ExportPathTests.cs",
+    "tests/Acme.Orders.Tests/ExportRootTests.cs",
+    "src/Acme.Orders/ExportPath.cs"
+  ],
+  "unifiedDiff": "diff --git a/tests/Acme.Orders.Tests/ExportPathTests.cs b/tests/Acme.Orders.Tests/ExportPathTests.cs\nnew file mode 100644\n--- /dev/null\n+++ b/tests/Acme.Orders.Tests/ExportPathTests.cs\n@@ -0,0 +1,12 @@\n+using System.IO;\n+using Xunit;\n+\n+public class ExportPathTests\n+{\n+    [Fact]\n+    public void RootPath_IsRefused()\n+    {\n+        var root = Path.GetPathRoot(Path.GetTempPath());\n+        Assert.False(ExportPath.IsInsideRepository(root));\n+    }\n+}\ndiff --git a/tests/Acme.Orders.Tests/ExportRootTests.cs b/tests/Acme.Orders.Tests/ExportRootTests.cs\nnew file mode 100644\n--- /dev/null\n+++ b/tests/Acme.Orders.Tests/ExportRootTests.cs\n@@ -0,0 +1,15 @@\n+using System;\n+using System.IO;\n+using Xunit;\n+\n+public class ExportRootTests\n+{\n+    [Fact]\n+    public void UnixRoot_IsRefused()\n+    {\n+        if (OperatingSystem.IsWindows())\n+            return;\n+        var root = Path.GetPathRoot(Path.GetTempPath());\n+        Assert.False(ExportPath.IsInsideRepository(root));\n+    }\n+}\ndiff --git a/src/Acme.Orders/ExportPath.cs b/src/Acme.Orders/ExportPath.cs\nnew file mode 100644\n--- /dev/null\n+++ b/src/Acme.Orders/ExportPath.cs\n@@ -0,0 +1,6 @@\n+using System.IO;\n+\n+public static class ExportPath\n+{\n+    public static bool IsInsideRepository(string path) => Path.GetPathRoot(path) != path;\n+}\n",
+  "policyYaml": "gate:\n  failThreshold: Major\n  advisoryOnly: false\n",
+  "expectGatePass": true
+}
