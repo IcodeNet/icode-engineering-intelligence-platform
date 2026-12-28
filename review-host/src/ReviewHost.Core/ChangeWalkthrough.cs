@@ -30,20 +30,25 @@ public sealed record WalkthroughFile(string Path, WalkthroughFileKind Kind, int 
 
 
 /// <summary>
-/// One row of the walkthrough. <see cref="Name"/> is a module (the first two directory levels, as the review effort estimate counts modules), or
-/// <c>.</c> for files at the repository root; <see cref="IsDocsAndConfig"/> marks the one combined row of the files that the estimate skips.
+/// One row of the walkthrough. <see cref="Name"/> is a module (the first two directory levels, as the review effort estimate counts modules),
+/// <c>.</c> for files at the repository root, or the source path of a code group; <see cref="IsDocsAndConfig"/> marks the one combined row of the files that the estimate skips.
 /// <see cref="Files"/> are the analysed files; <see cref="Deleted"/> are the files the change deletes, which no check reads, so their lines count only in the
 /// "What changed" text and the Files and Lines columns agree with the review effort estimate. <see cref="Skipped"/> are the binary files and the files over the
 /// size limit that <see cref="DiffService.FilterForReview"/> leaves out before any check reads them; only the combined row has them, and they too are named only
-/// in the "What changed" text.
+/// in the "What changed" text. <see cref="CodeFile"/> marks a code group: one changed source file (its path is also <see cref="Name"/>) with the tests that
+/// carry its name and the documents that name it, whose files are named by their whole path.
 /// </summary>
 public sealed record WalkthroughArea(
     string Name,
     bool IsDocsAndConfig,
     IReadOnlyList<WalkthroughFile> Files,
     IReadOnlyList<WalkthroughFile> Deleted,
-    IReadOnlyList<ReviewSkippedFile>? Skipped = null)
+    IReadOnlyList<ReviewSkippedFile>? Skipped = null,
+    string? CodeFile = null)
 {
+    /// <summary>True for a code group (<see cref="CodeFile"/> is set).</summary>
+    public bool IsCodeGroup => CodeFile != null;
+
     /// <summary>The skipped files, or none.</summary>
     public IReadOnlyList<ReviewSkippedFile> SkippedFiles => Skipped ?? Array.Empty<ReviewSkippedFile>();
 
@@ -330,7 +335,25 @@ public static class WalkthroughMarkdown
     {
         if (area.IsDocsAndConfig)
             return DocsAndConfigName;
+        if (area.CodeFile is { } source)
+            return CodeGroupCell(area, PathSpan(source, escapePipe: escapePipe));
         return area.Name == "." ? "Repository root" : PathSpan(area.Name, escapePipe: escapePipe);
+    }
+
+    /// <summary>
+    /// The name of a code group: the source and what joins it, as in "`src/a/SarifIngest.cs` and its 2 test files", "… and its test file and 1 document"
+    /// or "… and 2 documents".
+    /// </summary>
+    private static string CodeGroupCell(WalkthroughArea area, string source)
+    {
+        var tests = area.Files.Count(f => f.Kind == WalkthroughFileKind.Test);
+        var documents = area.Files.Count(f => f.Kind == WalkthroughFileKind.Docs);
+        var parts = new List<string>();
+        if (tests > 0)
+            parts.Add(tests == 1 ? "its test file" : string.Create(CultureInfo.InvariantCulture, $"its {tests} test files"));
+        if (documents > 0)
+            parts.Add(Counted(documents, "document", "documents"));
+        return parts.Count == 0 ? source : source + " and " + string.Join(" and ", parts);
     }
 
     private static string KindWord(WalkthroughFileKind kind, int count) => kind switch
@@ -368,7 +391,7 @@ public static class WalkthroughMarkdown
     // A file inside a module row is named relative to the module; the root and the combined row name the whole path.
     private static string Relative(WalkthroughArea area, string path)
     {
-        if (area.IsDocsAndConfig || area.Name == ".")
+        if (area.IsDocsAndConfig || area.IsCodeGroup || area.Name == ".")
             return path;
         var prefix = area.Name + "/";
         return path.StartsWith(prefix, StringComparison.Ordinal) ? path[prefix.Length..] : path;
