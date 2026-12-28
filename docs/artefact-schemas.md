@@ -109,6 +109,7 @@ A finding is looked up by its key: the rule id, except for these cases. A `PrRis
 | `DependencyReview-DeniedLicence`, `DependencyReview-LicenceNotAllowed` | Governance | Moderate (a licence policy decision) |
 | `DependencyReview-UnknownLicence` | Governance | Quick win |
 | `ArchitectureBoundary`, `CrossRepo-BoundaryViolation` | Maintainability | Moderate |
+| `Portability` | Functional correctness | Quick win |
 | `TestExpectation`, `ChangedLineCoverage` | Tests | Moderate |
 | `WorkItemLinkage` | Governance | Quick win |
 | `WorkItemContext` (EIP cut the work item context short) | Configuration | Quick win |

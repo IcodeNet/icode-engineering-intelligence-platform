@@ -173,6 +173,13 @@ aiInventory:
   enabled: false
   exclude: []                     # globs of changed files not to read, for example "test/fixtures/**"
 
+# Tests that depend on one operating system. Off by default. Name two or more of linux, windows and macos to turn it on. One Minor finding per added
+# line of a test file that uses a path root, the path separator, a drive letter or a /tmp path in a string, or two file names that differ only in
+# letter case, when the test has no platform guard or skip. The patterns are built in.
+portability:
+  platforms: []                   # for example [linux, windows]
+  exclude: []                     # globs of changed files not to read, for example "test/fixtures/**"
+
 prRisk:
   enabled: true
   warnIfChangedFilesOver: 50

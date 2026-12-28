@@ -19,7 +19,7 @@ public static class GoldenCaseEngine
     [
         "PrRisk", "ArchitectureBoundary", "SecretScan", "TestExpectation",
         "CrossRepoBoundary", "WorkItemLinkage", "ReasoningStub", "CustomRules", "AICodeReview", "PrHygiene", "ActionPinning", "DependencyReview",
-        "AiInventory",
+        "AiInventory", "Portability",
     ];
 
     /// <summary>The time a case's related pull requests are listed at; <see cref="GoldenHistoryCommit.DaysAgo"/> counts back from it, so output does not depend on the day.</summary>
@@ -424,6 +424,7 @@ public static class GoldenCaseEngine
         "ActionPinning" => new ActionPinningSkill().Evaluate(ctx),
         "DependencyReview" => new DependencyReviewSkill().Evaluate(ctx),
         "AiInventory" => new AiInventorySkill().Evaluate(ctx),
+        "Portability" => new PortabilitySkill().Evaluate(ctx),
         "AICodeReview" => EvaluateAiReview(ctx),
         _ => throw new ArgumentException($"Unknown golden skill '{name}'. Known: {string.Join(", ", KnownSkills)}."),
     };

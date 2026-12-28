@@ -136,6 +136,7 @@ public static class FindingTaxonomy
         ["PrHygiene-Scope"] = C(FindingCategories.Governance, FixEfforts.Moderate),
         ["PrHygiene-Docstrings"] = C(FindingCategories.Documentation, FixEfforts.Moderate),
         ["AiInventory"] = C(FindingCategories.Governance, FixEfforts.QuickWin),
+        ["Portability"] = C(FindingCategories.FunctionalCorrectness, FixEfforts.QuickWin),
         ["Templates"] = C(FindingCategories.Governance, FixEfforts.QuickWin),
         ["EIP-Policy-Lock"] = C(FindingCategories.Governance, FixEfforts.QuickWin),
         ["EIP-Config"] = C(FindingCategories.Configuration, FixEfforts.QuickWin),
