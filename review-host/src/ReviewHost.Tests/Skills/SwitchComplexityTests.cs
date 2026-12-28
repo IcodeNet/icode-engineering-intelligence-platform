@@ -337,9 +337,13 @@ public class SwitchComplexityTests : IDisposable
     [InlineData("case var (a, b): return 0;", 3)]
     [InlineData("case object o: return 0;", 3)]
     [InlineData("case { }: return 0;", 3)]
-    // A discard inside an "or" (`2 or _`) always matches but still counts: only a whole pattern that always matches is left out.
-    // This errs the safe way, with one path too many, never one too few.
-    [InlineData("case 2 or _: return 0;", 3)]
+    // An "or" pattern always matches when one of its alternatives does, also in brackets or inside another "or".
+    // With a `when` guard it can fail, and an "or" of values that compare can fail too.
+    [InlineData("case 2 or _: return 0;", 2)]
+    [InlineData("case 2 or (_): return 0;", 2)]
+    [InlineData("case (2 or 3) or _: return 0;", 2)]
+    [InlineData("case 2 or _ when x > 5: return 0;", 3)]
+    [InlineData("case 2 or 3: return 0;", 3)]
     public void CSharp_SwitchStatement_AlwaysMatchingCase_AddsNothing(string lastCase, int expectedCyclomatic)
     {
         var m = ParseSingle("src/C.cs", "c_sharp", $$"""
@@ -368,8 +372,11 @@ public class SwitchComplexityTests : IDisposable
     [InlineData("var (a, b) => 0", 3)]
     [InlineData("object o => 0", 3)]
     [InlineData("{ } => 0", 3)]
-    // A discard inside an "or" always matches but still counts, the safe way round.
-    [InlineData("2 or _ => 0", 3)]
+    // An "or" arm always matches when one of its alternatives does, unless a `when` guard can make it fail.
+    [InlineData("2 or _ => 0", 2)]
+    [InlineData("(2 or 3) or _ => 0", 2)]
+    [InlineData("2 or _ when x > 5 => 0", 3)]
+    [InlineData("2 or 3 => 0", 3)]
     public void CSharp_SwitchExpression_AlwaysMatchingArm_AddsNothing(string lastArm, int expectedCyclomatic)
     {
         var m = ParseSingle("src/C.cs", "c_sharp", $$"""
@@ -408,10 +415,17 @@ public class SwitchComplexityTests : IDisposable
     [InlineData("case True:", 3)]
     [InlineData("case False:", 3)]
     [InlineData("case (y,):", 3)]
-    // A wildcard or a bare name inside an "or" (`2 | _`) always matches but still counts: only a whole pattern that always matches is left out.
-    // This errs the safe way, with one path too many, never one too few.
-    [InlineData("case 2 | _:", 3)]
-    [InlineData("case (2 as y) | y:", 3)]
+    // An "or" (`2 | _`) always matches when one of its alternatives is a wildcard or a capture, also in brackets, bound with `as`
+    // or inside another "or". With an `if` guard it can fail, and an "or" of values that compare, such as `2 | 3`, can fail too.
+    [InlineData("case 2 | _:", 2)]
+    [InlineData("case (2 as y) | y:", 2)]
+    [InlineData("case (2 as y) | (_ as y):", 2)]
+    [InlineData("case 2 | (3 | _):", 2)]
+    [InlineData("case (2 | _):", 2)]
+    [InlineData("case 2 | _ if x:", 3)]
+    [InlineData("case (2 as y) | y if y:", 3)]
+    [InlineData("case 2 | 3:", 3)]
+    [InlineData("case 2 | Color.RED:", 3)]
     public void Python_AlwaysMatchingCase_AddsNothing(string lastCase, int expectedCyclomatic)
     {
         var m = ParseSingle("src/m.py", "python", $"""
