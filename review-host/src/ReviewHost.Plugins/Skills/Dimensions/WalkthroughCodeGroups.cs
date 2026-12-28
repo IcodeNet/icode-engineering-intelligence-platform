@@ -119,8 +119,8 @@ public static class WalkthroughCodeGroups
     /// The source file names that each document names in its added and unchanged lines of the diff, only on lines 1 to <see cref="MaxDocumentLines"/>
     /// of the new file. A name is a run of the characters that <see cref="IsNameRune"/> accepts (letters, digits and other numbers, combining marks,
     /// <c>_</c>, <c>-</c> and <c>.</c>), with a zero-width joiner (U+200D) between two of them, so a path or a code span names its last part; the full
-    /// stops and zero-width joiners at its end go, so a joiner left before a sentence's full stop does not stay on the name. Each name is compared in Unicode normalisation form C (see <see cref="Normalised"/>), so <paramref name="fileNames"/> must be in
-    /// that form too.
+    /// stops and zero-width joiners at its end go, so a joiner left before a sentence's full stop does not stay on the name. Each name is compared in
+    /// Unicode normalisation form C (see <see cref="Normalised"/>), so <paramref name="fileNames"/> must be in that form too.
     /// </summary>
     internal static Dictionary<string, HashSet<string>> NamesInDocuments(string unifiedDiff, HashSet<string> documents, HashSet<string> fileNames)
     {

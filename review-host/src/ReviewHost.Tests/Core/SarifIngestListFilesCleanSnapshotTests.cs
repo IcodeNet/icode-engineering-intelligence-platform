@@ -169,7 +169,7 @@ public sealed class SarifIngestListFilesCleanSnapshotTests : IDisposable
     [Fact]
     public void AfterTheEntryCap_NoMoreFoldersAreOpened()
     {
-        // 'a' sorts before the files, so it is queued first. With MaxEntriesListed - 2 files the whole tree fits and both folders are opened.
+        // 'a' sorts before the files, so it is pushed first. With MaxEntriesListed - 2 files the whole tree fits and both folders are opened.
         Touch("a/inside.txt");
         for (var i = 0; i < IngestLimits.MaxEntriesListed - 2; i++)
             Touch($"x{i:D4}.txt");
@@ -177,7 +177,7 @@ public sealed class SarifIngestListFilesCleanSnapshotTests : IDisposable
         Assert.False(listing.Truncated);
         Assert.Equal(2, probe.EntriesReadPerFolder.Count);
 
-        // Two more files put the top folder over the cap, so the walk stops there and 'a', still queued, is never opened.
+        // Two more files put the top folder over the cap, so the walk stops there and 'a', still on the stack, is never opened.
         Touch($"x{IngestLimits.MaxEntriesListed - 2:D4}.txt");
         Touch($"x{IngestLimits.MaxEntriesListed - 1:D4}.txt");
         (listing, probe) = ListWithProbe();

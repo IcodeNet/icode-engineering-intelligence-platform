@@ -553,7 +553,10 @@ public static partial class SarifIngest
         }
     }
 
-    /// <summary>A directory that is not a link is queued when it is within <see cref="IngestLimits.MaxDepth"/>, else marks the depth cut; anything else (a file or a link) is listed.</summary>
+    /// <summary>
+    /// A directory that is not a link is pushed onto the stack of folders still to open (last in, first out) when it is within
+    /// <see cref="IngestLimits.MaxDepth"/>, else marks the depth cut; anything else (a file or a link) is listed.
+    /// </summary>
     private static void AddEntry(DirectoryListing listing, FileSystemInfo entry, int depth)
     {
         var isDirectory = (entry.Attributes & FileAttributes.Directory) != 0;
