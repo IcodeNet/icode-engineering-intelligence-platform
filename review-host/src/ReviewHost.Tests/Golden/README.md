@@ -79,6 +79,8 @@
 | `case-62-security-surface-off-by-policy` | ActionPinning, security surface | The change of case 61 with `report.securitySurface.enabled: false` writes no security surface section (an empty `expected_security_surface.md`). |
 | `case-63-change-type-bug-fix-with-severity` | PrRisk, change type | The change type line of `report.md` (`expected_change_type.md`): the title prefix `fix(totals):` and the label `bug` of a recorded issue agree on `Bug fix`, and its label `severity: high` gives the severity of the issue fixed; AI review is off, so the AI reading is not checked. |
 | `case-64-change-type-off-by-policy` | PrRisk, change type | The change of case 63 with `report.changeType.enabled: false`: no line (an empty `expected_change_type.md`). |
+| `case-71-change-type-and-related-issue-from-branch` | PrRisk, change type, related issues | A title with no type prefix on the branch `refactor/split-order-reader` gives `Refactor` from the branch name, and the description's `Part of #41`, which closes nothing, is the one related issue, a link named in the description (`expected_change_type.md` holds the change type line and the related issues section). |
+| `case-72-related-issues-kept-apart-from-closing` | PrRisk, change type, related issues | The description closes #7 (a recorded issue labelled `bug`), names #3 with `Related to` and #5 in a list item, and has `See #9` only in a code block. The branch `fix/12-rounding` gives `Bug fix`, which the label agrees with, and the related issue #12. The related issues are #3, #5 and #12; #7 stays with the linked issue check and #9 is not read. |
 
 ## Case format
 
@@ -94,11 +96,12 @@ Each case is a folder under `Cases/` with two files, and an optional third.
 | `changedFiles` | yes | Changed file paths. |
 | `files` | no | Map of repository-relative path to file content; written to a temporary repository root (needed by checks that read files, such as ArchitectureBoundary). |
 | `prTitle`, `prBody` | no | PR text (work-item linkage, PR hygiene, AI context). |
+| `branch` | no | Head branch name (`GITHUB_HEAD_REF` in a run), which the change type and the related issues read. |
 | `unifiedDiff` | no | Unified diff, as a string or an array of lines. |
 | `policyYaml` | yes | Policy for the run, including `gate:` when `expectGatePass` is set. |
 | `expectGatePass` | no | Expected gate result, evaluated with the policy's gate and advisory-only plugins. |
 | `expectSuppressed` | no | Number of findings that suppressions (inline `eip-ignore` markers when enabled, and policy `suppressions`) must remove from the active list. Cases apply suppressions as the host does, and `expected_findings.json` lists only the active findings. |
-| `pullRequestNumber`, `repository` | no | The number of the pull request under review, which the related pull requests leave out, and the `owner/name` slug their links point to. |
+| `pullRequestNumber`, `repository` | no | The number of the pull request under review, which the related pull requests leave out, and the `owner/name` slug that their links and the related issue links point to. |
 | `gitHistory` | no | Base-branch commits, oldest first: `daysAgo` (before the fixed reference time of the engine), `subject`, optional `body`, `files`, `contents` (the text of some of those files, by path, so the case's diff can remove or change single lines; any other file is written as one line) and `merge` (the files change on a side branch merged with `--no-ff`). The engine builds them into a new git repository and lists the related pull requests with its tip as the base commit, which also stands for the merge base where the removed lines of the diff are blamed. |
 | `decisions` | no | Content of the baseline decisions file (`docs/baseline-decisions.md`). The engine computes the fingerprints, writes the file outside the repository root and applies it as the host does, with the engine's fixed reference date for `expires`; its notes are Info `EIP-Config` findings and dismissed findings count towards `expectSuppressed`. |
 | `linkedIssues` | no | Recorded issues that the pull request closes, each with the `reference` (`#12`) and the issue `body` as GitHub returned it. The engine keeps only the text under the body's `### Affected areas` heading, as the host does, so the scope check reads the same text as in a run, and an optional `labels` list of label names, which the change type reads. Each is open and is not a pull request. |
@@ -114,7 +117,7 @@ Each case is a folder under `Cases/` with two files, and an optional third.
 
 **`expected_pre_merge_checks.md`** (optional): the "Pre-merge checks" block of `report.md` that the case must produce; an empty file means no block. The PrHygiene plugin counts as run with `success` when the case names it in `skills`. A case without the file does not check it.
 
-**`expected_change_type.md`** (optional): the change type line of `report.md` that the case must produce from its title, recorded issues and changed files, with AI review off; an empty file means no line. A case without the file does not check it.
+**`expected_change_type.md`** (optional): the change type line of `report.md`, followed by the related issues section when the case names one, that the case must produce from its title, description, branch, recorded issues and changed files, with AI review off; an empty file means no line. A case without the file does not check it.
 
 **`expected_agent_prompt.md`** (optional): the "Prompt for AI agents" block of `report.md` that the case must produce from all its findings (suppressed ones included, which the block leaves out), with every text redacted with the policy's secret patterns; an empty file means no block. A case without the file does not check it.
 

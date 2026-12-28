@@ -11,14 +11,16 @@ using ReviewHost.Skills.Dimensions;
 namespace ReviewHost.Skills;
 
 /// <summary>
-/// Works out the change type of a pull request from three signals:
+/// Works out the change type of a pull request from these signals:
 /// <list type="bullet">
 /// <item><b>Title:</b> a type prefix such as <c>fix:</c>, <c>feat(api):</c> or <c>docs!:</c> (a conventional-commit prefix), or git's <c>Revert "…"</c>.</item>
+/// <item><b>Branch name:</b> only when the title has no type prefix, a type word and a slash at its start, such as <c>refactor/</c> or <c>fix/</c>.</item>
+/// <item><b>Description:</b> only when neither the title nor the branch name gives a type, the words "no behaviour change", which give Refactor.</item>
 /// <item><b>Linked issues:</b> the labels of the issues the pull request closes that the host read, such as <c>bug</c>, <c>type:feature</c> or <c>🐛 bug</c>.</item>
 /// <item><b>Files:</b> a change of only documentation, only tests, or only CI definitions. It confirms the title and labels: it gives the type only when they give
 /// none, and never makes the type "not sure".</item>
 /// </list>
-/// The type is the one the title and labels agree on (or the files type when they give none), or "not sure" when they disagree or nothing gives a type. For a
+/// The type is the one the first of title, branch name and description (the stated type) and the labels agree on (or the files type when they give none), or "not sure" when they disagree or nothing gives a type. For a
 /// bug fix, the severity of the issue fixed comes from the linked issue labels (<see cref="Severity"/>); "not checked" when the lookup did not run.
 /// </summary>
 public static class ChangeTypeBuilder
@@ -85,18 +87,17 @@ public static class ChangeTypeBuilder
     /// <summary>
     /// Builds the change type. <paramref name="title"/> is the pull request title (null on a merge queue run), <paramref name="linkedIssues"/> the host's
     /// lookup of the closing references (null when it did not run), <paramref name="changedFiles"/> every changed file, and <paramref name="aiOn"/> whether
-    /// AI review is on for the run.
+    /// AI review is on for the run. <paramref name="branch"/> is the head branch name (<c>GITHUB_HEAD_REF</c>, untrusted) and <paramref name="body"/> the
+    /// description; see <see cref="StatedType"/> for the order in which the title, the branch name and the description are read.
     /// </summary>
-    public static ChangeTypeSummary Build(string? title, LinkedIssueLookup? linkedIssues, IReadOnlyList<string> changedFiles, bool aiOn)
+    public static ChangeTypeSummary Build(string? title, LinkedIssueLookup? linkedIssues, IReadOnlyList<string> changedFiles, bool aiOn,
+        string? branch = null, string? body = null)
     {
         var signals = new List<string>();
         var types = new List<string>();
 
-        if (TitleType(title) is { } titleType)
-        {
-            types.Add(titleType);
-            signals.Add($"The title prefix says \"{titleType}\".");
-        }
+        var stated = StatedType(title, branch, body);
+        AddStated(types, signals, stated, branch);
 
         var labels = ReadLabels(linkedIssues);
         foreach (var labelType in labels.Select(l => LabelTypes.GetValueOrDefault(l)).OfType<string>().Distinct(StringComparer.Ordinal))
@@ -115,10 +116,73 @@ public static class ChangeTypeBuilder
 
         var type = distinct.Count == 1 ? distinct[0] : ChangeTypeNames.NotSure;
         if (distinct.Count > 1)
-            signals.Add("The title and the labels disagree, so the type is not sure.");
+            signals.Add($"The {stated?.Source ?? TitleSource} and the labels disagree, so the type is not sure.");
         var severity = type != ChangeTypeNames.BugFix ? null : linkedIssues == null ? ChangeTypeNames.NotChecked : Severity(labels);
         return new ChangeTypeSummary(type, severity, signals, aiOn ? ChangeTypeNames.AiNotBuilt : ChangeTypeNames.AiOff);
     }
+
+    // The stated type and its sentence, and a note when the title decides and the branch name prefix says another type.
+    private static void AddStated(List<string> types, List<string> signals, (string Type, string Sentence, string Source)? stated, string? branch)
+    {
+        if (stated is not { } first)
+            return;
+        types.Add(first.Type);
+        signals.Add(first.Sentence);
+        if (first.Source == TitleSource && BranchType(branch) is { } branchType && branchType != first.Type)
+            signals.Add($"The branch name prefix says \"{branchType}\"; the title prefix comes first, so it is not used.");
+    }
+
+    private const string TitleSource = "title";
+    private const string BranchSource = "branch name";
+    private const string DescriptionSource = "description";
+
+    /// <summary>
+    /// The type that the author states, from the first of these that gives one: the title prefix (<c>fix:</c>), then the branch name prefix (<c>fix/</c>),
+    /// then the words "no behaviour change" in the description (Refactor). Null when none gives a type. The source is "title", "branch name" or "description".
+    /// </summary>
+    internal static (string Type, string Sentence, string Source)? StatedType(string? title, string? branch, string? body)
+    {
+        if (TitleType(title) is { } titleType)
+            return (titleType, $"The title prefix says \"{titleType}\".", TitleSource);
+        if (BranchType(branch) is { } branchType)
+            return (branchType, $"The branch name prefix says \"{branchType}\".", BranchSource);
+        if (SaysNoBehaviourChange(body))
+            return (ChangeTypeNames.Refactor, $"The description says there is no behaviour change, so \"{ChangeTypeNames.Refactor}\".", DescriptionSource);
+        return null;
+    }
+
+    /// <summary>
+    /// The type of the branch name's first segment when it is a type word followed by <c>/</c> (<c>refactor/split-reader</c>, <c>fix/12-rounding</c>), with the
+    /// same words as the title prefix; null for any other name, or one that <see cref="RelatedIssueReferenceParser.SafeBranch"/> does not accept.
+    /// </summary>
+    internal static string? BranchType(string? branch)
+    {
+        if (RelatedIssueReferenceParser.SafeBranch(branch) is not { } name)
+            return null;
+        var slash = name.IndexOf('/');
+        return slash > 0 ? PrefixTypes.GetValueOrDefault(name[..slash]) : null;
+    }
+
+    private static readonly Regex NoBehaviourChange = new(@"(?<![\w-])no\s+(?:behaviou?r(?:al)?|functional)\s+changes?(?![\w-])",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, MatchTimeout);
+
+    /// <summary>True when the description, outside code blocks and HTML comments, says "no behaviour change" (or "no behavior changes", "no functional change").</summary>
+    internal static bool SaysNoBehaviourChange(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body))
+            return false;
+        try
+        {
+            return NoBehaviourChange.IsMatch(RelatedIssueReferenceParser.ProseText(body));
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>The words that a title or branch prefix may use, for the test that keeps <see cref="BranchPrefixes"/> the same.</summary>
+    internal static IReadOnlyCollection<string> PrefixWords => PrefixTypes.Keys;
 
     // The normalised labels of the linked issues that the lookup read and that are not pull requests.
     private static List<string> ReadLabels(LinkedIssueLookup? linkedIssues) =>

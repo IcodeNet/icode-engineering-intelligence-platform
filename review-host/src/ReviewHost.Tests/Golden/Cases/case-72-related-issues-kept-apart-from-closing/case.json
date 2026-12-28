@@ -1,0 +1,21 @@
+{
+  "description": "acme-orders-web: closing and related references kept apart. The description closes #7 (a recorded issue with the label bug), names #3 with \"Related to\" and #5 in a list item, and shows \"See #9\" only inside a code block, which is not read. The branch fix/12-rounding gives the type Bug fix, which the label agrees with, and the related issue #12. The related issues are #3, #5 and #12; #7 stays with the linked issue check (expected_change_type.md).",
+  "changedFiles": [
+    "src/web/totals.ts"
+  ],
+  "prTitle": "Round the order totals",
+  "prBody": "Fixes #7\n\nRelated to #3.\n\n- #5 needs the same rounding\n\n```\nSee #9\n```\n",
+  "branch": "fix/12-rounding",
+  "repository": "acme-co/acme-orders-web",
+  "linkedIssues": [
+    {
+      "reference": "#7",
+      "body": "### What needs doing and why\n\nTotals show too many decimal places.\n",
+      "labels": [
+        "bug"
+      ]
+    }
+  ],
+  "unifiedDiff": "diff --git a/src/web/totals.ts b/src/web/totals.ts\n--- a/src/web/totals.ts\n+++ b/src/web/totals.ts\n@@ -1,3 +1,3 @@\n export function total(order: Order): number {\n-  return order.sum;\n+  return Math.round(order.sum * 100) / 100;\n }\n",
+  "expectGatePass": true
+}

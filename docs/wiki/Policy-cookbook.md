@@ -38,7 +38,7 @@ Defaults that matter when you write a section:
 | `report` | `mergeRisk.enabled` | On: `report.md` and the comment carry the [merge risk](#merge-risk) line, and the workflow outputs `merge-risk` and `merge-risk-sha` are set |
 | `report` | `securitySurface.enabled` | On: `report.md` and the comment carry the folded [security surface](#security-surface) rating, and `run-summary.json` has `SecuritySurface` |
 | `report` | `reviewDetails.enabled` | On: `report.md` and the comment end with the [review details](#review-details) block |
-| `report` | `changeType.enabled` | On: `report.md` and the comment carry the [change type](#change-type) line |
+| `report` | `changeType.enabled` | On: `report.md` and the comment carry the [change type](#change-type) line and the [related issues](#related-issues) list |
 | `report` | `agentPrompt.enabled` | On: `report.md` and the comment carry the [prompt for AI agents](#prompt-for-ai-agents) block |
 | `report` | `sinceLastReview.enabled` | On: `report.md` and the comment carry the [since last review](#since-last-review) block on pull request runs |
 | `dashboard` | `details` | On: `dashboard-record.json` lists every finding; see [Dashboard record](../dashboard-record.md) |
@@ -1432,11 +1432,12 @@ The change type names the kind of change in a word or two, and for a bug fix how
 
 Unfold it to see the signals that gave the type and the AI reading.
 
-- **Signals.** Three fixed rules. The title: a type prefix at its start (a conventional-commit prefix: a short word and a colon, such as `fix:`, `feat(api):` or `docs!:`), or git's own `Revert "…"` title. The linked issues: the labels of the issues that the pull request closes and that the run read, such as `bug`, `enhancement`, `type: documentation`, `type:bug` or `🐛 bug` (case, a `type:` or `kind/` prefix, and emoji or symbols around the word do not matter). The files: a change of only documentation, only tests or only CI definitions.
-- **Files confirm.** The files give the type only when the title and the labels give none. Otherwise they only confirm, so `fix(docs): typo` that changes only `README.md` is `Bug fix`, and `chore(ci): bump` that changes only workflow files is `Chore`.
+- **Signals.** Fixed rules. The title: a type prefix at its start (a conventional-commit prefix: a short word and a colon, such as `fix:`, `feat(api):` or `docs!:`), or git's own `Revert "…"` title. The branch name: a type word and a slash at its start, such as `refactor/`, `fix/`, `feat/`, `docs/`, `test/`, `chore/` or `perf/`, with the same words as the title prefix. The description: the words "no behaviour change" (also "no behavior changes" or "no functional change"), outside code blocks, which give `Refactor`. The linked issues: the labels of the issues that the pull request closes and that the run read, such as `bug`, `enhancement`, `type: documentation`, `type:bug` or `🐛 bug` (case, a `type:` or `kind/` prefix, and emoji or symbols around the word do not matter). The files: a change of only documentation, only tests or only CI definitions.
+- **Order of the stated type.** The title, the branch name and the description are read in that order, and the first that gives a type is the stated type; the ones after it are not used. So `fix: round totals` on the branch `refactor/totals` is `Bug fix`, and the folded block says that the branch name prefix was not used. A title with no prefix on the branch `refactor/split-reader` is `Refactor`. The branch name is the head branch of the pull request (`GITHUB_HEAD_REF`, which the reusable workflow and the composite action pass); it is untrusted text, and a name over 255 characters or with white space or a control character is not read.
+- **Files confirm.** The files give the type only when the stated type (from the title, the branch name or the description) and the labels give none, so a change of only `README.md` on the branch `refactor/split` is `Refactor`. Otherwise they only confirm, so `fix(docs): typo` that changes only `README.md` is `Bug fix`, and `chore(ci): bump` that changes only workflow files is `Chore`.
 - **CI definitions.** Files under `.github/workflows/`, `.github/actions/`, `.circleci/`, `.buildkite/`, `.gitlab/ci/` or `.azure-pipelines/`, and pipeline files such as `.gitlab-ci.yml`, `azure-pipelines.yml`, `Jenkinsfile`, `bitbucket-pipelines.yml`, `.travis.yml`, `appveyor.yml` and `.drone.yml`. Deployment files (Helm `charts/`, `k8s/`, `deploy/`, `docker-compose`) and package manifests such as `package.json` are not CI.
 - **Types.** `Bug fix`, `Feature`, `Performance`, `Refactor`, `Documentation`, `Tests`, `Build or CI`, `Chore`, `Style` and `Revert`.
-- **Not sure.** When nothing gives a type, or the title and the labels give different types, the type is `not sure`, and the folded block says why. EIP never guesses.
+- **Not sure.** When nothing gives a type, or the stated type and the labels give different types, the type is `not sure`, and the folded block says why. EIP never guesses.
 - **Severity of the issue fixed.** For a bug fix only, from the labels of the linked issues, with one mapping. Severity labels decide; priority labels count only when no severity label is present. One level gives the severity, labels that disagree give `not sure`, no such label gives `not stated`, and a run that did not look up the linked issues gives `not checked`.
 
   | Label | Examples | Critical | High | Medium | Low |
@@ -1448,14 +1449,29 @@ Unfold it to see the signals that gave the type and the AI reading.
   So `p1` and `priority: 1` are both `High`, and `sev1` is `Critical`, as incident severity scales count.
 - **Linked issues.** The labels are read only when the run looks up the linked issues, which it does when the [linked issue state](#linked-issue-state) rule or the [scope check](#changes-in-scope) with linked issues is on. Otherwise the title and the files decide, and the severity of a bug fix is `not checked`.
 - **AI reading.** The line says "AI reading: not checked". With AI review off it says that AI review is off; with it on, it says that the AI review does not read the change type. An AI reading is planned.
-- **Display only.** The line holds fixed words only, never the title, a label or a file name. It adds no finding and never changes the gate.
-- **Switch.** On by default. `false` leaves the line out. A value that is not a boolean is an Info `EIP-Config` finding and the line stays on.
+- **Display only.** The line holds fixed words only, never the title, the branch name, a label or a file name. It adds no finding and never changes the gate.
+- **Switch.** On by default. `false` leaves the line and the [related issues](#related-issues) list out. A value that is not a boolean is an Info `EIP-Config` finding and the line stays on.
 
 ```yaml
 report:
   changeType:
     enabled: false   # default true
 ```
+
+### Related issues
+
+Right after the change type line, `report.md` and the pull request comment carry a folded "Related issues" list: the issues of this repository that the pull request names without closing them. For example, a pull request on the branch `refactor/split-order-reader` whose description says `Part of #41` lists issue 41 as named in the description.
+
+- **Description forms.** One of these words, in any case and with an optional colon, then `#12`, `<org>/<repo>#12` of this repository, or this repository's issue URL on the run's GitHub server: `Part of`, `Related to`, `Relates to`, `Related`, `See`, `See also`, `Ref`, `Refs`, `Reference`, `References`. A list item (a line that starts with `-`, `*`, `+` or `1.`) also counts every bare `#12` and `<org>/<repo>#12` of this repository in it.
+- **Branch name forms.** A number at the start of a segment after a type prefix (`fix/12-rounding`, `refactor/12`), at the very start of the name (`12-rounding`), or after `issue`, `issues` or `gh` (`issue-12`, `feature/issues/12`, `gh-12`). A date such as `release/2026-12` is not read, because `release` is not a type prefix.
+- **Not read.** Text in fenced code blocks (`` ``` `` or `~~~`, closed by the same marker at least as long with nothing but spaces after it), code spans (also over a line break) and HTML comments; a number with digits other than 0 to 9; another repository's issue; a URL on another host; `#12a`; and a bare `#12` outside a list item, which is too often something else.
+- **Closing references stay apart.** An issue that the title or the description closes (`Fixes #12`, `Closes #12`, `Resolves #12`) is not in this list, also when the description names it again or the branch carries its number. The [linked issue state](#linked-issue-state) check reads only closing references.
+- **Order and cap.** The description's issues in their order, then the branch name's issue; an issue named in both is listed once, as named in both. At most 10 are listed, and the list says how many more were found.
+- **Numbers only.** Each issue is a link built from the repository and the number. The list reads no issue title: the host keeps no issue text apart from labels and the affected areas of the issues it looks up.
+- **Match by meaning.** An issue that the text does not name could be found only by meaning, with AI. The list says "Match by meaning: not checked": with AI review off it says that AI review is off; with it on, that the AI review does not look for such issues.
+- **Display only.** The list adds no finding and never changes the gate. It follows `report.changeType.enabled`, and it is left out when no related issue is found.
+
+The split with [related pull requests](#related-pull-requests): that section lists the pull requests found from the git history of the changed lines and files; this list holds the issues that the description and the branch name name.
 
 ## Merge risk
 
