@@ -36,10 +36,10 @@ public class ChangeWalkthroughTests
     {
         var files = new[]
         {
-            "src/orders/pricing.ts", "src/orders/checkout.ts", "src/orders/checkout.test.ts", "src/billing/invoice.ts",
+            "src/orders/pricing.ts", "src/orders/checkout.ts", "src/orders/cart.test.ts", "src/billing/invoice.ts",
             ".github/workflows/ci.yml", "README.md", "docs/guide.md", "config/app.json", "src/orders/Api.g.cs", "Makefile"
         };
-        var diff = FileDiff("src/orders/pricing.ts", 60, 0, "new") + FileDiff("src/orders/checkout.ts", 40, 25) + FileDiff("src/orders/checkout.test.ts", 20, 5)
+        var diff = FileDiff("src/orders/pricing.ts", 60, 0, "new") + FileDiff("src/orders/checkout.ts", 40, 25) + FileDiff("src/orders/cart.test.ts", 20, 5)
             + FileDiff("src/billing/invoice.ts", 12, 3) + FileDiff(".github/workflows/ci.yml", 4, 1) + FileDiff("README.md", 3, 1)
             + FileDiff("docs/guide.md", 10, 0) + FileDiff("config/app.json", 2, 2) + FileDiff("src/orders/Api.g.cs", 300, 0)
             + FileDiff("Makefile", 1, 1) + FileDiff("src/legacy/oldExport.ts", 0, 30, "deleted");
@@ -61,8 +61,8 @@ public class ChangeWalkthroughTests
     [Fact]
     public void TheTable_ListsAreasByChangedLines_WithWhatChanged()
     {
-        var files = new[] { "src/orders/pricing.ts", "src/orders/checkout.ts", "src/orders/checkout.test.ts", "src/billing/invoice.ts", "Makefile" };
-        var diff = FileDiff("src/orders/pricing.ts", 60, 0, "new") + FileDiff("src/orders/checkout.ts", 40, 25) + FileDiff("src/orders/checkout.test.ts", 20, 5)
+        var files = new[] { "src/orders/pricing.ts", "src/orders/checkout.ts", "src/orders/cart.test.ts", "src/billing/invoice.ts", "Makefile" };
+        var diff = FileDiff("src/orders/pricing.ts", 60, 0, "new") + FileDiff("src/orders/checkout.ts", 40, 25) + FileDiff("src/orders/cart.test.ts", 20, 5)
             + FileDiff("src/billing/invoice.ts", 12, 3) + FileDiff("Makefile", 1, 1) + FileDiff("src/legacy/oldExport.ts", 0, 30, "deleted");
 
         var section = Section(ChangeWalkthroughBuilder.Build(files, diff));

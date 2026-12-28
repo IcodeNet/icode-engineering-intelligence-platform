@@ -9,6 +9,7 @@ namespace ReviewHost.Skills.Dimensions;
 /// form one combined row. A file that the change deletes is not analysed, so it adds no file or line to a row and is named in its "What changed" text.
 /// The files that <see cref="DiffService.Filter"/> leaves out as binary or over the size limit are named in the combined row the same way, with their reason;
 /// a path it leaves out as missing (a deleted file, a submodule, a symbolic link to a directory) or unreadable is not named.
+/// Last, <see cref="WalkthroughCodeGroups"/> moves a source file with the tests that carry its name and the documents that name it to a row of its own.
 /// </summary>
 public static class ChangeWalkthroughBuilder
 {
@@ -27,7 +28,7 @@ public static class ChangeWalkthroughBuilder
         var seen = areas.AddAnalysed(changedFiles, lines, headers.Added);
         areas.AddDeleted(headers.Deleted, seen, headers.DeletedLines);
         areas.AddSkipped(skipped ?? Array.Empty<ReviewSkippedFile>(), seen, headers.Deleted);
-        return areas.ToWalkthrough();
+        return WalkthroughCodeGroups.Apply(areas.ToWalkthrough(), unifiedDiff);
     }
 
     /// <summary>The kind of a changed file. A counted file is a test, config (a CI definition or dependency manifest) or source; a skipped one is generated, docs, config or binary.</summary>
