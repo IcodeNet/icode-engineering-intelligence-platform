@@ -35,28 +35,101 @@ public class FindingTaxonomyTests : IDisposable
     private static readonly FindingFix OneLineFix = new() { StartLine = 3, EndLine = 3, ReplacementText = "const x = 1;" };
 
     // The forms the scan reads in a production source file:
-    // - Rule = <right-hand side>, where the right-hand side is a string literal, a string constant (of the same file for a bare name, the only constant of
-    //   that name in the source for a dotted one) or one of AllowedRuleExpressions; anything else is unresolved and fails the scan;
+    // - Rule = <right-hand side>, where the right-hand side is a string literal, a string constant or one of AllowedRuleExpressions for that file;
+    //   anything else is unresolved and fails the scan;
+    // - the rule argument of PrHygieneSkill.Make, the helper that takes the rule as a parameter, which must be a string literal or a string constant;
     // - a constant whose name holds Rule;
     // - a literal finding id of a rule that is looked up by finding id (PrRisk-..., DependencyReview-...); an interpolated one ($"PrRisk-{...}") fails the scan.
+    // A string constant is a bare name of the same file or TypeName.Const, where TypeName is the type that declares it. A member of an instance, such as
+    // x.Rule, is never resolved as a constant, even when one constant of that name exists.
     private static readonly Regex RuleAssignment = new(@"\bRule\s*=(?!=)\s*(?<rhs>[^,;\r\n}]+?)\s*(?=[,;\r\n}])", RegexOptions.CultureInvariant);
+    private static readonly Regex RuleHelperCall = new(@"(?<![\w.])(?<!\bFinding\s+)(?<qualifier>PrHygieneSkill\.)?Make\(\s*[^,()]+,\s*(?<arg>[^,]+?)\s*,", RegexOptions.CultureInvariant);
     private static readonly Regex RuleConstant = new(@"const\s+string\s+\w*Rule\w*\s*=\s*""(?<id>[^""]+)""", RegexOptions.CultureInvariant);
-    private static readonly Regex StringConstant = new(@"const\s+string\s+(?<name>\w+)\s*=\s*""(?<value>[^""]*)""", RegexOptions.CultureInvariant);
+    private static readonly Regex StringConstant = new(@"const\s+string\s+(?<name>\w+)\s*=\s*(?<rhs>[^;]+?)\s*;", RegexOptions.CultureInvariant);
+    private static readonly Regex TypeDeclaration = new(@"\b(?:class|struct|record|interface)\s+(?<type>[A-Z]\w*)", RegexOptions.CultureInvariant);
     private static readonly Regex StringLiteral = new(@"^""(?<id>[^""]*)""$", RegexOptions.CultureInvariant);
-    private static readonly Regex DottedName = new(@"^(?:\w+\.)*(?<name>\w+)$", RegexOptions.CultureInvariant);
+    private static readonly Regex BareName = new(@"^(?<name>\w+)$", RegexOptions.CultureInvariant);
+    private static readonly Regex TypeQualifiedName = new(@"^(?:\w+\.)*(?<type>[A-Z]\w*)\.(?<name>\w+)$", RegexOptions.CultureInvariant);
     private static readonly Regex FindingIdLiteral = new(@"(?<!\$)""(?<id>(?:PrRisk|DependencyReview)-[A-Za-z]+)""", RegexOptions.CultureInvariant);
     private static readonly Regex FindingIdInterpolated = new(@"\$""(?:PrRisk|DependencyReview)-[^""]*""", RegexOptions.CultureInvariant);
 
+    /// <summary>The file of <see cref="PrHygieneSkill"/>, where the helper <c>Make</c> is called without its type name.</summary>
+    private const string PrHygieneSkillFile = "ReviewHost.Plugins/Skills/PrHygieneSkill.cs";
+
     /// <summary>
-    /// Right-hand sides of <c>Rule =</c> that the scan cannot resolve to one id and accepts, each for a reason: a rule chosen from constants that the scan reads
-    /// anyway (<c>rule</c> in PrHygieneSkill), a rule named by the policy, a scanner or the AI model (custom rules, policy suppressions, SARIF ingest, AI review),
-    /// and records other than a finding that copy a rule (fix artefacts, the dashboard record).
+    /// Right-hand sides of <c>Rule =</c> that the scan cannot resolve to one id and accepts, each only in its own file (the path under <c>review-host/src</c>),
+    /// for a reason: the <c>rule</c> parameter of <c>PrHygieneSkill.Make</c>, whose callers the scan checks instead (<see cref="RuleHelperCall"/>); a rule
+    /// named by the policy, a scanner or the AI model (custom rules, policy suppressions, SARIF ingest, AI review); and records other than a finding that copy
+    /// a rule (fix artefacts, the dashboard record). An entry that no longer matches any assignment fails the scan, so the list cannot grow stale.
     /// </summary>
-    private static readonly HashSet<string> AllowedRuleExpressions = new(StringComparer.Ordinal)
+    private static readonly HashSet<(string File, string Expression)> AllowedRuleExpressions =
+    [
+        (PrHygieneSkillFile, "rule"),
+        ("ReviewHost.Plugins/Skills/CustomRulesSkill.cs", "rule.RuleName"),
+        ("ReviewHost.Core/PolicyLoader.cs", "rule"),
+        ("ReviewHost.Core/SarifIngest.cs", "rule"),
+        ("ReviewHost.Core/DashboardRecordWriter.cs", "Clean(f.Rule) ?? \"\""),
+        ("ReviewHost.Plugins.AI/AICodeReviewPlugin.cs", "rule"),
+        ("ReviewHost.Plugins.AI/AICodeReviewPlugin.cs", "string.Equals(rule"),
+        ("ReviewHost.Plugins.AI/AiFindingValidator.cs", "IsValidRule(finding.Rule) ? finding.Rule : DefaultRule"),
+        ("ReviewHost.Plugins.AI/AiReplyParser.cs", "ReadString(item"),
+        ("ReviewHost.Plugins.AI/Autofix/FixArtefacts.cs", "Text(item"),
+        ("ReviewHost.Plugins.AI/Autofix/FixArtefacts.cs", "Clean(f.Rule)"),
+        ("ReviewHost.Plugins.AI/Autofix/FixRun.cs", "finding.Rule"),
+    ];
+
+    /// <summary>What the scan found: the ids, the places it could not resolve, and the allow-list entries it used.</summary>
+    internal sealed record ScanResult(SortedSet<string> Ids, List<string> Unresolved, HashSet<(string File, string Expression)> Allowed)
     {
-        "rule", "rule.RuleName", "finding.Rule", "f.Rule",
-        "IsValidRule(finding.Rule) ? finding.Rule : DefaultRule", "ReadString(item", "string.Equals(rule", "Text(item", "Clean(f.Rule)", "Clean(f.Rule) ?? \"\"",
-    };
+        public ScanResult() : this(new SortedSet<string>(StringComparer.Ordinal), [], []) { }
+    }
+
+    /// <summary>One <c>const string</c> declaration: its file, the type that declares it, its name and its right-hand side.</summary>
+    internal sealed record ConstantDeclaration(string File, string Type, string Name, string Rhs);
+
+    /// <summary>The values of the string constants of the source, by file and bare name, and by type and name.</summary>
+    internal sealed class ConstantTable
+    {
+        private readonly Dictionary<string, HashSet<string>> _byFile = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, HashSet<string>> _byType = new(StringComparer.Ordinal);
+
+        /// <summary>Reads the declarations, resolving a constant that names another constant, up to a chain of five.</summary>
+        public ConstantTable(IReadOnlyList<ConstantDeclaration> declarations)
+        {
+            for (var pass = 0; pass < 5; pass++)
+                foreach (var d in declarations)
+                    if (Resolve(d.File, d.Rhs) is { } value)
+                    {
+                        Add(_byFile, $"{d.File}|{d.Name}", value);
+                        Add(_byType, $"{d.Type}.{d.Name}", value);
+                    }
+        }
+
+        private static void Add(Dictionary<string, HashSet<string>> map, string key, string value)
+        {
+            if (!map.TryGetValue(key, out var values))
+                map[key] = values = new HashSet<string>(StringComparer.Ordinal);
+            values.Add(value);
+        }
+
+        /// <summary>
+        /// The id an expression of <paramref name="file"/> names, or null: a string literal, a bare constant of the same file, or <c>TypeName.Const</c> of the
+        /// type that declares it. A bare name that is not a constant of the file may be a property or a local, and <c>x.Rule</c> is a member of an instance.
+        /// </summary>
+        public string? Resolve(string file, string expression)
+        {
+            if (StringLiteral.Match(expression) is { Success: true } literal)
+                return literal.Groups["id"].Value;
+            if (BareName.Match(expression) is { Success: true } bare)
+                return Single(_byFile, $"{file}|{bare.Groups["name"].Value}");
+            if (TypeQualifiedName.Match(expression) is { Success: true } qualified)
+                return Single(_byType, $"{qualified.Groups["type"].Value}.{qualified.Groups["name"].Value}");
+            return null;
+        }
+
+        private static string? Single(Dictionary<string, HashSet<string>> map, string key) =>
+            map.TryGetValue(key, out var values) && values.Count == 1 ? values.First() : null;
+    }
 
     private static string SourceRoot()
     {
@@ -67,94 +140,156 @@ public class FindingTaxonomyTests : IDisposable
         return Path.Combine(dir!.FullName, "review-host", "src");
     }
 
-    private static List<(string Path, string Text)> ProductionSources()
+    /// <summary>The production source files, each with its path under <c>review-host/src</c> (with <c>/</c>) and its text.</summary>
+    private static List<(string File, string Text)> ProductionSources()
     {
+        var root = SourceRoot();
         var sep = Path.DirectorySeparatorChar;
-        return Directory.EnumerateFiles(SourceRoot(), "*.cs", SearchOption.AllDirectories)
+        return Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Contains($"{sep}ReviewHost.Tests{sep}", StringComparison.Ordinal) && !f.Contains($"{sep}obj{sep}", StringComparison.Ordinal)
                 && !f.EndsWith($"{sep}FindingTaxonomy.cs", StringComparison.Ordinal))
             .OrderBy(f => f, StringComparer.Ordinal)
-            .Select(f => (f, File.ReadAllText(f)))
+            .Select(f => (Path.GetRelativePath(root, f).Replace('\\', '/'), File.ReadAllText(f)))
             .ToList();
     }
 
-    private static Dictionary<string, string> ConstantsOf(string text)
+    /// <summary>The <c>const string</c> declarations of one file, each with the type declared last before it.</summary>
+    internal static IEnumerable<ConstantDeclaration> ConstantsOf(string file, string text)
     {
-        var constants = new Dictionary<string, string>(StringComparer.Ordinal);
+        var types = TypeDeclaration.Matches(text);
         foreach (Match m in StringConstant.Matches(text))
-            constants.TryAdd(m.Groups["name"].Value, m.Groups["value"].Value);
-        return constants;
-    }
-
-    /// <summary>The id a <c>Rule =</c> right-hand side names, or null when the scan cannot resolve it.</summary>
-    private static string? Resolve(string rhs, Dictionary<string, string> local, Dictionary<string, HashSet<string>> global)
-    {
-        if (StringLiteral.Match(rhs) is { Success: true } literal)
-            return literal.Groups["id"].Value;
-        if (DottedName.Match(rhs) is not { Success: true } dotted)
-            return null;
-        var name = dotted.Groups["name"].Value;
-        // A bare name is a constant of the same file or it is not resolved (it may be a property or a local); a dotted name is the only constant of that name.
-        if (!rhs.Contains('.'))
-            return local.TryGetValue(name, out var value) ? value : null;
-        return global.TryGetValue(name, out var values) && values.Count == 1 ? values.First() : null;
+        {
+            var type = types.LastOrDefault(t => t.Index < m.Index)?.Groups["type"].Value ?? "";
+            yield return new ConstantDeclaration(file, type, m.Groups["name"].Value, m.Groups["rhs"].Value);
+        }
     }
 
     /// <summary>
-    /// Every rule id and every finding id of a rule looked up by finding id that the production code writes, read from the source, and the places the scan
-    /// could not resolve. A new rule without an entry, or a rule the scan cannot read, fails <see cref="EveryRuleInTheSource_HasATableEntry"/>.
+    /// Every rule id and every finding id of a rule looked up by finding id that the production code writes, read from the source, the places the scan
+    /// could not resolve and the allow-list entries it used. A new rule without an entry, or a rule the scan cannot read, fails
+    /// <see cref="EveryRuleInTheSource_HasATableEntry"/>.
     /// </summary>
-    internal static (SortedSet<string> Ids, List<string> Unresolved) RuleIdsInSource()
+    internal static ScanResult RuleIdsInSource()
     {
         var sources = ProductionSources();
-        var global = GlobalConstants(sources);
-        var ids = new SortedSet<string>(StringComparer.Ordinal);
-        var unresolved = new List<string>();
-        foreach (var (path, text) in sources)
-            ScanFile(Path.GetFileName(path), text, global, ids, unresolved);
-        return (ids, unresolved);
+        var constants = new ConstantTable(sources.SelectMany(s => ConstantsOf(s.File, s.Text)).ToList());
+        var result = new ScanResult();
+        foreach (var (file, text) in sources)
+            ScanFile(file, text, constants, result);
+        return result;
     }
 
-    /// <summary>Every string constant of the production source, by name, with each value it has.</summary>
-    private static Dictionary<string, HashSet<string>> GlobalConstants(List<(string Path, string Text)> sources)
+    /// <summary>Adds what one source file writes to <paramref name="result"/>: its ids, the places it cannot resolve and the allow-list entries it uses.</summary>
+    internal static void ScanFile(string file, string text, ConstantTable constants, ScanResult result)
     {
-        var global = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-        foreach (var (name, value) in sources.SelectMany(s => ConstantsOf(s.Text)))
-        {
-            if (!global.TryGetValue(name, out var values))
-                global[name] = values = new HashSet<string>(StringComparer.Ordinal);
-            values.Add(value);
-        }
-        return global;
-    }
-
-    /// <summary>Adds the ids that one source file writes to <paramref name="ids"/>, and the places it cannot resolve to <paramref name="unresolved"/>.</summary>
-    private static void ScanFile(string where, string text, Dictionary<string, HashSet<string>> global, SortedSet<string> ids, List<string> unresolved)
-    {
-        var local = ConstantsOf(text);
         foreach (Match m in RuleAssignment.Matches(text))
-        {
-            var rhs = m.Groups["rhs"].Value;
-            if (Resolve(rhs, local, global) is { } id)
-                ids.Add(id);
-            else if (!AllowedRuleExpressions.Contains(rhs))
-                unresolved.Add($"{where}: Rule = {rhs}");
-        }
+            Check(file, m.Groups["rhs"].Value, "Rule = ", allowList: true, constants, result);
+        foreach (Match m in RuleHelperCall.Matches(text).Where(m => m.Groups["qualifier"].Success || file == PrHygieneSkillFile))
+            Check(file, m.Groups["arg"].Value, "PrHygieneSkill.Make(id, ", allowList: false, constants, result);
         foreach (Match m in RuleConstant.Matches(text).Concat(FindingIdLiteral.Matches(text)))
-            ids.Add(m.Groups["id"].Value);
-        unresolved.AddRange(FindingIdInterpolated.Matches(text).Select(m => $"{where}: {m.Value}"));
+            result.Ids.Add(m.Groups["id"].Value);
+        result.Unresolved.AddRange(FindingIdInterpolated.Matches(text).Select(m => $"{file}: {m.Value}"));
+    }
+
+    /// <summary>Adds the id one expression names, or the allow-list entry it matches, or else records it as unresolved.</summary>
+    private static void Check(string file, string expression, string form, bool allowList, ConstantTable constants, ScanResult result)
+    {
+        if (constants.Resolve(file, expression) is { } id)
+            result.Ids.Add(id);
+        else if (allowList && AllowedRuleExpressions.Contains((file, expression)))
+            result.Allowed.Add((file, expression));
+        else
+            result.Unresolved.Add($"{file}: {form}{expression}");
+    }
+
+    /// <summary>Scans one made-up source file, with the given constant declarations of the other files.</summary>
+    private static ScanResult ScanOne(string file, string text, params ConstantDeclaration[] others)
+    {
+        var constants = new ConstantTable(ConstantsOf(file, text).Concat(others).ToList());
+        var result = new ScanResult();
+        ScanFile(file, text, constants, result);
+        return result;
     }
 
     [Fact]
     public void EveryRuleInTheSource_HasATableEntry()
     {
-        var (ids, unresolved) = RuleIdsInSource();
+        var (ids, unresolved, allowed) = RuleIdsInSource();
         Assert.True(ids.Count >= 45, $"the source scan found only {ids.Count} ids: {string.Join(", ", ids)}");
-        Assert.True(unresolved.Count == 0, "rule ids the scan cannot resolve (use a string constant, or add the expression to AllowedRuleExpressions with its reason): " + string.Join("; ", unresolved));
+        Assert.True(unresolved.Count == 0, "rule ids the scan cannot resolve (use a string constant, or add the file and the expression to AllowedRuleExpressions with its reason): " + string.Join("; ", unresolved));
+        var unused = AllowedRuleExpressions.Except(allowed).Select(e => $"{e.File}: {e.Expression}").ToList();
+        Assert.True(unused.Count == 0, "AllowedRuleExpressions entries that no Rule = assignment uses any more: " + string.Join("; ", unused));
 
         // The rules looked up by finding id hold their ids in the table instead. AI-General is the default AI rule, which names no category.
         var missing = ids.Where(id => !FindingTaxonomy.FindingIdRules.Contains(id) && id != AiFindingValidator.DefaultRule && !FindingTaxonomy.Table.ContainsKey(id)).ToList();
         Assert.True(missing.Count == 0, "rules without a FindingTaxonomy.Table entry: " + string.Join(", ", missing));
+    }
+
+    [Fact]
+    public void AnAllowListEntry_AppliesOnlyInItsOwnFile()
+    {
+        const string Text = "var f = new Finding { Rule = rule, Message = \"m\" };";
+
+        Assert.Empty(ScanOne(PrHygieneSkillFile, Text).Unresolved);
+        Assert.Equal(["ReviewHost.Plugins/Skills/NewSkill.cs: Rule = rule"], ScanOne("ReviewHost.Plugins/Skills/NewSkill.cs", Text).Unresolved.ToArray());
+    }
+
+    [Theory]
+    [InlineData("PrHygieneSkill.Make(id, \"NewRule\", rule.Severity, rule.Mode, m, s)", "NewRule", null)]
+    [InlineData("PrHygieneSkill.Make(id, PrHygieneSkill.TitleRule, rule.Severity, rule.Mode, m, s)", "PrHygiene-Title", null)]
+    [InlineData("PrHygieneSkill.Make(id, name, rule.Severity, rule.Mode, m, s)", null, "ReviewHost.Plugins/Skills/NewCheck.cs: PrHygieneSkill.Make(id, name")]
+    [InlineData("Other.Make(id, path, m, s)", null, null)]
+    public void TheRuleArgument_OfPrHygieneSkillMake_IsChecked(string call, string? id, string? unresolved)
+    {
+        var title = new ConstantDeclaration(PrHygieneSkillFile, "PrHygieneSkill", "TitleRule", "\"PrHygiene-Title\"");
+
+        var result = ScanOne("ReviewHost.Plugins/Skills/NewCheck.cs", $"findings.Add({call});", title);
+
+        string[] ids = id is null ? [] : [id];
+        string[] places = unresolved is null ? [] : [unresolved];
+        Assert.Equal(ids, result.Ids.ToArray());
+        Assert.Equal(places, result.Unresolved.ToArray());
+    }
+
+    [Fact]
+    public void TheMakeHelper_InItsOwnFile_IsCheckedWithoutItsTypeName_AndItsDeclarationIsNot()
+    {
+        const string Text = """
+            public sealed class PrHygieneSkill
+            {
+                public const string TitleRule = "PrHygiene-Title";
+                void Run() { findings.Add(Make("PrHygiene-TitleTooShort", TitleRule, s, m, "a", "b")); findings.Add(Make("x", "NewRule", s, m, "a", "b")); }
+                internal static Finding Make(string id, string rule, Severity severity, PrCheckMode mode, string message, string suggestion) => new() { Rule = rule };
+            }
+            """;
+
+        var result = ScanOne(PrHygieneSkillFile, Text);
+
+        Assert.Equal(["NewRule", "PrHygiene-Title"], result.Ids.ToArray());
+        Assert.Empty(result.Unresolved);
+    }
+
+    [Fact]
+    public void AMemberOfAnInstance_IsNeverResolvedAsAConstant()
+    {
+        // TemplateDrift.Rule is the only constant named Rule here, so an earlier scan read x.Rule as "Templates".
+        var drift = new ConstantDeclaration("ReviewHost.Core/Templates/TemplateDrift.cs", "TemplateDrift", "Rule", "\"Templates\"");
+
+        var result = ScanOne("ReviewHost.Core/New.cs", "var a = new Finding { Rule = x.Rule };\nvar b = new Finding { Rule = TemplateDrift.Rule };", drift);
+
+        Assert.Equal(["Templates"], result.Ids.ToArray());
+        Assert.Equal(["ReviewHost.Core/New.cs: Rule = x.Rule"], result.Unresolved.ToArray());
+    }
+
+    [Fact]
+    public void AConstantThatNamesAnotherConstant_IsResolvedThroughIt()
+    {
+        var scope = new ConstantDeclaration("ReviewHost.Core/PrHygieneScopeIds.cs", "PrHygieneScopeIds", "Rule", "\"PrHygiene-Scope\"");
+        var alias = new ConstantDeclaration(PrHygieneSkillFile, "PrHygieneSkill", "ScopeRule", "PrHygieneScopeIds.Rule");
+
+        var result = ScanOne("ReviewHost.Plugins/Skills/PrScopeCheck.cs", "findings.Add(PrHygieneSkill.Make(id, PrHygieneSkill.ScopeRule, s, m, a, b));", scope, alias);
+
+        Assert.Equal(["PrHygiene-Scope"], result.Ids.ToArray());
     }
 
     [Fact]

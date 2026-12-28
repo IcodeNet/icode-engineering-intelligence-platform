@@ -1,0 +1,12 @@
+{
+  "description": "acme-orders-web: a refactor whose title has no type prefix. The branch refactor/split-order-reader gives Refactor, and the description's \"Part of #41\" is a related issue, not a closing one, so no issue is looked up. The change type line is followed by the related issues section (expected_change_type.md). Neither adds a finding.",
+  "changedFiles": [
+    "src/web/orders.ts"
+  ],
+  "prTitle": "Split the order reader below the function limits",
+  "prBody": "Part of #41\n\nNo behaviour change.\n",
+  "branch": "refactor/split-order-reader",
+  "repository": "acme-co/acme-orders-web",
+  "unifiedDiff": "diff --git a/src/web/orders.ts b/src/web/orders.ts\n--- a/src/web/orders.ts\n+++ b/src/web/orders.ts\n@@ -1,3 +1,7 @@\n export function readOrders(lines: string[]): Order[] {\n-  return lines.map(parse);\n+  return lines.map(parseOne);\n+}\n+\n+function parseOne(line: string): Order {\n+  return parse(line);\n }\n",
+  "expectGatePass": true
+}

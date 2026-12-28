@@ -99,14 +99,18 @@ public static class GoldenCaseEngine
     }
 
     /// <summary>
-    /// The change type line as <c>report.md</c> carries it (report.changeType.enabled), from the case's title, recorded issues and every changed file
-    /// (paths.exclude not applied), with AI review off, or empty when the policy turns it off. Compared with <c>expected_change_type.md</c> when a case has that file.
+    /// The change type line as <c>report.md</c> carries it (report.changeType.enabled), from the case's title, branch, description, recorded issues and
+    /// every changed file (paths.exclude not applied), with AI review off, followed by the related issues section when the description or branch names
+    /// one, or empty when the policy turns it off. Compared with <c>expected_change_type.md</c> when a case has that file.
     /// </summary>
     public static string ChangeType(GoldenCaseInput input, ReviewContext ctx, string policyPath)
     {
         if (!PolicyLoader.LoadReportChangeType(policyPath).Enabled)
             return "";
-        var change = ReviewHost.Skills.ChangeTypeBuilder.Build(input.PrTitle, ctx.LinkedIssues, ctx.AllChangedFiles, aiOn: false);
+        var change = ReviewHost.Skills.ChangeTypeBuilder.Build(input.PrTitle, ctx.LinkedIssues, ctx.AllChangedFiles, aiOn: false, input.Branch, input.PrBody) with
+        {
+            RelatedIssues = RelatedIssuesMarkdown.Build(input.PrTitle, input.PrBody, input.Branch, input.Repository, null, aiOn: false)
+        };
         var lines = new List<string>();
         ChangeTypeMarkdown.AppendSection(lines, change);
         return string.Join("\n", lines).TrimEnd() + "\n";
