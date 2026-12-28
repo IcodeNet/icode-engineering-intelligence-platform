@@ -174,6 +174,77 @@ public class WalkthroughCodeGroupsTests
         Assert.Contains(ChangeWalkthroughBuilder.Build(files, FileDiff(files[0], 1, 0) + early)!.Areas, a => a.IsCodeGroup);
     }
 
+    private static string DocumentDiff(string path, params string[] body) =>
+        string.Join('\n', new[] { $"diff --git a/{path} b/{path}", $"--- a/{path}", $"+++ b/{path}" }.Concat(body)) + "\n";
+
+    [Fact]
+    public void ADocument_CountsTheLineCapInTheNewFile_SoRemovedLinesDoNotUseItUp()
+    {
+        var files = new[] { "src/Ingest/SarifIngest.cs", "docs/long.md" };
+        var removed = Enumerable.Range(0, WalkthroughCodeGroups.MaxDocumentLines).Select(i => $"-old {i}");
+        var diff = FileDiff(files[0], 1, 0)
+            + DocumentDiff(files[1], new[] { $"@@ -1,{WalkthroughCodeGroups.MaxDocumentLines} +1,1 @@" }.Concat(removed).Append("+See SarifIngest.cs.").ToArray());
+
+        Assert.Equal(new[] { "src/Ingest/SarifIngest.cs", "docs/long.md" }, Group(ChangeWalkthroughBuilder.Build(files, diff)!, files[0]).Files.Select(f => f.Path));
+    }
+
+    [Fact]
+    public void ADocument_IsNotReadAfterTheLineCapOfTheNewFile_EvenInAShortHunk()
+    {
+        var files = new[] { "src/Ingest/SarifIngest.cs", "docs/long.md" };
+        var late = FileDiff(files[0], 1, 0) + DocumentDiff(files[1], "@@ -2000,1 +2000,3 @@", " line 2000", "\\ No newline at end of file", "+See SarifIngest.cs.");
+        var edge = FileDiff(files[0], 1, 0) + DocumentDiff(files[1], "@@ -1999,2 +1999,2 @@", " line 1999", "-old", "+See SarifIngest.cs.");
+
+        Assert.DoesNotContain(ChangeWalkthroughBuilder.Build(files, late)!.Areas, a => a.IsCodeGroup);
+        Assert.Contains(ChangeWalkthroughBuilder.Build(files, edge)!.Areas, a => a.IsCodeGroup);
+    }
+
+    [Fact]
+    public void TheLineCap_StartsAgainForEachDocument()
+    {
+        var files = new[] { "src/Ingest/SarifIngest.cs", "docs/first.md", "docs/second.md" };
+        var filler = Enumerable.Range(0, WalkthroughCodeGroups.MaxDocumentLines + 5).Select(i => $"+line {i}").ToArray();
+        var diff = FileDiff(files[0], 1, 0) + FileDiff(files[1], filler.Length, 0, "new", filler) + FileDiff(files[2], 1, 0, "new", "+See SarifIngest.cs.");
+
+        Assert.Equal(new[] { "src/Ingest/SarifIngest.cs", "docs/second.md" }, Group(ChangeWalkthroughBuilder.Build(files, diff)!, files[0]).Files.Select(f => f.Path));
+    }
+
+    [Theory]
+    [InlineData("@@ -1,3 +14,5 @@", 14)]
+    [InlineData("@@ -0,0 +1 @@ title", 1)]
+    [InlineData("@@ -3 +0,0 @@", 1)]
+    [InlineData("@@ broken @@", WalkthroughCodeGroups.MaxDocumentLines + 1)]
+    [InlineData("@@ -1 +99999999999 @@", WalkthroughCodeGroups.MaxDocumentLines + 1)]
+    public void AHunkHeader_GivesTheLineOfTheNewFileItStartsAt(string header, int start)
+    {
+        Assert.Equal(start, WalkthroughCodeGroups.HunkStart(header));
+    }
+
+    [Fact]
+    public void ANameThatRunsPastTheLineCut_IsDropped_AndOneThatEndsAtADelimiterIsKept()
+    {
+        var files = new[] { "src/Orders/PriceRules.cs", "docs/cut.md", "docs/whole.md" };
+        var pad = new string(' ', WalkthroughCodeGroups.MaxLineLength - "PriceRules.cs".Length);
+        var diff = FileDiff(files[0], 1, 0) + FileDiff(files[1], 1, 0, "", $"+{pad}PriceRules.csx") + FileDiff(files[2], 1, 0, "", $"+{pad}PriceRules.cs and more");
+
+        Assert.Equal($"{pad}PriceRules.cs", WalkthroughCodeGroups.ReadPart($"+{pad}PriceRules.cs)"));
+        Assert.Equal(pad, WalkthroughCodeGroups.ReadPart($"+{pad}PriceRules.csx"));
+        Assert.Equal(new[] { "src/Orders/PriceRules.cs", "docs/whole.md" }, Group(ChangeWalkthroughBuilder.Build(files, diff)!, files[0]).Files.Select(f => f.Path));
+    }
+
+    [Fact]
+    public void ANameWithLettersBeyondAscii_IsReadWhole()
+    {
+        var accented = new[] { "src/Menu/Café.cs", "docs/menu.md" };
+        var prefixed = new[] { "src/Orders/Rules.cs", "docs/rules.md" };
+
+        var whole = ChangeWalkthroughBuilder.Build(accented, FileDiff(accented[0], 1, 0) + FileDiff(accented[1], 1, 0, "", "+See `Café.cs`."))!;
+        var part = ChangeWalkthroughBuilder.Build(prefixed, FileDiff(prefixed[0], 1, 0) + FileDiff(prefixed[1], 1, 0, "", "+See éRules.cs and ÆRules.cs."))!;
+
+        Assert.Equal(accented, Group(whole, accented[0]).Files.Select(f => f.Path));
+        Assert.DoesNotContain(part.Areas, a => a.IsCodeGroup);
+    }
+
     [Fact]
     public void TheEmptyPullRequest_HasNoWalkthrough()
     {
