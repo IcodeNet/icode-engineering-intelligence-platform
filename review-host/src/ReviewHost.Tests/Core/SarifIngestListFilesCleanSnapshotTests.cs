@@ -141,7 +141,8 @@ public sealed class SarifIngestListFilesCleanSnapshotTests : IDisposable
     public void ExactlyOneEntryOverMaxEntriesListed_InOneDirectory_ListsTheFirstByName_AddsTheNote_AndIsTruncated()
     {
         // With exactly MaxEntriesListed + 1 entries every entry is read, so the first MaxEntriesListed by name are listed. With more, the
-        // listing reads whichever MaxEntriesListed + 1 entries the file system returns first and keeps the first MaxEntriesListed of those by name, which need not be the first by name of all the entries.
+        // listing reads whichever MaxEntriesListed + 1 entries the file system returns first and keeps the first MaxEntriesListed of those by
+        // name, which need not be the first by name of all the entries.
         for (var i = 0; i < IngestLimits.MaxEntriesListed + 1; i++)
             Touch($"x{i:D4}.txt");
         var (files, notes, truncated) = List();
