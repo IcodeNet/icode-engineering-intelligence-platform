@@ -8,15 +8,25 @@ public sealed class ComponentComplexityAnalyzer : IDimensionAnalyzer
 {
     public string Name => "ComponentComplexity";
 
+    /// <summary>The points that each changed component file adds to the signal, before the keywords of its added lines.</summary>
+    internal const int PointsPerComponentFile = 3;
+
+    // The extensions of front-end source code. A file under a component folder counts only with one of these, so a C# or Python file in a
+    // folder named "components" is not a UI component.
+    private static readonly HashSet<string> FrontEndExtensions = new(StringComparer.OrdinalIgnoreCase)
+        { ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte" };
+
     public DimensionResult Analyze(ReviewContext context)
     {
         var config = LoadConfig(context);
-        var normalizedPaths = context.ChangedFiles.Select(NormalizePath).ToList();
-        var componentFilesTouched = normalizedPaths.Count(p => MatchesAnyIndicator(p, config.ComponentPathIndicators));
+        var componentFiles = context.ChangedFiles.Select(NormalizePath)
+            .Where(p => IsComponentFile(p, config.ComponentPathIndicators))
+            .ToHashSet(StringComparer.Ordinal);
 
-        var (conditionalCount, branchingCount, _) = AnalyzeDiffComplexitySignals(context.UnifiedDiff);
-        // Only add diff complexity when at least one component file is touched; otherwise 0 component files => low component complexity
-        var score = componentFilesTouched * 3 + (componentFilesTouched > 0 ? conditionalCount + branchingCount : 0);
+        // Only the keywords of the component files' added lines count: tests, other source files and documentation add nothing.
+        var (_, _, _, contributions) = AnalyzeDiffComplexitySignalsWithLocations(context.UnifiedDiff);
+        var keywords = contributions.Where(c => componentFiles.Contains(NormalizePath(c.File))).Sum(c => c.Total);
+        var score = componentFiles.Count * PointsPerComponentFile + keywords;
         var threshold = config.WarnIfComponentComplexityOver;
         var rawScore = NormalizeToUnit(score, threshold);
         var level = DeriveLevel(rawScore);
@@ -44,15 +54,34 @@ public sealed class ComponentComplexityAnalyzer : IDimensionAnalyzer
             RawScore = rawScore,
             Weight = config.Weights.ComponentComplexity,
             Level = level,
-            Summary = $"{componentFilesTouched} component file(s), complexity signal {score}.",
+            Summary = $"{componentFiles.Count} component file(s), complexity signal {score}.",
             Findings = findings
         };
     }
 
-    internal static (int Conditional, int Branching, int CyclomaticProxy) AnalyzeDiffComplexitySignals(string? unifiedDiff)
+    /// <summary>
+    /// True when <paramref name="path"/> is a UI component file by one of <paramref name="indicators"/> (<c>prRisk.componentPathIndicators</c>) and is
+    /// not a test file (<see cref="ReviewEffortEstimator.IsTest"/>). An indicator that starts with a dot is a file extension, such as <c>.tsx</c>;
+    /// any other indicator is a folder name or folder path, such as <c>components</c>, and matches a file under that folder that has a front-end
+    /// source extension (<c>.ts</c>, <c>.js</c>, <c>.tsx</c>, <c>.jsx</c>, <c>.vue</c>, <c>.svelte</c> and the module forms of TypeScript and
+    /// JavaScript). Letter case is ignored.
+    /// </summary>
+    internal static bool IsComponentFile(string path, IReadOnlyList<string> indicators)
     {
-        var (c, b, proxy, _) = AnalyzeDiffComplexitySignalsWithLocations(unifiedDiff);
-        return (c, b, proxy);
+        var normalized = NormalizePath(path);
+        return !ReviewEffortEstimator.IsTest(normalized) && indicators.Any(i => MatchesComponentIndicator(normalized, i));
+    }
+
+    private static bool MatchesComponentIndicator(string path, string? indicator)
+    {
+        var i = NormalizePath(indicator ?? string.Empty).Trim().Trim('/');
+        if (i.Length == 0)
+            return false;
+        if (i.StartsWith('.'))
+            return path.EndsWith(i, StringComparison.OrdinalIgnoreCase);
+        var slash = path.LastIndexOf('/');
+        var folder = slash < 0 ? "/" : "/" + path[..slash] + "/";
+        return FrontEndExtensions.Contains(Path.GetExtension(path)) && folder.Contains("/" + i + "/", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

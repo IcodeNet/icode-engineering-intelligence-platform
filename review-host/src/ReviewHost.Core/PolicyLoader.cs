@@ -837,7 +837,7 @@ public static class PolicyLoader
         var apiPathIndicators = GetStringList(section, "apiPathIndicators");
         return config with
         {
-            ComponentPathIndicators = componentPathIndicators.Count > 0 ? componentPathIndicators : new[] { "component", "components", ".tsx", ".jsx" },
+            ComponentPathIndicators = componentPathIndicators.Count > 0 ? componentPathIndicators : new[] { ".tsx", ".jsx", ".vue", ".svelte", "components" },
             TestPathIndicators = testPathIndicators.Count > 0 ? testPathIndicators : new[] { "test", "tests", "spec", "__tests__" },
             ApiPathIndicators = apiPathIndicators.Count > 0 ? apiPathIndicators : new[] { "api", "client", "controller", "endpoint", "contract", "swagger", "openapi" },
             CriticalPathPrefixes = GetStringList(section, "criticalPathPrefixes")
