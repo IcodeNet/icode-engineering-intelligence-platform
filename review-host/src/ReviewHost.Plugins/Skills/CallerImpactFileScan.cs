@@ -44,7 +44,9 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
         "oneOf", "anyOf", "allOf", "not", "if", "then", "else", "deprecated", "readOnly", "writeOnly", "contains", "propertyNames", "dependentRequired"
     };
 
+    // The keys above a line: the new side for added and context lines, the old side for removed and context lines, so a removed mapping is never the parent of added lines.
     private readonly YamlKeyTracker _tracker = new();
+    private readonly YamlKeyTracker _oldTracker = new();
     private readonly YamlKeyTracker _head = new();
     private int _headLine;
     private readonly HashSet<string> _addedInterface = new(StringComparer.Ordinal);
@@ -75,12 +77,16 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
             _headLine = 0;
             AdvanceHead(lines, newStart - 1);
             _tracker.CopyFrom(_head);
+            _oldTracker.CopyFrom(_head);
             return;
         }
         _tracker.Reset();
+        _oldTracker.Reset();
         var context = header.LastIndexOf("@@", StringComparison.Ordinal);
-        if (context > 2)
-            _tracker.Read(header[(context + 2)..].Trim());
+        if (context <= 2)
+            return;
+        _tracker.Read(header[(context + 2)..].Trim());
+        _oldTracker.Read(header[(context + 2)..].Trim());
     }
 
     // Reads the head file up to the given line, once, so every hunk of a file costs one pass over it.
@@ -104,11 +110,11 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
     private void ReadYaml(string? added, string? removed, string? context)
     {
         var code = added ?? removed ?? context;
-        if (code == null || _tracker.Read(code) is not { } key || context != null || newFile)
+        if (code == null || ReadKey(removed != null, context != null, code) is not { } key || context != null || newFile)
             return;
         if (kind == CallerImpactFileKind.Policy)
         {
-            (added != null ? _addedKeys : _removedKeys).Add(string.Join('.', key.Parents.Append(key.Key)));
+            (added != null ? _addedKeys : _removedKeys).Add(KeyPath(key));
             return;
         }
         if (InterfaceName(key) is { } name)
@@ -116,6 +122,19 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
         else if (RequiredInput(key) is { } input)
             (added != null ? _requiredAdded : _requiredRemoved).Add(input);
     }
+
+    // A removed line moves the old side only, an added line the new side only and a context line both.
+    private YamlKeyLine? ReadKey(bool removed, bool context, string code)
+    {
+        if (removed)
+            return _oldTracker.Read(code);
+        var key = _tracker.Read(code);
+        if (context)
+            _oldTracker.Read(code);
+        return key;
+    }
+
+    private static string KeyPath(YamlKeyLine key) => string.Join('.', key.Parents.Append(key.Key));
 
     // "inputs/<name>" for the line that opens an input, output or (in a workflow) secret, or null.
     private string? InterfaceName(YamlKeyLine key)
@@ -230,11 +249,30 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
 
     private IEnumerable<string> NewInterface() => _addedInterface.Where(n => !_removedInterface.Contains(n));
 
-    /// <summary>Policy key paths or schema property names that are removed and not added back; a key whose parent is removed too counts with its parent.</summary>
+    /// <summary>
+    /// Policy key paths or schema property names that are removed and not added back; a key whose parent is removed too counts with its parent. A policy key
+    /// path that the file at head still has is not removed: for example the keys of one list entry that the other entries of the list keep.
+    /// </summary>
     public int RemovedKeys()
     {
-        var gone = _removedKeys.Where(k => !_addedKeys.Contains(k)).ToHashSet(StringComparer.Ordinal);
+        var head = HeadKeyPaths();
+        var gone = _removedKeys.Where(k => !_addedKeys.Contains(k) && (head == null || !head.Contains(k))).ToHashSet(StringComparer.Ordinal);
         return gone.Count(k => k.LastIndexOf('.') is var dot && (dot < 0 || !gone.Contains(k[..dot])));
+    }
+
+    // Every key path of a policy file at head, or null for a schema file, when no key is removed or when the file cannot be read.
+    private HashSet<string>? HeadKeyPaths()
+    {
+        if (kind != CallerImpactFileKind.Policy || _removedKeys.Count == 0 || rules.HeadLines(file) is not { } lines)
+            return null;
+        var tracker = new YamlKeyTracker();
+        var paths = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var line in lines)
+        {
+            if (tracker.Read(line) is { } key)
+                paths.Add(KeyPath(key));
+        }
+        return paths;
     }
 
     private static string? Match(Regex regex, string code, string group)
