@@ -18,7 +18,7 @@ The same rule is kept as data in [`review-host/policy/auto-fix-eligibility.json`
 ## What exists today
 
 - The [AI fix command](../fix-command.md) (`/eip fix`) asks an AI model to propose fixes and posts the ones that pass EIP's checks as **suggestions** on the pull request. A person reads each one and decides whether to commit it. It pushes nothing. Its own limits are in [Never in scope](../design/ai-autofix.md#never-in-scope).
-- No part of EIP changes code, pushes a commit or merges on its own. The planned `apply` job of the [AI autofix design](../design/ai-autofix.md#rollout-steps) and any outside fixer that reads EIP's `findings.json` must meet this rule first.
+- No part of EIP changes code, pushes a commit or merges on its own. Any job that applies fixes, such as the `apply` job of the [AI autofix design](../design/ai-autofix.md#rollout-steps), and any outside fixer that reads EIP's `findings.json` must meet this rule first.
 
 ## This rule only adds limits
 
