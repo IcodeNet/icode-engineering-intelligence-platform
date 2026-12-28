@@ -1,0 +1,17 @@
+[
+  {
+    "Id": "PrRisk-TestImpactGap",
+    "File": null,
+    "Line": null
+  },
+  {
+    "Id": "PrRisk-RiskUnknowns",
+    "File": "src/acme-orders-web/settings.ts",
+    "Line": null
+  },
+  {
+    "Id": "PrRisk-OwnershipDispersion",
+    "File": null,
+    "Line": null
+  }
+]

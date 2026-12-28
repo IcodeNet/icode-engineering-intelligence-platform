@@ -31,6 +31,9 @@ public sealed record SecuritySurfaceSummary
 
     /// <summary>Every signal that fired.</summary>
     public IReadOnlyList<SecuritySurfaceSignal> Signals { get; init; } = [];
+
+    /// <summary>Whether callers and operators need to change anything (since 1.17); null when it was not worked out.</summary>
+    public CallerImpactSummary? CallerImpact { get; init; }
 }
 
 /// <summary>The fixed signal codes of <see cref="SecuritySurfaceSummary.Signals"/>, in their order. A reader treats a code it does not know as unknown, so a minor version can add codes.</summary>
@@ -52,8 +55,8 @@ public static class SecuritySurfaceCodes
 
 /// <summary>
 /// Writes the security surface section of <c>report.md</c> (<c>report.securitySurface.enabled</c>), between <see cref="StartMarker"/> and
-/// <see cref="EndMarker"/>: a folded block whose summary line names the rating and the number of signals, with one line per signal inside. Every word is
-/// fixed text, a level name or a count, so nothing needs escaping.
+/// <see cref="EndMarker"/>: a folded block whose summary line names the rating and the number of signals, with one line per signal inside, and under it the
+/// "Callers and operators" line (<see cref="CallerImpactMarkdown.Line"/>). Every word is fixed text, a level name or a count, so nothing needs escaping.
 /// </summary>
 public static class SecuritySurfaceMarkdown
 {
@@ -94,6 +97,11 @@ public static class SecuritySurfaceMarkdown
         lines.Add("The rating is drawn from fixed path and line rules and from the findings of the run, not AI. It is for information only: it never adds a finding or affects the gate.");
         lines.Add("");
         lines.Add("</details>");
+        if (surface.CallerImpact is { } impact)
+        {
+            lines.Add("");
+            lines.Add(CallerImpactMarkdown.Line(impact));
+        }
         lines.Add(EndMarker);
         lines.Add("");
     }

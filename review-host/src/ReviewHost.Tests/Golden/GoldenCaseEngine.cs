@@ -201,7 +201,7 @@ public static class GoldenCaseEngine
     {
         if (!PolicyLoader.LoadReportSecuritySurface(policyPath).Enabled)
             return "";
-        var surface = ReviewHost.Skills.SecuritySurfaceBuilder.Build(new ReviewHost.Skills.SecuritySurfaceInput(ctx.AllChangedFiles, ctx.FullUnifiedDiff, findings, dependencyReviewRan));
+        var surface = ReviewHost.Skills.SecuritySurfaceBuilder.Build(new ReviewHost.Skills.SecuritySurfaceInput(ctx.AllChangedFiles, ctx.FullUnifiedDiff, findings, dependencyReviewRan, RepoRoot: ctx.RepoRoot));
         var lines = new List<string>();
         SecuritySurfaceMarkdown.AppendSection(lines, surface);
         return string.Join("\n", lines).TrimEnd() + "\n";

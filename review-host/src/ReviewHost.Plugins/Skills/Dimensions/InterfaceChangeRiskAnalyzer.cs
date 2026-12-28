@@ -282,7 +282,7 @@ public sealed class InterfaceChangeRiskAnalyzer : IDimensionAnalyzer
         file.EndsWith(".py", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".pyi", StringComparison.OrdinalIgnoreCase);
 
     // Drops the Python definitions whose name the file's __all__ (read at head) does not list. A file without a readable, literal __all__ keeps them all.
-    private static List<InterfaceChange> RespectAll(string repoRoot, List<InterfaceChange> changes)
+    internal static List<InterfaceChange> RespectAll(string repoRoot, List<InterfaceChange> changes)
     {
         var lists = new Dictionary<string, HashSet<string>?>(StringComparer.Ordinal);
         return changes.Where(change =>

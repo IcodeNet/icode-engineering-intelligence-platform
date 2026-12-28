@@ -1,0 +1,330 @@
+using ReviewHost.Core;
+using ReviewHost.Skills;
+
+namespace ReviewHost.Tests.Skills;
+
+/// <summary>
+/// The callers and operators line under the security surface rating (<see cref="CallerImpactBuilder"/>, <see cref="CallerImpactMarkdown"/>): each kind of
+/// change, the changes that need nothing from callers (a private method, a new optional input, a new action, a value change), test and documentation files,
+/// the YAML section from the file at head or from the hunk header, the read cap, the AI reading and the line in the report.
+/// </summary>
+public class CallerImpactTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), $"eip-caller-impact-{Guid.NewGuid():N}");
+
+    public CallerImpactTests() => Directory.CreateDirectory(_dir);
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_dir, true); } catch (IOException) { }
+    }
+
+    // A diff of one file with one hunk; a line that starts with neither "+" nor "-" is context (its leading space is added).
+    private static string Diff(string path, int start, params string[] lines) => DiffWithContext(path, start, null, lines);
+
+    // The same, with the context text that git writes after the hunk header (for YAML, the last top-level key above the hunk).
+    private static string DiffWithContext(string path, int start, string? headerContext, params string[] lines)
+    {
+        var body = lines.Select(l => l.StartsWith('+') || l.StartsWith('-') ? l : " " + l).ToList();
+        var added = body.Count(l => !l.StartsWith('-'));
+        var removed = body.Count(l => !l.StartsWith('+'));
+        var context = headerContext == null ? "" : " " + headerContext;
+        return $"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -{start},{removed} +{start},{added} @@{context}\n{string.Join("\n", body)}\n";
+    }
+
+    private static string NewFileDiff(string path, params string[] lines) =>
+        $"diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{lines.Length} @@\n{string.Join("\n", lines.Select(l => "+" + l))}\n";
+
+    private static CallerImpactSummary Build(string diff, bool aiOn = false, string? repoRoot = null, string? policy = null, params string[] files)
+    {
+        var changed = files.Length > 0 ? files : Files(diff);
+        return CallerImpactBuilder.Build(new CallerImpactInput(changed, diff, aiOn, repoRoot, policy));
+    }
+
+    private static string[] Files(string diff) =>
+        diff.Split('\n').Where(l => l.StartsWith("diff --git a/", StringComparison.Ordinal)).Select(l => l.Split(' ')[2][2..]).Distinct().ToArray();
+
+    private static int Count(CallerImpactSummary impact, string code) => impact.Changes.FirstOrDefault(c => c.Code == code)?.Count ?? 0;
+
+    private void WriteHead(string path, string text)
+    {
+        var full = Path.Combine(_dir, path);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.WriteAllText(full, text);
+    }
+
+    [Fact]
+    public void PrivateOnlyChange_NeedsNoChange()
+    {
+        var impact = Build(Diff("src/acme-orders-web/Pricing.cs", 10,
+            "    private int Round(int total) => total;",
+            "+    private int RoundUp(int total) => total + 1;"));
+        Assert.Empty(impact.Changes);
+        Assert.Equal("**Callers and operators:** no change needed. AI reading: not checked (AI review is off).", CallerImpactMarkdown.Line(impact));
+    }
+
+    [Fact]
+    public void PublicSignature_IsTheInterfaceCountOfPrRisk()
+    {
+        var impact = Build(Diff("src/acme-orders-web/pricing.ts", 1, "-export function total(a: number) {", "+export function total(a: number, b: number) {"));
+        Assert.Equal(1, Count(impact, CallerImpactCodes.PublicSignature));
+        Assert.Equal("1 changed public interface or signature", impact.Changes.Single().Text);
+    }
+
+    [Fact]
+    public void NewRequiredActionInput_CountsOnce_WithItsSection()
+    {
+        var diff = Diff("action.yml", 2, "inputs:", "  region:", "    description: Region.",
+            "+  tenant:", "+    description: Tenant.", "+    required: true", "outputs:");
+        var impact = Build(diff);
+        Assert.Equal(1, Count(impact, CallerImpactCodes.RequiredInput));
+        Assert.Single(impact.Changes);
+        Assert.Equal("**Callers and operators:** 1 change (1 new required input of an action or reusable workflow). AI reading: not checked (AI review is off).",
+            CallerImpactMarkdown.Line(impact));
+    }
+
+    [Fact]
+    public void NewOptionalInputAndNewOutput_NeedNoChange()
+    {
+        var diff = Diff("tools/acme-deploy/action.yml", 2, "inputs:", "+  tenant:", "+    required: false", "outputs:", "+  url:", "+    description: Url.");
+        Assert.Empty(Build(diff).Changes);
+    }
+
+    [Fact]
+    public void InputThatBecomesRequired_AndRemovedOutput_Count()
+    {
+        var diff = Diff("action.yml", 2, "inputs:", "  region:", "-    required: false", "+    required: true", "outputs:", "-  url:", "-    description: Url.");
+        var impact = Build(diff);
+        Assert.Equal(1, Count(impact, CallerImpactCodes.InputBecomesRequired));
+        Assert.Equal(1, Count(impact, CallerImpactCodes.RemovedInputOrOutput));
+    }
+
+    [Fact]
+    public void RenamedInput_CountsAsRemoved_AndAReindentedInputDoesNot()
+    {
+        var renamed = Diff("action.yml", 2, "inputs:", "-  region:", "+  location:", "    description: Where.");
+        Assert.Equal(1, Count(Build(renamed), CallerImpactCodes.RemovedInputOrOutput));
+
+        var moved = Diff("action.yml", 2, "inputs:", "-  region:   # where", "+  region:");
+        Assert.Empty(Build(moved).Changes);
+    }
+
+    [Fact]
+    public void NewActionFile_HasNoCallersYet()
+    {
+        var diff = NewFileDiff("action.yml", "name: acme", "inputs:", "  tenant:", "    required: true");
+        Assert.Empty(Build(diff).Changes);
+    }
+
+    [Fact]
+    public void ReusableWorkflow_RequiredInputAndSecret_FromTheFileAtHead()
+    {
+        // The hunk starts deep inside on.workflow_call.inputs, so only the file at head places it.
+        var head = "name: deploy\non:\n  workflow_call:\n    inputs:\n      region:\n        type: string\n      tenant:\n        type: string\n        required: true\n" +
+                   "    secrets:\n      deploy-key:\n        required: true\njobs:\n  run:\n    runs-on: ubuntu-latest\n";
+        WriteHead(".github/workflows/deploy.yml", head);
+        var diff = Diff(".github/workflows/deploy.yml", 6, "        type: string", "+      tenant:", "+        type: string", "+        required: true", "    secrets:",
+            "+      deploy-key:", "+        required: true");
+        var impact = Build(diff, repoRoot: _dir);
+        Assert.Equal(2, Count(impact, CallerImpactCodes.RequiredInput));
+
+        // Without the checkout the hunk header names only "on:", so the inputs are not placed and nothing counts.
+        Assert.Empty(Build(DiffWithContext(".github/workflows/deploy.yml", 6, "on:", "        type: string", "+      tenant:", "+        required: true")).Changes);
+    }
+
+    [Fact]
+    public void JobOutputsOfAWorkflow_AreNoInterface()
+    {
+        var diff = Diff(".github/workflows/ci.yml", 1, "jobs:", "  build:", "    outputs:", "-      version:", "+      release:");
+        Assert.Empty(Build(diff).Changes);
+    }
+
+    [Fact]
+    public void HunkHeaderContext_PlacesAnActionHunk_WithoutACheckout()
+    {
+        var diff = DiffWithContext("action.yml", 8, "inputs:", "    description: Region.", "-  tenant:", "-    description: Tenant.");
+        Assert.Equal(1, Count(Build(diff), CallerImpactCodes.RemovedInputOrOutput));
+    }
+
+    [Fact]
+    public void RenamedPolicyKey_Counts_ButAValueChangeDoesNot()
+    {
+        var renamed = Diff(".github/eip/policy.yml", 1, "report:", "  securitySurface:", "-    enabled: true", "+    on: true");
+        var impact = Build(renamed);
+        Assert.Equal(1, Count(impact, CallerImpactCodes.PolicyKey));
+        Assert.Equal("1 removed or renamed key of a policy file or schema", impact.Changes.Single().Text);
+
+        var value = Diff(".github/eip/policy.yml", 1, "report:", "  securitySurface:", "-    enabled: true", "+    enabled: false");
+        Assert.Empty(Build(value).Changes);
+    }
+
+    [Fact]
+    public void RemovedPolicySection_CountsOnce()
+    {
+        var diff = Diff("config/acme-policy.yml", 1, "gate:", "-  legacy:", "-    enabled: true", "-    level: high");
+        Assert.Equal(1, Count(Build(diff), CallerImpactCodes.PolicyKey));
+    }
+
+    [Fact]
+    public void RepositoryPolicyFile_IsAPolicyFile_WhateverItsName()
+    {
+        var diff = Diff("ops/review.yml", 1, "gate:", "-  failThreshold: Major", "+  threshold: Major");
+        Assert.Equal(1, Count(Build(diff, policy: "ops/review.yml"), CallerImpactCodes.PolicyKey));
+        Assert.Empty(Build(diff).Changes);
+    }
+
+    [Fact]
+    public void SchemaProperty_Renamed_Counts_ButKeywordsDoNot()
+    {
+        var diff = Diff("schemas/acme-orders.schema.json", 3, "  \"properties\": {",
+            "-    \"region\": {", "-      \"type\": \"string\",", "-      \"description\": \"Region.\"",
+            "+    \"location\": {", "+      \"type\": \"string\",", "+      \"description\": \"Where.\"");
+        var impact = Build(diff);
+        Assert.Equal(1, Count(impact, CallerImpactCodes.PolicyKey));
+    }
+
+    [Fact]
+    public void NewEnvironmentVariable_Counts_ForEachLanguageForm()
+    {
+        var diff = Diff("src/acme-orders-web/Settings.cs", 1, "+var url = Environment.GetEnvironmentVariable(\"ACME_ORDERS_URL\");")
+                   + Diff("src/acme-orders-web/settings.py", 1, "+region = os.environ.get('ACME_REGION')", "+tenant = os.getenv(\"ACME_TENANT\")")
+                   + Diff("src/acme-orders-web/config.ts", 1, "+const key = process.env.ACME_KEY;", "+// process.env.ACME_COMMENTED");
+        var impact = Build(diff);
+        Assert.Equal(4, Count(impact, CallerImpactCodes.NewEnvironmentVariable));
+        Assert.Contains("4 environment variables that the changed code starts to read", impact.Changes.Select(c => c.Text));
+    }
+
+    [Fact]
+    public void EnvironmentVariable_MovedOrStillRead_IsNoChange_AndOneNoLongerReadCounts()
+    {
+        var moved = Diff("src/a.ts", 1, "-const key = process.env.ACME_KEY;") + Diff("src/b.ts", 1, "+const key = process.env.ACME_KEY;");
+        Assert.Empty(Build(moved).Changes);
+
+        var context = Diff("src/a.ts", 1, "const a = process.env.ACME_KEY;", "+const b = process.env.ACME_KEY;");
+        Assert.Empty(Build(context).Changes);
+
+        var gone = Diff("src/a.ts", 1, "-const old = process.env.ACME_OLD;");
+        Assert.Equal(1, Count(Build(gone), CallerImpactCodes.RemovedEnvironmentVariable));
+
+        // The file at head still reads ACME_OLD further down, so the change does not stop reading it.
+        WriteHead("src/a.ts", "const x = 1;\nconst again = process.env.ACME_OLD;\n");
+        Assert.Empty(Build(gone, repoRoot: _dir).Changes);
+
+        // The file at head reads ACME_KEY twice and the change adds one read, so the name was there before.
+        WriteHead("src/c.ts", "const a = process.env.ACME_KEY;\nconst b = process.env.ACME_KEY;\n");
+        Assert.Empty(Build(Diff("src/c.ts", 2, "+const b = process.env.ACME_KEY;"), repoRoot: _dir).Changes);
+    }
+
+    [Fact]
+    public void ExampleEnvironmentFile_NewKey_IsANewVariable_AndAConfigurationFile()
+    {
+        var impact = Build(Diff(".env.example", 1, "ACME_REGION=eu", "+ACME_TENANT=acme-co"));
+        Assert.Equal(1, Count(impact, CallerImpactCodes.NewEnvironmentVariable));
+        Assert.Equal(1, Count(impact, CallerImpactCodes.Configuration));
+    }
+
+    [Fact]
+    public void Migration_Counts_OncePerMigration()
+    {
+        var files = new[]
+        {
+            "src/Acme.Orders/Migrations/20261201_AddRegion.cs", "src/Acme.Orders/Migrations/20261201_AddRegion.Designer.cs",
+            "src/Acme.Orders/Migrations/OrdersContextModelSnapshot.cs", "db/V2__add_region.sql", "db/0002_region.up.sql", "alembic/versions/abc_region.py"
+        };
+        var impact = Build("", files: files);
+        Assert.Equal(4, Count(impact, CallerImpactCodes.DatabaseMigration));
+        Assert.Equal("4 database migrations", impact.Changes.Single().Text);
+    }
+
+    [Theory]
+    [InlineData("Dockerfile", true)]
+    [InlineData("services/api/Dockerfile.prod", true)]
+    [InlineData("docker-compose.override.yml", true)]
+    [InlineData("deploy/acme-orders.yaml", true)]
+    [InlineData("infra/main.bicep", true)]
+    [InlineData("terraform/vars.tfvars", true)]
+    [InlineData("fly.toml", true)]
+    [InlineData(".github/workflows/deploy.yml", false)]
+    [InlineData("src/acme-orders-web/deployer.ts", false)]
+    public void DeploymentFile_Rules(string path, bool expected) => Assert.Equal(expected, CallerImpactBuilder.IsDeploymentFile(path));
+
+    [Theory]
+    [InlineData("src/Acme.Orders/appsettings.Production.json", true)]
+    [InlineData("config/orders.yml", true)]
+    [InlineData("web.config", true)]
+    [InlineData("setup.cfg", true)]
+    [InlineData("src/main/resources/application.properties", true)]
+    [InlineData("package.json", false)]
+    [InlineData("packages.config", false)]
+    [InlineData("tsconfig.json", false)]
+    [InlineData(".github/eip/policy.yml", false)]
+    [InlineData("schemas/acme.schema.json", false)]
+    [InlineData("deploy/config/values.yaml", false)]
+    public void ConfigurationFile_Rules(string path, bool expected) => Assert.Equal(expected, CallerImpactBuilder.IsConfigurationFile(path));
+
+    [Fact]
+    public void TestAndDocumentationFiles_NeverCount()
+    {
+        var diff = Diff("tests/Acme.Orders.Tests/SettingsTests.cs", 1, "+var url = Environment.GetEnvironmentVariable(\"ACME_TEST_URL\");", "+public class SettingsTests {")
+                   + Diff("docs/deploy/action.yml", 1, "inputs:", "-  region:");
+        var files = new[] { "tests/Acme.Orders.Tests/SettingsTests.cs", "docs/deploy/action.yml", "tests/fixtures/appsettings.json", "tests/Migrations/V1__seed.sql" };
+        Assert.Empty(Build(diff, files: files).Changes);
+    }
+
+    [Fact]
+    public void SeveralKinds_ComeInTheirOrder_AndTheLineSumsTheCounts()
+    {
+        var diff = Diff("action.yml", 2, "inputs:", "+  tenant:", "+    required: true") + Diff(".github/eip/policy.yml", 1, "gate:", "-  old: 1", "+  new: 1");
+        var impact = Build(diff, files: ["action.yml", ".github/eip/policy.yml", "Dockerfile"]);
+        Assert.Equal(new[] { CallerImpactCodes.RequiredInput, CallerImpactCodes.PolicyKey, CallerImpactCodes.Deployment }, impact.Changes.Select(c => c.Code).ToArray());
+        Assert.Equal(3, impact.Total);
+        Assert.StartsWith("**Callers and operators:** 3 changes (1 new required input of an action or reusable workflow; 1 removed or renamed key of a policy file or schema; 1 changed deployment file).",
+            CallerImpactMarkdown.Line(impact));
+    }
+
+    [Fact]
+    public void AiReading_SaysWhyItIsNotChecked()
+    {
+        Assert.Equal(CallerImpactMarkdown.AiOff, Build("").AiReading);
+        Assert.Equal(CallerImpactMarkdown.AiNotBuilt, Build("", aiOn: true).AiReading);
+        Assert.EndsWith("AI reading: not checked (the AI review does not read the impact on callers and operators).", CallerImpactMarkdown.Line(Build("", aiOn: true)));
+    }
+
+    [Fact]
+    public void ReadCap_StopsReadingTheCheckout()
+    {
+        var rules = new CallerImpactFileRules(_dir, null);
+        for (var i = 0; i <= CallerImpactBuilder.MaxFilesRead; i++)
+            WriteHead($"src/s{i}.ts", "const v = 1;\n");
+        for (var i = 0; i < CallerImpactBuilder.MaxFilesRead; i++)
+            Assert.NotNull(rules.HeadLines($"src/s{i}.ts"));
+        Assert.Null(rules.HeadLines($"src/s{CallerImpactBuilder.MaxFilesRead}.ts"));
+        // A file read before the cap is still served from what was read.
+        Assert.NotNull(rules.HeadLines("src/s0.ts"));
+        Assert.Null(new CallerImpactFileRules(null, null).HeadLines("src/s0.ts"));
+    }
+
+    [Fact]
+    public void LargeChange_StaysFast()
+    {
+        var lines = Enumerable.Range(0, 20_000).Select(i => $"+  key{i}: value").Prepend("gate:").ToArray();
+        var diff = Diff(".github/eip/policy.yml", 1, lines) + Diff("src/big.ts", 1, Enumerable.Range(0, 20_000).Select(i => $"+const v{i} = process.env.ACME_{i % 50};").ToArray());
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var impact = Build(diff);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), watch.Elapsed.ToString());
+        Assert.Equal(50, Count(impact, CallerImpactCodes.NewEnvironmentVariable));
+    }
+
+    [Fact]
+    public void SecuritySurface_CarriesTheLine_UnderTheFoldedRating()
+    {
+        var surface = SecuritySurfaceBuilder.Build(new SecuritySurfaceInput(["db/V3__orders.sql"], null, [], false));
+        Assert.Equal(1, surface.CallerImpact!.Total);
+        var lines = new List<string>();
+        SecuritySurfaceMarkdown.AppendSection(lines, surface);
+        var details = lines.IndexOf("</details>");
+        Assert.Equal("", lines[details + 1]);
+        Assert.Equal("**Callers and operators:** 1 change (1 database migration). AI reading: not checked (AI review is off).", lines[details + 2]);
+        Assert.Equal(SecuritySurfaceMarkdown.EndMarker, lines[details + 3]);
+    }
+}
