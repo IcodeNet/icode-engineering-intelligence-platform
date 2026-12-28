@@ -113,27 +113,42 @@ public static class WalkthroughCodeGroups
     /// </summary>
     internal static Dictionary<string, HashSet<string>> NamesInDocuments(string unifiedDiff, HashSet<string> documents, HashSet<string> fileNames)
     {
-        var named = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-        string? current = null;
-        var inHeader = false;
-        var position = 0;
+        var reader = new DocumentReader(documents, fileNames);
         foreach (var raw in unifiedDiff.Split('\n'))
+            reader.Read(raw.TrimEnd('\r'));
+        return reader.Named;
+    }
+
+    // Reads a unified diff one line at a time: the document that each file section opens, and the new-file line number from each hunk header.
+    private sealed class DocumentReader(HashSet<string> documents, HashSet<string> fileNames)
+    {
+        private string? _current;
+        private bool _inHeader;
+        private int _position;
+
+        public Dictionary<string, HashSet<string>> Named { get; } = new(StringComparer.Ordinal);
+
+        public void Read(string line)
         {
-            var line = raw.TrimEnd('\r');
             if (line.StartsWith("diff --git ", StringComparison.Ordinal))
-                (current, inHeader, position) = (null, true, 0);
+                (_current, _inHeader, _position) = (null, true, 0);
             else if (line.StartsWith("@@", StringComparison.Ordinal))
-                (inHeader, position) = (false, HunkStart(line));
-            else if (inHeader)
-                current = HeaderDocument(line, documents) ?? current;
-            else if (line.Length > 0 && line[0] is '+' or ' ')
-            {
-                if (current != null && position <= MaxDocumentLines)
-                    AddNames(line, fileNames, named, current);
-                position++;
-            }
+                (_inHeader, _position) = (false, HunkStart(line));
+            else if (_inHeader)
+                _current = HeaderDocument(line, documents) ?? _current;
+            else
+                ReadBodyLine(line);
         }
-        return named;
+
+        // An added or unchanged line moves the new-file position on and is read while it is within the cap; a removed line or a marker is not.
+        private void ReadBodyLine(string line)
+        {
+            if (line.Length == 0 || line[0] is not ('+' or ' '))
+                return;
+            if (_current != null && _position <= MaxDocumentLines)
+                AddNames(line, fileNames, Named, _current);
+            _position++;
+        }
     }
 
     /// <summary>
@@ -180,8 +195,12 @@ public static class WalkthroughCodeGroups
         if (line.Length <= MaxLineLength + 1)
             return line[1..];
         var text = line[1..(MaxLineLength + 1)];
-        if (!IsNameChar(line[MaxLineLength + 1]))
-            return text;
+        return IsNameChar(line[MaxLineLength + 1]) ? WithoutLastName(text) : text;
+    }
+
+    // The text without the run of name characters at its end.
+    private static string WithoutLastName(string text)
+    {
         var end = text.Length;
         while (end > 0 && IsNameChar(text[end - 1]))
             end--;
