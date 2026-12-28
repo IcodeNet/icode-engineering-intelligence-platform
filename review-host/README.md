@@ -278,7 +278,7 @@ prRisk:
   warnIfFunctionBranchingOver: 15
   warnIfDataApiDependencyFilesOver: 3
   warnIfRiskScoreOver: 70
-  componentPathIndicators: [component, components, .tsx, .jsx]
+  componentPathIndicators: [.tsx, .jsx, .vue, .svelte, components]
   testPathIndicators: [test, tests, spec, __tests__]
   apiPathIndicators: [api, client, controller, endpoint, contract, swagger, openapi]
   criticalPathPrefixes: [src/security, src/payments]
