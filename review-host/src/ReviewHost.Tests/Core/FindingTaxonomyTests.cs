@@ -37,13 +37,18 @@ public class FindingTaxonomyTests : IDisposable
     // The forms the scan reads in a production source file:
     // - Rule = <right-hand side>, where the right-hand side is a string literal, a string constant or one of AllowedRuleExpressions for that file;
     //   anything else is unresolved and fails the scan;
-    // - the rule argument of PrHygieneSkill.Make, the helper that takes the rule as a parameter, which must be a string literal or a string constant;
+    // - the rule argument of PrHygieneSkill.Make, the helper that takes the rule as a parameter, which must be a string literal or a string constant. The call
+    //   may name the type with its namespace (ReviewHost.Skills.PrHygieneSkill.Make), and it may leave the type out in PrHygieneSkill.cs and in a file
+    //   with "using static ...PrHygieneSkill;". Each file's calls are also counted (MakeCallCandidate); when the regex read fewer of them, for example
+    //   because the first argument holds brackets, the scan fails and names the file;
     // - a constant whose name holds Rule;
     // - a literal finding id of a rule that is looked up by finding id (PrRisk-..., DependencyReview-...); an interpolated one ($"PrRisk-{...}") fails the scan.
     // A string constant is a bare name of the same file or TypeName.Const, where TypeName is the type that declares it. A member of an instance, such as
     // x.Rule, is never resolved as a constant, even when one constant of that name exists.
     private static readonly Regex RuleAssignment = new(@"\bRule\s*=(?!=)\s*(?<rhs>[^,;\r\n}]+?)\s*(?=[,;\r\n}])", RegexOptions.CultureInvariant);
-    private static readonly Regex RuleHelperCall = new(@"(?<![\w.])(?<!\bFinding\s+)(?<qualifier>PrHygieneSkill\.)?Make\(\s*[^,()]+,\s*(?<arg>[^,]+?)\s*,", RegexOptions.CultureInvariant);
+    private static readonly Regex RuleHelperCall = new(@"(?<![\w.])(?<!\bFinding\s+)(?<qualifier>(?:\w+\.)*PrHygieneSkill\.)?Make\(\s*[^,()]+,\s*(?<arg>[^,]+?)\s*,", RegexOptions.CultureInvariant);
+    private static readonly Regex MakeCallCandidate = new(@"(?<![\w.])(?<!\bFinding\s+)(?<qualifier>(?:\w+\.)*PrHygieneSkill\s*\.\s*)?Make\s*\(", RegexOptions.CultureInvariant);
+    private static readonly Regex UsingStaticPrHygieneSkill = new(@"\busing\s+static\s+(?:\w+\.)*PrHygieneSkill\s*;", RegexOptions.CultureInvariant);
     private static readonly Regex RuleConstant = new(@"const\s+string\s+\w*Rule\w*\s*=\s*""(?<id>[^""]+)""", RegexOptions.CultureInvariant);
     private static readonly Regex StringConstant = new(@"const\s+string\s+(?<name>\w+)\s*=\s*(?<rhs>[^;]+?)\s*;", RegexOptions.CultureInvariant);
     private static readonly Regex TypeDeclaration = new(@"\b(?:class|struct|record|interface)\s+(?<type>[A-Z]\w*)", RegexOptions.CultureInvariant);
@@ -78,10 +83,13 @@ public class FindingTaxonomyTests : IDisposable
         ("ReviewHost.Plugins.AI/Autofix/FixRun.cs", "finding.Rule"),
     ];
 
-    /// <summary>What the scan found: the ids, the places it could not resolve, and the allow-list entries it used.</summary>
-    internal sealed record ScanResult(SortedSet<string> Ids, List<string> Unresolved, HashSet<(string File, string Expression)> Allowed)
+    /// <summary>
+    /// What the scan found: the ids, the places it could not resolve, the allow-list entries it used, and the files with <c>PrHygieneSkill.Make</c> calls
+    /// that the call regex could not read.
+    /// </summary>
+    internal sealed record ScanResult(SortedSet<string> Ids, List<string> Unresolved, HashSet<(string File, string Expression)> Allowed, List<string> UnreadCalls)
     {
-        public ScanResult() : this(new SortedSet<string>(StringComparer.Ordinal), [], []) { }
+        public ScanResult() : this(new SortedSet<string>(StringComparer.Ordinal), [], [], []) { }
     }
 
     /// <summary>One <c>const string</c> declaration: its file, the type that declares it, its name and its right-hand side.</summary>
@@ -153,7 +161,11 @@ public class FindingTaxonomyTests : IDisposable
             .ToList();
     }
 
-    /// <summary>The <c>const string</c> declarations of one file, each with the type declared last before it.</summary>
+    /// <summary>
+    /// The <c>const string</c> declarations of one file, each with the type declared last before it. The scan does not read braces, so a constant declared
+    /// after a nested type is filed under the nested type: <c>Outer.Const</c> then does not resolve and is reported as unresolved. That is the safe way round,
+    /// because the scan fails rather than reading a wrong id; declare the constant before the nested type, or name it from its own file without the type.
+    /// </summary>
     internal static IEnumerable<ConstantDeclaration> ConstantsOf(string file, string text)
     {
         var types = TypeDeclaration.Matches(text);
@@ -184,11 +196,25 @@ public class FindingTaxonomyTests : IDisposable
     {
         foreach (Match m in RuleAssignment.Matches(text))
             Check(file, m.Groups["rhs"].Value, "Rule = ", allowList: true, constants, result);
-        foreach (Match m in RuleHelperCall.Matches(text).Where(m => m.Groups["qualifier"].Success || file == PrHygieneSkillFile))
+        var bareCalls = file == PrHygieneSkillFile || UsingStaticPrHygieneSkill.IsMatch(text);
+        var calls = RuleHelperCall.Matches(text).Where(m => bareCalls || m.Groups["qualifier"].Success).ToList();
+        foreach (var m in calls)
             Check(file, m.Groups["arg"].Value, "PrHygieneSkill.Make(id, ", allowList: false, constants, result);
+        CountMakeCalls(file, text, bareCalls, calls.Count, result);
         foreach (Match m in RuleConstant.Matches(text).Concat(FindingIdLiteral.Matches(text)))
             result.Ids.Add(m.Groups["id"].Value);
         result.Unresolved.AddRange(FindingIdInterpolated.Matches(text).Select(m => $"{file}: {m.Value}"));
+    }
+
+    /// <summary>
+    /// Records <paramref name="file"/> in <see cref="ScanResult.UnreadCalls"/> when it holds more <c>PrHygieneSkill.Make(</c> calls (the declaration left out)
+    /// than the call regex read, such as a call whose first argument holds brackets, so a call the regex misses cannot hide a rule.
+    /// </summary>
+    private static void CountMakeCalls(string file, string text, bool bareCalls, int read, ScanResult result)
+    {
+        var found = MakeCallCandidate.Matches(text).Count(m => bareCalls || m.Groups["qualifier"].Success);
+        if (found > read)
+            result.UnreadCalls.Add($"{file}: the scan found {found} PrHygieneSkill.Make call(s) but could read only {read}");
     }
 
     /// <summary>Adds the id one expression names, or the allow-list entry it matches, or else records it as unresolved.</summary>
@@ -214,9 +240,12 @@ public class FindingTaxonomyTests : IDisposable
     [Fact]
     public void EveryRuleInTheSource_HasATableEntry()
     {
-        var (ids, unresolved, allowed) = RuleIdsInSource();
+        var (ids, unresolved, allowed, unreadCalls) = RuleIdsInSource();
         Assert.True(ids.Count >= 45, $"the source scan found only {ids.Count} ids: {string.Join(", ", ids)}");
-        Assert.True(unresolved.Count == 0, "rule ids the scan cannot resolve (use a string constant, or add the file and the expression to AllowedRuleExpressions with its reason): " + string.Join("; ", unresolved));
+        Assert.True(unresolved.Count == 0, "rule ids the scan cannot resolve (use a string constant, or add the file and the expression to AllowedRuleExpressions with its reason; "
+            + "a constant declared after a nested type is read as a member of the nested type, so declare it first): " + string.Join("; ", unresolved));
+        Assert.True(unreadCalls.Count == 0, "files with PrHygieneSkill.Make calls that the scan cannot read (write the first argument without brackets, "
+            + "for example by putting it in a local or a constant first): " + string.Join("; ", unreadCalls));
         var unused = AllowedRuleExpressions.Except(allowed).Select(e => $"{e.File}: {e.Expression}").ToList();
         Assert.True(unused.Count == 0, "AllowedRuleExpressions entries that no Rule = assignment uses any more: " + string.Join("; ", unused));
 
@@ -238,7 +267,9 @@ public class FindingTaxonomyTests : IDisposable
     [InlineData("PrHygieneSkill.Make(id, \"NewRule\", rule.Severity, rule.Mode, m, s)", "NewRule", null)]
     [InlineData("PrHygieneSkill.Make(id, PrHygieneSkill.TitleRule, rule.Severity, rule.Mode, m, s)", "PrHygiene-Title", null)]
     [InlineData("PrHygieneSkill.Make(id, name, rule.Severity, rule.Mode, m, s)", null, "ReviewHost.Plugins/Skills/NewCheck.cs: PrHygieneSkill.Make(id, name")]
+    [InlineData("ReviewHost.Skills.PrHygieneSkill.Make(id, \"NewRule\", rule.Severity, rule.Mode, m, s)", "NewRule", null)]
     [InlineData("Other.Make(id, path, m, s)", null, null)]
+    [InlineData("Make(id, path, m, s)", null, null)]
     public void TheRuleArgument_OfPrHygieneSkillMake_IsChecked(string call, string? id, string? unresolved)
     {
         var title = new ConstantDeclaration(PrHygieneSkillFile, "PrHygieneSkill", "TitleRule", "\"PrHygiene-Title\"");
@@ -267,6 +298,48 @@ public class FindingTaxonomyTests : IDisposable
 
         Assert.Equal(["NewRule", "PrHygiene-Title"], result.Ids.ToArray());
         Assert.Empty(result.Unresolved);
+    }
+
+    [Theory]
+    [InlineData("PrHygieneSkill.Make(Id(x), \"PrHygiene-Bogus\", s, m, a, b)")]
+    [InlineData("ReviewHost.Skills.PrHygieneSkill.Make(Ids.Of(x), \"PrHygiene-Bogus\", s, m, a, b)")]
+    public void AMakeCallTheRegexCannotRead_FailsTheScan_AndNamesTheFile(string call)
+    {
+        var result = ScanOne("ReviewHost.Plugins/Skills/NewCheck.cs", $"findings.Add(PrHygieneSkill.Make(id, PrHygieneSkill.TitleRule, s, m, a, b));\nfindings.Add({call});");
+
+        Assert.Equal(["ReviewHost.Plugins/Skills/NewCheck.cs: the scan found 2 PrHygieneSkill.Make call(s) but could read only 1"], result.UnreadCalls.ToArray());
+    }
+
+    [Fact]
+    public void AMakeCallThroughUsingStatic_IsChecked()
+    {
+        const string Text = "using static ReviewHost.Skills.PrHygieneSkill;\nclass NewCheck { void Run() { findings.Add(Make(id, \"NewRule\", s, m, a, b)); findings.Add(Make(Id(x), \"Bogus\", s, m, a, b)); } }";
+
+        var result = ScanOne("ReviewHost.Plugins/Skills/NewCheck.cs", Text);
+
+        Assert.Equal(["NewRule"], result.Ids.ToArray());
+        Assert.Equal(["ReviewHost.Plugins/Skills/NewCheck.cs: the scan found 2 PrHygieneSkill.Make call(s) but could read only 1"], result.UnreadCalls.ToArray());
+    }
+
+    [Fact]
+    public void AConstantAfterANestedType_IsFiledUnderTheNestedType_AndReportedAsUnresolved()
+    {
+        // The scan does not read braces, so XRule below is filed as Inner.XRule. Outer.XRule from another file then does not resolve: the scan fails with
+        // this entry instead of reading a wrong id. Declaring the constant before the nested type fixes it.
+        const string Outer = """
+            public static class Outer
+            {
+                private sealed class Inner { }
+                public const string XRule = "Outer-X";
+            }
+            """;
+        var declarations = ConstantsOf("ReviewHost.Core/Outer.cs", Outer).ToArray();
+
+        var result = ScanOne("ReviewHost.Core/New.cs", "var f = new Finding { Rule = Outer.XRule };", declarations);
+
+        Assert.Equal("Inner", Assert.Single(declarations).Type);
+        Assert.Empty(result.Ids);
+        Assert.Equal(["ReviewHost.Core/New.cs: Rule = Outer.XRule"], result.Unresolved.ToArray());
     }
 
     [Fact]
