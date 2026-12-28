@@ -15,7 +15,10 @@ namespace ReviewHost.Skills.Dimensions;
 /// </summary>
 public static class WalkthroughCodeGroups
 {
-    /// <summary>A source name shorter than this joins nothing, so a file such as <c>a.ts</c> does not take every test whose name starts with "a".</summary>
+    /// <summary>
+    /// A source name shorter than this joins nothing, so a file such as <c>a.ts</c> does not take every test whose name starts with "a". The length is
+    /// counted in UTF-16 code units after <see cref="Normalised"/>, so <c>Cá</c> is 2 however its accent is saved.
+    /// </summary>
     public const int MinNameLength = 3;
 
     /// <summary>Only the lines of each document within this many lines of the new file are read for file names, counted from the <c>@@</c> header of each hunk.</summary>
@@ -39,15 +42,18 @@ public static class WalkthroughCodeGroups
         return joined.Count == 0 ? walkthrough : Regroup(walkthrough, sources, joined);
     }
 
-    /// <summary>The name a source is matched by: its file name without the last extension.</summary>
-    internal static string SourceName(string path) => Path.GetFileNameWithoutExtension(FileName(path));
+    /// <summary>The name a source is matched by: its file name without the last extension, in Unicode normalisation form C (see <see cref="Normalised"/>).</summary>
+    internal static string SourceName(string path) => Normalised(Path.GetFileNameWithoutExtension(FileName(path)));
 
-    /// <summary>The name a test is matched by: its file name without the last extension and without a leading <c>test_</c> or <c>test-</c>.</summary>
+    /// <summary>
+    /// The name a test is matched by: its file name without the last extension and without a leading <c>test_</c> or <c>test-</c>, in Unicode
+    /// normalisation form C (see <see cref="Normalised"/>).
+    /// </summary>
     internal static string TestName(string path)
     {
         var name = Path.GetFileNameWithoutExtension(FileName(path));
         var bare = name.Length > 5 && name.StartsWith("test", StringComparison.OrdinalIgnoreCase) && name[4] is '_' or '-';
-        return bare ? name[5..] : name;
+        return Normalised(bare ? name[5..] : name);
     }
 
     /// <summary>
@@ -112,8 +118,8 @@ public static class WalkthroughCodeGroups
     /// <summary>
     /// The source file names that each document names in its added and unchanged lines of the diff, only on lines 1 to <see cref="MaxDocumentLines"/>
     /// of the new file. A name is a run of the characters that <see cref="IsNameRune"/> accepts (letters, digits and other numbers, combining marks,
-    /// <c>_</c>, <c>-</c> and <c>.</c>), with a zero-width joiner (U+200D) between two of them, so a path or a code span names its last part; a full stop
-    /// at its end goes. Each name is compared in Unicode normalisation form C (see <see cref="Normalised"/>), so <paramref name="fileNames"/> must be in
+    /// <c>_</c>, <c>-</c> and <c>.</c>), with a zero-width joiner (U+200D) between two of them, so a path or a code span names its last part; the full
+    /// stops and zero-width joiners at its end go, so a joiner left before a sentence's full stop does not stay on the name. Each name is compared in Unicode normalisation form C (see <see cref="Normalised"/>), so <paramref name="fileNames"/> must be in
     /// that form too.
     /// </summary>
     internal static Dictionary<string, HashSet<string>> NamesInDocuments(string unifiedDiff, HashSet<string> documents, HashSet<string> fileNames)
@@ -182,7 +188,7 @@ public static class WalkthroughCodeGroups
     {
         foreach (var token in Tokens(ReadPart(line)))
         {
-            var name = Normalised(token.TrimEnd('.'));
+            var name = Normalised(token.TrimEnd(TrailingName));
             if (name.Length == 0 || !fileNames.Contains(name))
                 continue;
             if (!named.TryGetValue(document, out var set))
@@ -238,6 +244,10 @@ public static class WalkthroughCodeGroups
 
     /// <summary>The zero-width joiner U+200D (Unicode category Cf), an invisible character that joins emoji; it is part of a name only between two name characters.</summary>
     internal const int ZeroWidthJoiner = 0x200D;
+
+    // The characters trimmed from the end of a name read from a line: full stops that end a sentence, and a zero-width joiner, which ends a name
+    // wherever it is the last character (between a name and a full stop, it is left last once the full stop goes).
+    private static readonly char[] TrailingName = ['.', (char)ZeroWidthJoiner];
 
     // Whether the character at the start of text is part of a name, given whether the character before it is; width is its length in UTF-16 code units.
     private static bool IsNameAt(ReadOnlySpan<char> text, bool afterName, out int width)
