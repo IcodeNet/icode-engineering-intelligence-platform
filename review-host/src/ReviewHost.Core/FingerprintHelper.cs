@@ -64,13 +64,15 @@ public static class FingerprintHelper
     /// The matched text is the finding message with the position of an unnamed function, numbers, hashes and GUIDs replaced and whitespace collapsed
     /// (never a source snippet, so a secret value cannot enter the input), and it is hashed before it is combined.
     /// The occurrence index is the zero-based position of the finding among findings with the same rule, file and
-    /// normalised text, ordered by line (findings without a line first) and then by their order in the list, so identical
-    /// findings in one file stay distinct.
+    /// normalised text, ordered by line (findings without a line first), then by the column of an unnamed function
+    /// (<see cref="AnonymousColumn"/>, compared as a number, so two unnamed callbacks on one line count left to right), and then
+    /// by their order in the list, so identical findings in one file stay distinct.
     /// </summary>
     public static IReadOnlyList<Finding> PopulateFingerprintsV2(IReadOnlyList<Finding> findings)
     {
         var order = Enumerable.Range(0, findings.Count)
             .OrderBy(i => findings[i].Line ?? -1)
+            .ThenBy(i => AnonymousColumn(findings[i].Message))
             .ThenBy(i => i)
             .ToList();
         var seen = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -98,6 +100,19 @@ public static class FingerprintHelper
     /// number pattern leaves alone because a letter comes right before each number. Only the v2 text replaces it.
     /// </summary>
     private static readonly Regex AnonymousPositionPattern = new(@"<anonymous>@L\d+:C\d+", RegexOptions.Compiled);
+
+    /// <summary>Finds the name of an unnamed function, <c>&lt;anonymous&gt;@L12:C17</c>, and captures its column (17 here).</summary>
+    private static readonly Regex AnonymousColumnPattern = new(@"<anonymous>@L\d+:C(\d+)", RegexOptions.Compiled);
+
+    /// <summary>
+    /// The column of the unnamed function a message names, from its <c>&lt;anonymous&gt;@L12:C17</c> (17 here); 0 when the message names
+    /// none, so every other finding keeps its order. The occurrence index uses it to count unnamed callbacks on one line left to right.
+    /// </summary>
+    public static long AnonymousColumn(string? message)
+    {
+        var match = AnonymousColumnPattern.Match(message ?? "");
+        return match.Success && long.TryParse(match.Groups[1].Value, out var column) ? column : 0;
+    }
 
     /// <summary>What <see cref="AnonymousPositionPattern"/> is replaced with.</summary>
     public const string AnonymousPositionToken = "<anonymous>@L_:C_";

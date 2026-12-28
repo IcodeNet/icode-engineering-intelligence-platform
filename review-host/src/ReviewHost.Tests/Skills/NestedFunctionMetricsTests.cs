@@ -239,7 +239,7 @@ public class NestedFunctionMetricsTests : IDisposable
     [Fact]
     public void TwoUnnamedCallbacksOnOneLine_KeepDistinctFingerprintV2Values()
     {
-        // The normalised text of the two findings is the same, so the occurrence index (their order by line, then by list order) keeps them apart.
+        // The normalised text of the two findings is the same, so the occurrence index (their order by line, then by column, left to right) keeps them apart.
         var findings = OverLimitFindings("src/pick.ts", "typescript", $$"""
             export function pick(xs: number[]): number[] {
               return xs.map((x) => ({{Conditions("x")}}) ? x : 0).filter((y) => {{Conditions("y")}});
@@ -250,6 +250,52 @@ public class NestedFunctionMetricsTests : IDisposable
         Assert.NotEqual(findings[0].Message, findings[1].Message);
         Assert.Equal(FingerprintHelper.NormaliseText(findings[0].Message), FingerprintHelper.NormaliseText(findings[1].Message));
         Assert.NotEqual(findings[0].FingerprintV2, findings[1].FingerprintV2);
+    }
+
+    /// <summary><paramref name="count"/> pairs of conditions on <paramref name="name"/>, joined by <c>&amp;&amp;</c>; each pair adds to the callback's complexity.</summary>
+    private static string Conditions(string name, int count) =>
+        string.Join(" && ", Enumerable.Range(1, count).Select(i => $"{name} > {i} || {name} < -{i}"));
+
+    /// <summary>A function whose one line holds two chained unnamed callbacks, the line indented by <paramref name="indent"/> spaces.</summary>
+    private static string TwoChainedCallbacks(int indent, int leftCount, int rightCount) =>
+        "export function keep(xs: number[]): number[] {\n"
+        + new string(' ', indent) + $"return xs.filter((x) => {Conditions("x", leftCount)}).filter((y) => {Conditions("y", rightCount)});\n"
+        + "}\n";
+
+    /// <summary>The v2 fingerprints of the findings, left callback first (ordered by the column in the name <c>&lt;anonymous&gt;@L2:C&lt;column&gt;</c>).</summary>
+    private static List<string?> FingerprintsLeftToRight(List<Finding> findings) =>
+        findings
+            .OrderBy(f => int.Parse(System.Text.RegularExpressions.Regex.Match(f.Message, @"@L\d+:C(\d+)").Groups[1].Value))
+            .Select(f => f.FingerprintV2)
+            .ToList();
+
+    [Fact]
+    public void TwoUnnamedCallbacksOnOneLine_KeepTheirFingerprintV2_WhenTheLineIsReindented()
+    {
+        // With 2 spaces the callbacks are C20 and C350; with 80 spaces they are C98 and C428. Compared as text, C20 comes before C350 but C428
+        // comes before C98, so an order that falls back to the name would swap the occurrence index and so the fingerprints of the two callbacks.
+        var narrow = OverLimitFindings("src/keep.ts", "typescript", TwoChainedCallbacks(2, 16, 16));
+        var wide = OverLimitFindings("src/keep.ts", "typescript", TwoChainedCallbacks(80, 16, 16));
+
+        Assert.Equal(2, narrow.Count);
+        Assert.Contains(narrow, f => f.Message.Contains("`<anonymous>@L2:C20`"));
+        Assert.Contains(wide, f => f.Message.Contains("`<anonymous>@L2:C428`"));
+        Assert.Equal(FingerprintsLeftToRight(narrow), FingerprintsLeftToRight(wide));
+        Assert.Equal(2, FingerprintsLeftToRight(narrow).Distinct().Count());
+    }
+
+    [Fact]
+    public void TwoUnnamedCallbacksOnOneLine_KeepTheirFingerprintV2_WhenTheirExcessOrderFlips()
+    {
+        // The findings are listed most over their limits first. The left callback is the most over before and, simplified, the least over after;
+        // both stay over their limits, and each must keep its fingerprint.
+        var before = OverLimitFindings("src/keep.ts", "typescript", TwoChainedCallbacks(2, 20, 18));
+        var after = OverLimitFindings("src/keep.ts", "typescript", TwoChainedCallbacks(2, 16, 18));
+
+        Assert.Equal(2, before.Count);
+        Assert.Contains("`<anonymous>@L2:C20`", before[0].Message);
+        Assert.Contains("`<anonymous>@L2:C20`", after[1].Message);
+        Assert.Equal(FingerprintsLeftToRight(before), FingerprintsLeftToRight(after));
     }
 
     [Fact]

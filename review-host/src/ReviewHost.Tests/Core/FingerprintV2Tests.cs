@@ -73,6 +73,18 @@ public class FingerprintV2Tests
     }
 
     [Fact]
+    public void V2_CountsUnnamedFunctionsOnOneLine_LeftToRight_WhateverTheListOrder()
+    {
+        // C98 comes after C428 as text but before it as a number; the occurrence index follows the number, not the list order.
+        var leftFirst = FingerprintHelper.PopulateFingerprintsV2(new[] { Make(line: 2, message: "Function `<anonymous>@L2:C98` is over."), Make(line: 2, message: "Function `<anonymous>@L2:C428` is over.") });
+        var rightFirst = FingerprintHelper.PopulateFingerprintsV2(new[] { Make(line: 2, message: "Function `<anonymous>@L2:C428` is over."), Make(line: 2, message: "Function `<anonymous>@L2:C98` is over.") });
+
+        Assert.Equal(leftFirst[0].FingerprintV2, rightFirst[1].FingerprintV2);
+        Assert.Equal(leftFirst[1].FingerprintV2, rightFirst[0].FingerprintV2);
+        Assert.Equal(0, FingerprintHelper.AnonymousColumn("Function `Total` is over."));
+    }
+
+    [Fact]
     public void V2_DoesNotUseTheLine_WhenTheLineIsMissing()
     {
         Assert.Equal(V2(Make(line: null)), V2(Make(line: 7)));
