@@ -19,13 +19,15 @@ public sealed class ComponentComplexityAnalyzer : IDimensionAnalyzer
     public DimensionResult Analyze(ReviewContext context)
     {
         var config = LoadConfig(context);
-        var componentFiles = context.ChangedFiles.Select(NormalizePath)
+        // Files are keyed as git writes them, the key the diff readers give, so src/a.tsx and src\a.tsx stay two files; only matching reads a
+        // normalised form.
+        var componentFiles = context.ChangedFiles
             .Where(p => IsComponentFile(p, config.ComponentPathIndicators))
             .ToHashSet(StringComparer.Ordinal);
 
         // Only the keywords of the component files' added lines count: tests, other source files and documentation add nothing.
         var (_, _, _, contributions) = AnalyzeDiffComplexitySignalsWithLocations(context.UnifiedDiff);
-        var keywords = contributions.Where(c => componentFiles.Contains(NormalizePath(c.File))).Sum(c => c.Total);
+        var keywords = contributions.Where(c => componentFiles.Contains(c.File)).Sum(c => c.Total);
         var score = componentFiles.Count * PointsPerComponentFile + keywords;
         var threshold = config.WarnIfComponentComplexityOver;
         var rawScore = NormalizeToUnit(score, threshold);
@@ -64,11 +66,12 @@ public sealed class ComponentComplexityAnalyzer : IDimensionAnalyzer
     /// not a test file (<see cref="ReviewEffortEstimator.IsTest"/>). An indicator that starts with a dot is a file extension, such as <c>.tsx</c>;
     /// any other indicator is a folder name or folder path, such as <c>components</c>, and matches a file under that folder that has a front-end
     /// source extension (<c>.ts</c>, <c>.js</c>, <c>.tsx</c>, <c>.jsx</c>, <c>.vue</c>, <c>.svelte</c> and the module forms of TypeScript and
-    /// JavaScript). Letter case is ignored.
+    /// JavaScript). Letter case is ignored. A name that is not valid UTF-8, which git writes quoted (<c>"src/app/bad\377.tsx"</c>), is matched as it
+    /// reads as text (<see cref="GitQuotedPath.DisplayForm"/>), and backslashes are read as folder separators for matching only.
     /// </summary>
     internal static bool IsComponentFile(string path, IReadOnlyList<string> indicators)
     {
-        var normalized = NormalizePath(path);
+        var normalized = NormalizePath(GitQuotedPath.DisplayForm(path));
         return !ReviewEffortEstimator.IsTest(normalized) && indicators.Any(i => MatchesComponentIndicator(normalized, i));
     }
 

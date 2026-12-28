@@ -78,6 +78,35 @@ public class ComponentComplexityAnalyzerTests
         Assert.Equal(Summary(0, 0), result.Summary);
     }
 
+    // A new file whose name git writes in quotes (a backslash, or a byte that is not valid UTF-8), with the same source lines.
+    private static IEnumerable<string> QuotedNewFile(string quoted) =>
+        new[] { $"diff --git \"a/{quoted}\" \"b/{quoted}\"", "new file mode 100644", "--- /dev/null", $"+++ \"b/{quoted}\"", $"@@ -0,0 +1,{SourceLines.Length} @@" }
+            .Concat(SourceLines.Select(l => "+" + l));
+
+    // A name that is not valid UTF-8 (the byte 0xFF) is keyed as git quotes it, closing quote included; its extension is read from the name as text.
+    [Fact]
+    public void AComponentWhoseNameIsNotValidUtf8_IsStillAComponent()
+    {
+        const string key = "\"src/app/bad\\377.tsx\"";
+        var diff = string.Join('\n', QuotedNewFile("src/app/bad\\377.tsx")) + "\n";
+
+        var result = new ComponentComplexityAnalyzer().Analyze(new ReviewContext { RepoRoot = "/tmp", ChangedFiles = [key], UnifiedDiff = diff });
+
+        Assert.Equal(Summary(1, ComponentComplexityAnalyzer.PointsPerComponentFile + SourceKeywords), result.Summary);
+    }
+
+    // git allows a backslash in a file name, so src/Card.tsx and src\Card.tsx are two files on Linux; each counts, with its own keywords.
+    [Fact]
+    public void TwoFilesThatDifferOnlyBySlashAndBackslash_AreTwoComponents()
+    {
+        var diff = string.Join('\n', NewFile("src/Card.tsx", SourceLines).Concat(QuotedNewFile("src\\\\Card.tsx"))) + "\n";
+
+        var result = new ComponentComplexityAnalyzer().Analyze(
+            new ReviewContext { RepoRoot = "/tmp", ChangedFiles = ["src/Card.tsx", "src\\Card.tsx"], UnifiedDiff = diff });
+
+        Assert.Equal(Summary(2, 2 * (ComponentComplexityAnalyzer.PointsPerComponentFile + SourceKeywords)), result.Summary);
+    }
+
     [Theory]
     [InlineData("src/widgets/card.ts", true)]
     [InlineData("src/app/widgets/card.vue", true)]
