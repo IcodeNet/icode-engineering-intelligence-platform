@@ -1,3 +1,6 @@
+using System.Buffers;
+using System.Globalization;
+using System.Text;
 using ReviewHost.Core;
 
 namespace ReviewHost.Skills.Dimensions;
@@ -108,8 +111,8 @@ public static class WalkthroughCodeGroups
 
     /// <summary>
     /// The source file names that each document names in its added and unchanged lines of the diff, only on lines 1 to <see cref="MaxDocumentLines"/>
-    /// of the new file. A name is a run of letters, digits, <c>_</c>, <c>-</c> and <c>.</c>, so a path or a code span names its last part; a full stop at
-    /// its end goes.
+    /// of the new file. A name is a run of the characters that <see cref="IsNameRune"/> accepts (letters, digits, combining marks, <c>_</c>, <c>-</c> and
+    /// <c>.</c>), so a path or a code span names its last part; a full stop at its end goes.
     /// </summary>
     internal static Dictionary<string, HashSet<string>> NamesInDocuments(string unifiedDiff, HashSet<string> documents, HashSet<string> fileNames)
     {
@@ -188,41 +191,75 @@ public static class WalkthroughCodeGroups
 
     /// <summary>
     /// The text of a diff line after its <c>+</c> or space, up to <see cref="MaxLineLength"/> characters. When the cut falls inside a name, that name is
-    /// dropped, so a part of a longer name such as <c>PriceRules.cs</c> of <c>PriceRules.csx</c> is not read as a file name.
+    /// dropped, so a part of a longer name such as <c>PriceRules.cs</c> of <c>PriceRules.csx</c> is not read as a file name. A cut that would split a
+    /// character written as two UTF-16 code units (a surrogate pair, such as <c>𝒜</c>) moves back before it. Full stops just past the cut that are
+    /// followed by the end of the line or by a character that is not part of a name end a sentence, so the whole name before them is kept.
     /// </summary>
     internal static string ReadPart(string line)
     {
         if (line.Length <= MaxLineLength + 1)
             return line[1..];
-        var text = line[1..(MaxLineLength + 1)];
-        return IsNameChar(line[MaxLineLength + 1]) ? WithoutLastName(text) : text;
+        var cut = MaxLineLength + 1;
+        if (char.IsLowSurrogate(line[cut]) && char.IsHighSurrogate(line[cut - 1]))
+            cut--;
+        var text = line[1..cut];
+        return NameGoesOn(line, cut) ? WithoutLastName(text) : text;
+    }
+
+    // Whether the name characters from the cut go on into more of a name: a run of full stops that ends the line or comes before a character that is not
+    // part of a name does not.
+    private static bool NameGoesOn(string line, int cut)
+    {
+        var i = cut;
+        while (i < line.Length && line[i] == '.')
+            i++;
+        if (i == line.Length)
+            return false;
+        Rune.DecodeFromUtf16(line.AsSpan(i), out var next, out _);
+        return IsNameRune(next);
     }
 
     // The text without the run of name characters at its end.
     private static string WithoutLastName(string text)
     {
         var end = text.Length;
-        while (end > 0 && IsNameChar(text[end - 1]))
-            end--;
+        while (end > 0 && Rune.DecodeLastFromUtf16(text.AsSpan(0, end), out var last, out var width) == OperationStatus.Done && IsNameRune(last))
+            end -= width;
         return text[..end];
     }
 
-    private static bool IsNameChar(char c) => char.IsLetterOrDigit(c) || c is '_' or '-' or '.';
+    /// <summary>
+    /// Whether a character can be part of a name: a letter or digit of any alphabet (read as a whole Unicode character, so a letter outside the Basic
+    /// Multilingual Plane such as <c>𝒜</c> counts), a combining mark (Unicode categories Mn, Mc and Me, such as the accent of an <c>e</c> followed by
+    /// U+0301), <c>_</c>, <c>-</c> or <c>.</c>.
+    /// </summary>
+    internal static bool IsNameRune(Rune rune) =>
+        Rune.IsLetterOrDigit(rune) || rune.Value is '_' or '-' or '.' || Rune.GetUnicodeCategory(rune) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark;
 
-    // The runs of name characters of a line.
+    // The runs of name characters of a line, read one Unicode character at a time; a lone surrogate is read as U+FFFD, which ends a run.
     private static List<string> Tokens(string text)
     {
         var parts = new List<string>();
         var start = 0;
-        for (var i = 0; i <= text.Length; i++)
+        var i = 0;
+        while (i < text.Length)
         {
-            if (i < text.Length && IsNameChar(text[i]))
-                continue;
-            if (i > start)
-                parts.Add(text[start..i]);
-            start = i + 1;
+            Rune.DecodeFromUtf16(text.AsSpan(i), out var rune, out var width);
+            if (!IsNameRune(rune))
+            {
+                AddPart(parts, text, start, i);
+                start = i + width;
+            }
+            i += width;
         }
+        AddPart(parts, text, start, text.Length);
         return parts;
+    }
+
+    private static void AddPart(List<string> parts, string text, int start, int end)
+    {
+        if (end > start)
+            parts.Add(text[start..end]);
     }
 
     private static void Add(SortedDictionary<string, List<WalkthroughFile>> joined, string source, WalkthroughFile file)
