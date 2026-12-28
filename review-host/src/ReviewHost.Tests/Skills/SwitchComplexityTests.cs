@@ -327,11 +327,12 @@ public class SwitchComplexityTests : IDisposable
     // --- Patterns that always match are the default branch too, unless a guard (when, if) can make them fail ---
 
     [Theory]
-    // C# switch statement: `case _:` and `case var v:` always match; with a `when` guard they can fail.
-    [InlineData("case _: return 0;", 2)]
+    // C# switch statement: `case var _:` and `case var v:` always match; with a `when` guard they can fail.
+    // A bare `case _:` is not valid C# (error CS0103: at the top level of a case label `_` is a name, not a discard), so the rows use `var _`.
+    [InlineData("case var _: return 0;", 2)]
     [InlineData("case var v: return 0;", 2)]
     [InlineData("case var v when v > 5: return 0;", 3)]
-    [InlineData("case _ when x > 5: return 0;", 3)]
+    [InlineData("case var _ when x > 5: return 0;", 3)]
     [InlineData("case int i: return 0;", 3)]
     // A positional `var (a, b)`, a type pattern `object o` and an empty property pattern `{ }` stay decisions: only `_` and `var x` are left out.
     [InlineData("case var (a, b): return 0;", 3)]
@@ -344,6 +345,9 @@ public class SwitchComplexityTests : IDisposable
     [InlineData("case (2 or 3) or _: return 0;", 2)]
     [InlineData("case 2 or _ when x > 5: return 0;", 3)]
     [InlineData("case 2 or 3: return 0;", 3)]
+    // C# reads `not 2 or _` as `(not 2) or _`, which always matches, but the parser reads it as `not (2 or _)`, a `not` pattern and
+    // not an "or" pattern, so it stays a decision: one path too many, the safe way.
+    [InlineData("case not 2 or _: return 0;", 3)]
     public void CSharp_SwitchStatement_AlwaysMatchingCase_AddsNothing(string lastCase, int expectedCyclomatic)
     {
         var m = ParseSingle("src/C.cs", "c_sharp", $$"""
@@ -426,6 +430,10 @@ public class SwitchComplexityTests : IDisposable
     [InlineData("case (2 as y) | y if y:", 3)]
     [InlineData("case 2 | 3:", 3)]
     [InlineData("case 2 | Color.RED:", 3)]
+    // An "or" inside a sequence pattern, such as the one-item tuple `(2 | _,)` or the list `[2 | _]`, matches only a sequence of one
+    // item, so it can fail too.
+    [InlineData("case (2 | _,):", 3)]
+    [InlineData("case [2 | _]:", 3)]
     public void Python_AlwaysMatchingCase_AddsNothing(string lastCase, int expectedCyclomatic)
     {
         var m = ParseSingle("src/m.py", "python", $"""
