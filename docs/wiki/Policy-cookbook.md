@@ -1486,6 +1486,7 @@ Unfold it to see the signals that gave the type and the AI reading.
 - **AI reading.** The line says "AI reading: not checked". With AI review off it says that AI review is off; with it on, it says that the AI review does not read the change type. An AI reading is planned.
 - **Display only.** The line holds fixed words only, never the title, the branch name, a label or a file name. It adds no finding and never changes the gate.
 - **Switch.** On by default. `false` leaves the line and the [related issues](#related-issues) list out. A value that is not a boolean is an Info `EIP-Config` finding and the line stays on.
+- **If building it fails.** If the change type line cannot be built, EIP writes a warning to stderr (the program's error output) that names the section and only the kind of error, never the error text, which could quote pull request text, and leaves the line out of `report.md`. The related issues list is left out with it, because the list is built only after the line. The rest of the review, its findings, the gate and the other artefacts are not affected.
 
 ```yaml
 report:
@@ -1505,6 +1506,7 @@ Right after the change type line, `report.md` and the pull request comment carry
 - **Numbers only.** Each issue is a link built from the repository and the number. The list reads no issue title: the host keeps no issue text apart from labels and the affected areas of the issues it looks up.
 - **Match by meaning.** An issue that the text does not name could be found only by meaning, with AI. The list says "Match by meaning: not checked": with AI review off it says that AI review is off; with it on, that the AI review does not look for such issues.
 - **Display only.** The list adds no finding and never changes the gate. It follows `report.changeType.enabled`, and it is left out when no related issue is found.
+- **If building it fails.** If the list cannot be built, EIP writes a warning to stderr (the program's error output) that names the section and only the kind of error, and leaves the list out of `report.md`; the change type line and the rest of the review are not affected. When the [change type](#change-type) line fails, the list is left out with it.
 
 The split with [related pull requests](#related-pull-requests): that section lists the pull requests found from the git history of the changed lines and files; this list holds the issues that the description and the branch name name.
 
