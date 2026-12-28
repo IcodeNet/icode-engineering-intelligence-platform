@@ -17,7 +17,7 @@ These boxes act:
 | **Use the AI model** `<name>` (`ai-model=<name>`) | Opens a pull request that sets `ai.model` to an exact name of the policy's `ai.allowedModels` list; a pattern such as `gpt-4o*` is never offered. Offered only when the policy sets the provider and `ai.allowedProviders` lists exactly that one provider. |
 | **Stop AI review at** `<amount>` **per run** (`ai-max-cost=<amount>`) | Opens a pull request that sets the hard cost stop [`ai.maxCostPerRun`](ai-providers.md#cost-cap) to 0.10, 0.25, 0.50 or 1.00, amounts per run in the policy's cost currency (`ai.costCurrency`, USD when it is not set). These presets are provisional. Offered only when the policy sets both token rates (`ai.costPerMillionInputTokens` and `ai.costPerMillionOutputTokens`). |
 
-The **Upgrade EIP** box is a planned part of step 4.
+The controls issue does not offer an **Upgrade EIP** box: such a box would change workflow files, which needs a GitHub App token (a token of an app installed on your account or organisation), and no EIP workflow passes one.
 
 ### Provider and model together
 

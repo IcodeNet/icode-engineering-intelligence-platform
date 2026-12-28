@@ -39,15 +39,17 @@ public class FindingTaxonomyTests : IDisposable
     //   anything else is unresolved and fails the scan;
     // - the rule argument of PrHygieneSkill.Make, the helper that takes the rule as a parameter, which must be a string literal or a string constant. The call
     //   may name the type with its namespace (ReviewHost.Skills.PrHygieneSkill.Make), and it may leave the type out in PrHygieneSkill.cs and in a file
-    //   with "using static ...PrHygieneSkill;". Each file's calls are also counted (MakeCallCandidate); when the regex read fewer of them, for example
-    //   because the first argument holds brackets, the scan fails and names the file;
+    //   with "using static ...PrHygieneSkill;", unless that file declares a Make method of its own, which its bare calls then name. Spaces around the full
+    //   stop and before the bracket are allowed. A call inside a comment or a string is not code and is left out. Each file's calls are also counted
+    //   (MakeCallCandidate); when the regex read fewer of them, for example because the first argument holds brackets, the scan fails and names the file;
     // - a constant whose name holds Rule;
     // - a literal finding id of a rule that is looked up by finding id (PrRisk-..., DependencyReview-...); an interpolated one ($"PrRisk-{...}") fails the scan.
     // A string constant is a bare name of the same file or TypeName.Const, where TypeName is the type that declares it. A member of an instance, such as
     // x.Rule, is never resolved as a constant, even when one constant of that name exists.
     private static readonly Regex RuleAssignment = new(@"\bRule\s*=(?!=)\s*(?<rhs>[^,;\r\n}]+?)\s*(?=[,;\r\n}])", RegexOptions.CultureInvariant);
-    private static readonly Regex RuleHelperCall = new(@"(?<![\w.])(?<!\bFinding\s+)(?<qualifier>(?:\w+\.)*PrHygieneSkill\.)?Make\(\s*[^,()]+,\s*(?<arg>[^,]+?)\s*,", RegexOptions.CultureInvariant);
-    private static readonly Regex MakeCallCandidate = new(@"(?<![\w.])(?<!\bFinding\s+)(?<qualifier>(?:\w+\.)*PrHygieneSkill\s*\.\s*)?Make\s*\(", RegexOptions.CultureInvariant);
+    private static readonly Regex RuleHelperCall = new(@"(?<!\w)(?<!\.\s*)(?<!\bFinding\s+)(?<qualifier>(?:\w+\s*\.\s*)*PrHygieneSkill\s*\.\s*)?Make\s*\(\s*[^,()]+,\s*(?<arg>[^,]+?)\s*,", RegexOptions.CultureInvariant);
+    private static readonly Regex MakeCallCandidate = new(@"(?<!\w)(?<!\.\s*)(?<!\bFinding\s+)(?<qualifier>(?:\w+\s*\.\s*)*PrHygieneSkill\s*\.\s*)?Make\s*\(", RegexOptions.CultureInvariant);
+    private static readonly Regex MakeDeclaration = new(@"\b(?!(?:return|await|new|throw|else|yield|in|is|as|case|when|and|or|not)\b)\w+(?:<[^<>()]*>)?\??(?:\[\])?\s+Make\s*\(", RegexOptions.CultureInvariant);
     private static readonly Regex UsingStaticPrHygieneSkill = new(@"\busing\s+static\s+(?:\w+\.)*PrHygieneSkill\s*;", RegexOptions.CultureInvariant);
     private static readonly Regex RuleConstant = new(@"const\s+string\s+\w*Rule\w*\s*=\s*""(?<id>[^""]+)""", RegexOptions.CultureInvariant);
     private static readonly Regex StringConstant = new(@"const\s+string\s+(?<name>\w+)\s*=\s*(?<rhs>[^;]+?)\s*;", RegexOptions.CultureInvariant);
@@ -196,11 +198,12 @@ public class FindingTaxonomyTests : IDisposable
     {
         foreach (Match m in RuleAssignment.Matches(text))
             Check(file, m.Groups["rhs"].Value, "Rule = ", allowList: true, constants, result);
-        var bareCalls = file == PrHygieneSkillFile || UsingStaticPrHygieneSkill.IsMatch(text);
-        var calls = RuleHelperCall.Matches(text).Where(m => bareCalls || m.Groups["qualifier"].Success).ToList();
+        var code = CSharpCodeMask.Of(text);
+        var bareCalls = file == PrHygieneSkillFile || (UsingStaticPrHygieneSkill.IsMatch(text) && !InCode(MakeDeclaration, text, code).Any());
+        var calls = InCode(RuleHelperCall, text, code).Where(m => bareCalls || m.Groups["qualifier"].Success).ToList();
         foreach (var m in calls)
             Check(file, m.Groups["arg"].Value, "PrHygieneSkill.Make(id, ", allowList: false, constants, result);
-        CountMakeCalls(file, text, bareCalls, calls.Count, result);
+        CountMakeCalls(file, InCode(MakeCallCandidate, text, code), bareCalls, calls.Count, result);
         foreach (Match m in RuleConstant.Matches(text).Concat(FindingIdLiteral.Matches(text)))
             result.Ids.Add(m.Groups["id"].Value);
         result.Unresolved.AddRange(FindingIdInterpolated.Matches(text).Select(m => $"{file}: {m.Value}"));
@@ -210,12 +213,23 @@ public class FindingTaxonomyTests : IDisposable
     /// Records <paramref name="file"/> in <see cref="ScanResult.UnreadCalls"/> when it holds more <c>PrHygieneSkill.Make(</c> calls (the declaration left out)
     /// than the call regex read, such as a call whose first argument holds brackets, so a call the regex misses cannot hide a rule.
     /// </summary>
-    private static void CountMakeCalls(string file, string text, bool bareCalls, int read, ScanResult result)
+    private static void CountMakeCalls(string file, IEnumerable<Match> candidates, bool bareCalls, int read, ScanResult result)
     {
-        var found = MakeCallCandidate.Matches(text).Count(m => bareCalls || m.Groups["qualifier"].Success);
+        var found = candidates.Count(m => bareCalls || m.Groups["qualifier"].Success);
         if (found > read)
             result.UnreadCalls.Add($"{file}: the scan found {found} PrHygieneSkill.Make call(s) but could read only {read}");
     }
+
+    /// <summary>The matches of <paramref name="pattern"/> that start in code, not inside a comment or a string (<see cref="CSharpCodeMask"/>).</summary>
+    private static IEnumerable<Match> InCode(Regex pattern, string text, bool[] code) => pattern.Matches(text).Where(m => code[m.Index]);
+
+    /// <summary>
+    /// The failure message for files whose <c>PrHygieneSkill.Make</c> calls the scan counted but could not read all of, with the likely causes in plain words.
+    /// </summary>
+    internal static string UnreadCallsMessage(IEnumerable<string> unreadCalls) =>
+        "files with PrHygieneSkill.Make calls that the scan cannot read. The likely causes: brackets in the first argument (put it in a local or a constant "
+            + "first); a comment or a string inside the call that holds a comma or a bracket; or an unusual form, such as a cast or a lambda as the first "
+            + "argument, or fewer than three arguments. Write the call as Make(id, rule, ...) with a plain first argument: " + string.Join("; ", unreadCalls);
 
     /// <summary>Adds the id one expression names, or the allow-list entry it matches, or else records it as unresolved.</summary>
     private static void Check(string file, string expression, string form, bool allowList, ConstantTable constants, ScanResult result)
@@ -244,8 +258,7 @@ public class FindingTaxonomyTests : IDisposable
         Assert.True(ids.Count >= 45, $"the source scan found only {ids.Count} ids: {string.Join(", ", ids)}");
         Assert.True(unresolved.Count == 0, "rule ids the scan cannot resolve (use a string constant, or add the file and the expression to AllowedRuleExpressions with its reason; "
             + "a constant declared after a nested type is read as a member of the nested type, so declare it first): " + string.Join("; ", unresolved));
-        Assert.True(unreadCalls.Count == 0, "files with PrHygieneSkill.Make calls that the scan cannot read (write the first argument without brackets, "
-            + "for example by putting it in a local or a constant first): " + string.Join("; ", unreadCalls));
+        Assert.True(unreadCalls.Count == 0, UnreadCallsMessage(unreadCalls));
         var unused = AllowedRuleExpressions.Except(allowed).Select(e => $"{e.File}: {e.Expression}").ToList();
         Assert.True(unused.Count == 0, "AllowedRuleExpressions entries that no Rule = assignment uses any more: " + string.Join("; ", unused));
 
@@ -319,6 +332,76 @@ public class FindingTaxonomyTests : IDisposable
 
         Assert.Equal(["NewRule"], result.Ids.ToArray());
         Assert.Equal(["ReviewHost.Plugins/Skills/NewCheck.cs: the scan found 2 PrHygieneSkill.Make call(s) but could read only 1"], result.UnreadCalls.ToArray());
+    }
+
+    [Theory]
+    // A call in a comment or a string is not code: neither the count nor the reading sees it.
+    [InlineData("// PrHygieneSkill.Make(Id(x), \"PrHygiene-Bogus\", s, m, a, b)\n")]
+    [InlineData("/* PrHygieneSkill.Make(Id(x),\n \"PrHygiene-Bogus\", s, m, a, b) */")]
+    [InlineData("var t = \"PrHygieneSkill.Make(Id(x), \\\"PrHygiene-Bogus\\\", s, m, a, b)\";")]
+    [InlineData("var t = @\"PrHygieneSkill.Make(Id(x), \"\"PrHygiene-Bogus\"\", s, m, a, b)\";")]
+    [InlineData("var t = \"\"\"\n    PrHygieneSkill.Make(Id(x), \"PrHygiene-Bogus\", s, m, a, b)\n    \"\"\";")]
+    [InlineData("var q = '\"'; var t = \"PrHygieneSkill.Make(Id(x), s)\";")]
+    public void AMakeCallInACommentOrAString_IsNotCountedOrRead(string line)
+    {
+        var result = ScanOne("ReviewHost.Plugins/Skills/NewCheck.cs", $"{line}\nfindings.Add(PrHygieneSkill.Make(id, \"NewRule\", s, m, a, b));");
+
+        Assert.Equal(["NewRule"], result.Ids.ToArray());
+        Assert.Empty(result.Unresolved);
+        Assert.Empty(result.UnreadCalls);
+    }
+
+    [Theory]
+    // The count and the reading take the same spaces around the full stop and before the bracket.
+    [InlineData("PrHygieneSkill . Make (id, \"NewRule\", s, m, a, b)")]
+    [InlineData("ReviewHost.Skills . PrHygieneSkill.Make\n(id, \"NewRule\", s, m, a, b)")]
+    public void AMakeCallWithSpaces_IsCountedAndRead(string call)
+    {
+        var result = ScanOne("ReviewHost.Plugins/Skills/NewCheck.cs", $"findings.Add({call});");
+
+        Assert.Equal(["NewRule"], result.Ids.ToArray());
+        Assert.Empty(result.UnreadCalls);
+    }
+
+    [Fact]
+    public void AMemberCallNamedMake_WithSpacesBeforeItsFullStop_IsNotABareCall()
+    {
+        const string Text = "using static ReviewHost.Skills.PrHygieneSkill;\nclass NewCheck { void Run() { other . Make(Id(x), 2); } }";
+
+        var result = ScanOne("ReviewHost.Plugins/Skills/NewCheck.cs", Text);
+
+        Assert.Empty(result.Unresolved);
+        Assert.Empty(result.UnreadCalls);
+    }
+
+    [Fact]
+    public void InAUsingStaticFile_ThatDeclaresItsOwnMake_BareCallsAreLeftOut_AndQualifiedCallsAreRead()
+    {
+        const string Text = """
+            using static ReviewHost.Skills.PrHygieneSkill;
+            class NewCheck
+            {
+                private static int Make(int a, int b) => a + b;
+                void Run() { var n = Make(Id(x), 2); findings.Add(PrHygieneSkill.Make(id, "NewRule", s, m, a, b)); }
+            }
+            """;
+
+        var result = ScanOne("ReviewHost.Plugins/Skills/NewCheck.cs", Text);
+
+        Assert.Equal(["NewRule"], result.Ids.ToArray());
+        Assert.Empty(result.Unresolved);
+        Assert.Empty(result.UnreadCalls);
+    }
+
+    [Fact]
+    public void TheUnreadCallsMessage_NamesEachLikelyCause()
+    {
+        var message = UnreadCallsMessage(["ReviewHost.Plugins/Skills/NewCheck.cs: the scan found 2 PrHygieneSkill.Make call(s) but could read only 1"]);
+
+        Assert.Contains("brackets in the first argument", message, StringComparison.Ordinal);
+        Assert.Contains("a comment or a string inside the call", message, StringComparison.Ordinal);
+        Assert.Contains("an unusual form", message, StringComparison.Ordinal);
+        Assert.EndsWith("ReviewHost.Plugins/Skills/NewCheck.cs: the scan found 2 PrHygieneSkill.Make call(s) but could read only 1", message, StringComparison.Ordinal);
     }
 
     [Fact]

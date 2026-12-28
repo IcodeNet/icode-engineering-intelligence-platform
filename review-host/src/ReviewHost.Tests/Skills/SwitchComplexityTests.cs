@@ -333,6 +333,10 @@ public class SwitchComplexityTests : IDisposable
     [InlineData("case var v when v > 5: return 0;", 3)]
     [InlineData("case _ when x > 5: return 0;", 3)]
     [InlineData("case int i: return 0;", 3)]
+    // A positional `var (a, b)`, a type pattern `object o` and an empty property pattern `{ }` stay decisions: only `_` and `var x` are left out.
+    [InlineData("case var (a, b): return 0;", 3)]
+    [InlineData("case object o: return 0;", 3)]
+    [InlineData("case { }: return 0;", 3)]
     public void CSharp_SwitchStatement_AlwaysMatchingCase_AddsNothing(string lastCase, int expectedCyclomatic)
     {
         var m = ParseSingle("src/C.cs", "c_sharp", $$"""
@@ -358,6 +362,9 @@ public class SwitchComplexityTests : IDisposable
     [InlineData("(_) => 0", 2)]
     [InlineData("var y when y > 5 => 0", 3)]
     [InlineData("> 5 => 0", 3)]
+    [InlineData("var (a, b) => 0", 3)]
+    [InlineData("object o => 0", 3)]
+    [InlineData("{ } => 0", 3)]
     public void CSharp_SwitchExpression_AlwaysMatchingArm_AddsNothing(string lastArm, int expectedCyclomatic)
     {
         var m = ParseSingle("src/C.cs", "c_sharp", $$"""
@@ -382,6 +389,17 @@ public class SwitchComplexityTests : IDisposable
     [InlineData("case (_) if x:", 3)]
     [InlineData("case (_,):", 3)]
     [InlineData("case 2 as y:", 3)]
+    // A bare name captures any value, so it always matches too, also in brackets or bound again with `as`.
+    // A dotted name is a value to compare with, a class pattern checks the type, and a literal compares: each can fail.
+    [InlineData("case y:", 2)]
+    [InlineData("case (y):", 2)]
+    [InlineData("case y as z:", 2)]
+    [InlineData("case y if y > 0:", 3)]
+    [InlineData("case Color.RED:", 3)]
+    [InlineData("case Point(x=0):", 3)]
+    [InlineData("case \"a\":", 3)]
+    [InlineData("case None:", 3)]
+    [InlineData("case (y,):", 3)]
     public void Python_AlwaysMatchingCase_AddsNothing(string lastCase, int expectedCyclomatic)
     {
         var m = ParseSingle("src/m.py", "python", $"""

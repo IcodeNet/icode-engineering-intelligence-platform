@@ -104,9 +104,10 @@ internal static class LanguageMap
     /// <summary>
     /// Whether the node is the default branch of a switch or match: the branch taken when nothing before it matched, because its pattern
     /// always matches and it has no guard. That is a C# <c>default:</c> section; a C# <c>case</c> section or switch expression arm whose
-    /// pattern is the discard <c>_</c> or <c>var x</c>; or a Python <c>case</c> whose pattern is the wildcard <c>_</c>, also as <c>_ as y</c>
-    /// or in brackets, <c>(_)</c>. A guarded form (<c>case var x when x &gt; 5:</c>, <c>_ when x =&gt;</c>, <c>case _ if x:</c>) can fail to
-    /// match, so it stays a decision. JavaScript and TypeScript give <c>default</c> its own node type (<c>switch_default</c>), and Java's
+    /// pattern is the discard <c>_</c> or <c>var x</c>; or a Python <c>case</c> whose pattern is the wildcard <c>_</c> or a bare name that
+    /// captures the value (<c>case y:</c>), also bound with <c>as</c> (<c>_ as y</c>) or in brackets (<c>(_)</c>). A guarded form
+    /// (<c>case var x when x &gt; 5:</c>, <c>_ when x =&gt;</c>, <c>case _ if x:</c>, <c>case y if y &gt; 0:</c>) can fail to match, so it stays
+    /// a decision. JavaScript and TypeScript give <c>default</c> its own node type (<c>switch_default</c>), and Java's
     /// <c>default</c> label is left out by <see cref="IsCyclomaticDecision"/>.
     /// </summary>
     internal static bool IsDefaultBranch(Node node) => node.Type switch
@@ -137,21 +138,23 @@ internal static class LanguageMap
         };
     }
 
-    /// <summary>Python: a <c>case</c> clause with one pattern that always matches (<see cref="IsPythonWildcard"/>), and no <c>if</c> guard.</summary>
+    /// <summary>Python: a <c>case</c> clause with one pattern that always matches (<see cref="IsPythonCatchAll"/>), and no <c>if</c> guard.</summary>
     private static bool IsUnguardedWildcardCase(Node clause)
     {
         if (HasChildOfType(clause, "if_clause"))
             return false;
         var patterns = clause.NamedChildren.Where(c => c.Type == "case_pattern").ToList();
-        return patterns.Count == 1 && IsPythonWildcard(patterns[0]);
+        return patterns.Count == 1 && IsPythonCatchAll(patterns[0]);
     }
 
     /// <summary>
-    /// Python: a <c>case_pattern</c> that is the wildcard <c>_</c>, the wildcard bound to a name (<c>_ as y</c>), or either of those in
-    /// brackets. The parser reads <c>(_)</c> as a tuple pattern, but with no comma it is only brackets around the wildcard, as Python
-    /// itself reads it; <c>(_,)</c> is a real one-item tuple, which matches only a sequence of one item.
+    /// Python: a <c>case_pattern</c> that always matches: the wildcard <c>_</c>, a capture pattern (one bare name, such as <c>y</c>, which
+    /// takes any value), either of those bound to a name (<c>_ as y</c>), or any of those in brackets. A dotted name such as
+    /// <c>Color.RED</c> is a value pattern, which compares and can fail, so only a name of one part counts. The parser reads <c>(_)</c> as a
+    /// tuple pattern, but with no comma it is only brackets around the pattern, as Python itself reads it; <c>(_,)</c> is a real one-item
+    /// tuple, which matches only a sequence of one item.
     /// </summary>
-    private static bool IsPythonWildcard(Node casePattern)
+    private static bool IsPythonCatchAll(Node casePattern)
     {
         var parts = casePattern.Children;
         if (parts.Count != 1)
@@ -161,8 +164,9 @@ internal static class LanguageMap
         return only.Type switch
         {
             "_" => true,
-            "as_pattern" => named.Count > 0 && named[0].Type == "case_pattern" && IsPythonWildcard(named[0]),
-            "tuple_pattern" => named.Count == 1 && !HasChildOfType(only, ",") && IsPythonWildcard(named[0]),
+            "dotted_name" => named.Count == 1 && named[0].Type == "identifier",
+            "as_pattern" => named.Count > 0 && named[0].Type == "case_pattern" && IsPythonCatchAll(named[0]),
+            "tuple_pattern" => named.Count == 1 && !HasChildOfType(only, ",") && IsPythonCatchAll(named[0]),
             _ => false,
         };
     }
