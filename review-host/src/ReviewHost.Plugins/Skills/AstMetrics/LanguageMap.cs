@@ -102,36 +102,69 @@ internal static class LanguageMap
     }
 
     /// <summary>
-    /// Whether the node is the default branch of a switch or match: a C# <c>default:</c> section, a C# <c>_ =&gt;</c> switch expression arm
-    /// with no <c>when</c> guard, or a Python <c>case _:</c> with no <c>if</c> guard. A guarded wildcard (<c>_ when x =&gt;</c>, <c>case _ if x:</c>)
-    /// can fail to match, so it stays a decision. JavaScript and TypeScript give <c>default</c> its own node type (<c>switch_default</c>),
-    /// and Java's <c>default</c> label is left out by <see cref="IsCyclomaticDecision"/>.
+    /// Whether the node is the default branch of a switch or match: the branch taken when nothing before it matched, because its pattern
+    /// always matches and it has no guard. That is a C# <c>default:</c> section; a C# <c>case</c> section or switch expression arm whose
+    /// pattern is the discard <c>_</c> or <c>var x</c>; or a Python <c>case</c> whose pattern is the wildcard <c>_</c>, also as <c>_ as y</c>
+    /// or in brackets, <c>(_)</c>. A guarded form (<c>case var x when x &gt; 5:</c>, <c>_ when x =&gt;</c>, <c>case _ if x:</c>) can fail to
+    /// match, so it stays a decision. JavaScript and TypeScript give <c>default</c> its own node type (<c>switch_default</c>), and Java's
+    /// <c>default</c> label is left out by <see cref="IsCyclomaticDecision"/>.
     /// </summary>
     internal static bool IsDefaultBranch(Node node) => node.Type switch
     {
-        "switch_section" => FirstTokenIs(node, "default"),
-        "switch_expression_arm" => IsUnguardedDiscardArm(node),
+        "switch_section" => FirstTokenIs(node, "default") || IsUnguardedCatchAll(node),
+        "switch_expression_arm" => IsUnguardedCatchAll(node),
         "case_clause" => IsUnguardedWildcardCase(node),
         _ => false,
     };
 
-    /// <summary>C#: an arm whose pattern is the discard <c>_</c> and that has no <c>when</c> clause.</summary>
-    private static bool IsUnguardedDiscardArm(Node arm)
+    /// <summary>C#: a <c>case</c> section or switch expression arm whose first pattern always matches, with no <c>when</c> clause.</summary>
+    private static bool IsUnguardedCatchAll(Node sectionOrArm)
     {
-        var named = arm.NamedChildren;
-        return named.Count > 0 && named[0].Type == "discard" && !HasChildOfType(arm, "when_clause");
+        var named = sectionOrArm.NamedChildren;
+        return named.Count > 0 && IsCSharpCatchAllPattern(named[0]) && !HasChildOfType(sectionOrArm, "when_clause");
     }
 
-    /// <summary>Python: a <c>case</c> clause with one pattern that is only the wildcard <c>_</c>, and no <c>if</c> guard.</summary>
+    /// <summary>C#: the discard <c>_</c>, a <c>var x</c> (or <c>var _</c>) pattern, or either of those in brackets.</summary>
+    private static bool IsCSharpCatchAllPattern(Node pattern)
+    {
+        var named = pattern.NamedChildren;
+        return pattern.Type switch
+        {
+            "discard" => true,
+            "parenthesized_pattern" => named.Count == 1 && IsCSharpCatchAllPattern(named[0]),
+            "declaration_pattern" => named.Count == 2 && named[0].Type == "implicit_type" && named[1].Type is "identifier" or "discard",
+            _ => false,
+        };
+    }
+
+    /// <summary>Python: a <c>case</c> clause with one pattern that always matches (<see cref="IsPythonWildcard"/>), and no <c>if</c> guard.</summary>
     private static bool IsUnguardedWildcardCase(Node clause)
     {
         if (HasChildOfType(clause, "if_clause"))
             return false;
         var patterns = clause.NamedChildren.Where(c => c.Type == "case_pattern").ToList();
-        if (patterns.Count != 1)
+        return patterns.Count == 1 && IsPythonWildcard(patterns[0]);
+    }
+
+    /// <summary>
+    /// Python: a <c>case_pattern</c> that is the wildcard <c>_</c>, the wildcard bound to a name (<c>_ as y</c>), or either of those in
+    /// brackets. The parser reads <c>(_)</c> as a tuple pattern, but with no comma it is only brackets around the wildcard, as Python
+    /// itself reads it; <c>(_,)</c> is a real one-item tuple, which matches only a sequence of one item.
+    /// </summary>
+    private static bool IsPythonWildcard(Node casePattern)
+    {
+        var parts = casePattern.Children;
+        if (parts.Count != 1)
             return false;
-        var parts = patterns[0].Children;
-        return parts.Count == 1 && parts[0].Type == "_";
+        var only = parts[0];
+        var named = only.NamedChildren;
+        return only.Type switch
+        {
+            "_" => true,
+            "as_pattern" => named.Count > 0 && named[0].Type == "case_pattern" && IsPythonWildcard(named[0]),
+            "tuple_pattern" => named.Count == 1 && !HasChildOfType(only, ",") && IsPythonWildcard(named[0]),
+            _ => false,
+        };
     }
 
     private static bool FirstTokenIs(Node node, string tokenType)
@@ -143,29 +176,23 @@ internal static class LanguageMap
     private static bool HasChildOfType(Node node, string childType) => node.Children.Any(c => c.Type == childType);
 
     /// <summary>
-    /// Whether the node is a structure that adds 1 plus the nesting level to cognitive complexity and adds a nesting level for its children:
-    /// a node type in <see cref="NestingStructureTypes"/>, or a Java switch. Java's grammar gives every <c>switch</c>, statement or expression,
-    /// the node type <c>switch_expression</c> with a <c>switch_block</c> body (issue 438). A C# switch expression (<c>x switch { ... }</c>) has the
-    /// same node type but no <c>switch_block</c>, so it is not counted here. The whole switch counts once, not once per case.
+    /// Whether the node is a structure that adds 1 plus the nesting level to cognitive complexity and adds a nesting level for its children
+    /// (a node type in <see cref="NestingStructureTypes"/>). A switch counts once, not once per case, in every form: a switch statement,
+    /// a Java switch (statement or expression, which the Java grammar both calls <c>switch_expression</c>, issue 438), a C# switch
+    /// expression (<c>x switch { ... }</c>, the same node type) and a Python <c>match</c> statement.
     /// </summary>
-    internal static bool IsNestingStructure(Node node)
-    {
-        var nodeType = node.Type;
-        if (NestingStructureTypes.Contains(nodeType))
-            return true;
-        return nodeType == "switch_expression" && HasChildOfType(node, "switch_block");
-    }
+    internal static bool IsNestingStructure(Node node) => NestingStructureTypes.Contains(node.Type);
 
     /// <summary>
     /// Node types that create nesting for cognitive complexity.
-    /// These contribute (1 + nesting_level) when nested. <see cref="IsNestingStructure"/> also counts a Java switch.
+    /// These contribute (1 + nesting_level) when nested.
     /// </summary>
     internal static readonly HashSet<string> NestingStructureTypes = new(StringComparer.Ordinal)
     {
         "if_statement", "elif_clause",
         "for_statement", "for_in_statement", "enhanced_for_statement", "foreach_statement",
         "while_statement", "do_statement",
-        "switch_statement",
+        "switch_statement", "switch_expression", "match_statement",
         "catch_clause", "except_clause",
         "conditional_expression", "ternary_expression",
     };
