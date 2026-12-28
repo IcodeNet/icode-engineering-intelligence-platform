@@ -226,6 +226,8 @@ public class CallerImpactTests : IDisposable
     [Theory]
     [InlineData("\"first line", "    legacy: example\"")]
     [InlineData("'it''s the first line", "    legacy: example'")]
+    [InlineData("&note \"first line", "    legacy: example\"")]
+    [InlineData("!!str 'first line", "    legacy: example'")]
     public void LineInsideAQuotedStringAtHead_IsNoKey(string opening, string closing)
     {
         // The quoted value of note runs over two lines; its second line looks like gate.legacy but is text.
@@ -240,6 +242,24 @@ public class CallerImpactTests : IDisposable
         WriteHead(".github/eip/policy.yml", "customRules:\n  - id: a\n    mode: error\nnote: \"open\n");
         var diff = Diff(".github/eip/policy.yml", 1, "customRules:", "  - id: a", "    mode: error", "-  - id: b", "-    mode: warning");
         Assert.Equal(2, Count(Build(diff, repoRoot: _dir), CallerImpactCodes.PolicyKey));
+    }
+
+    [Fact]
+    public void QuoteInsideABlockScalar_OpensNoQuotedValue()
+    {
+        // The block scalar of msg is text, so its unclosed quote does not hide the keys below it.
+        WriteHead("config/acme-policy.yml", "msg: |\n  Example: \"unterminated\ngate:\n  level: 1\n");
+        var diff = Diff("config/acme-policy.yml", 3, "gate:", "  level: 1", "-  legacy: true");
+        Assert.Equal(1, Count(Build(diff, repoRoot: _dir), CallerImpactCodes.PolicyKey));
+    }
+
+    [Fact]
+    public void HunkBelowAQuoteThatNeverCloses_IsPlacedFromTheHunk()
+    {
+        // At head the quoted value of note never closes, so the file's structure cannot be read; the hunk is read on its own.
+        WriteHead("config/acme-policy.yml", "note: \"open\nother:\n  x: 2\n");
+        var diff = Diff("config/acme-policy.yml", 2, "other:", "-  w: 1", "  x: 2");
+        Assert.Equal(1, Count(Build(diff, repoRoot: _dir), CallerImpactCodes.PolicyKey));
     }
 
     [Fact]

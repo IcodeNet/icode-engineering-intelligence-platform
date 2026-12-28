@@ -77,10 +77,14 @@ internal sealed class YamlKeyTracker
     // A key of a flow mapping, unquoted.
     private static readonly Regex FlowKey = new(@"^[A-Za-z0-9_$][A-Za-z0-9_.$/-]*$", RegexOptions.CultureInvariant, MatchTimeout);
 
+    // The anchors (&name) and tags (!tag or !!str) before a value, which a quoted value can follow.
+    private static readonly Regex Properties = new(@"^(?:[&!][^\s]*[ ]+)*", RegexOptions.CultureInvariant, MatchTimeout);
+
     // An anchor alone: the name of a mapping that opens on the next lines.
     private static readonly Regex AnchorOnly = new(@"^&[^\s]+$", RegexOptions.CultureInvariant, MatchTimeout);
 
-    private readonly List<(int Indent, string Key)> _stack = [];
+    // The mappings above the line, with Block true for a block scalar, whose lines are text in which a quote opens nothing.
+    private readonly List<(int Indent, string Key, bool Block)> _stack = [];
     private char _quote;
     private string[] _itemKeys = [];
 
@@ -120,12 +124,12 @@ internal sealed class YamlKeyTracker
         var parents = ParentsAt(match.Groups["lead"].Length);
         var key = match.Groups["key"].Value;
         var raw = match.Groups["value"].Value.Trim();
-        _quote = StartQuote(raw);
+        _quote = InBlock(int.MaxValue) ? '\0' : StartQuote(raw);
         var value = Value(raw);
         if (Match(AnchorOnly, value) != null)
             value = "";
         if (value.Length == 0 || value[0] is '|' or '>')
-            _stack.Add((match.Groups["lead"].Length, key));
+            _stack.Add((match.Groups["lead"].Length, key, value.Length > 0));
         return new YamlKeyLine(parents, key, value);
     }
 
@@ -149,7 +153,7 @@ internal sealed class YamlKeyTracker
     // A list entry that opens a quoted value, or a flow mapping entry, whose keys sit under the mappings above its dash.
     private void ReadItem(string code)
     {
-        if (Match(ItemLine, code) is not { } match)
+        if (Match(ItemLine, code) is not { } match || InBlock(match.Groups["lead"].Length))
             return;
         var rest = match.Groups["rest"].Value.Trim();
         _quote = StartQuote(rest);
@@ -171,8 +175,15 @@ internal sealed class YamlKeyTracker
             .ToList();
     }
 
-    // The quote that a value opens and does not close on its line, or none.
-    private static char StartQuote(string raw) => raw.Length > 0 && raw[0] is '"' or '\'' ? OpenQuote(raw, 1, raw[0]) : '\0';
+    // True when a block scalar above a line at the given indentation holds it, so the line is text.
+    private bool InBlock(int indent) => _stack.Any(s => s.Block && s.Indent < indent);
+
+    // The quote that a value opens, after its anchors and tags, and does not close on its line, or none.
+    private static char StartQuote(string raw)
+    {
+        var text = raw[(Match(Properties, raw)?.Length ?? 0)..];
+        return text.Length > 0 && text[0] is '"' or '\'' ? OpenQuote(text, 1, text[0]) : '\0';
+    }
 
     // The quote still open after the text from the given index, or none when the text closes it: a backslash escapes in double quotes, '' in single quotes.
     private static char OpenQuote(string text, int start, char quote)

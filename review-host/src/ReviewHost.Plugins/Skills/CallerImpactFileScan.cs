@@ -49,6 +49,7 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
     private readonly YamlKeyTracker _oldTracker = new();
     private readonly YamlKeyTracker _head = new();
     private int _headLine;
+    private bool? _headEndsInQuote;
     private bool _oldStarted;
     private int _newLine;
     private readonly HashSet<string> _addedInterface = new(StringComparer.Ordinal);
@@ -77,7 +78,7 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
     {
         if (!IsYaml)
             return;
-        if (rules.HeadLines(file) is { } lines)
+        if (rules.HeadLines(file) is { } lines && !EndsInQuote(lines))
         {
             StartFromHead(lines, Math.Max(0, newStart - 1));
             return;
@@ -91,11 +92,22 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
         _oldTracker.Read(header[(context + 2)..].Trim());
     }
 
+    // True when the file at head ends inside a quoted value, so its structure cannot be read and each hunk is placed from its own lines; read once per file.
+    private bool EndsInQuote(string[] lines)
+    {
+        if (_headEndsInQuote is { } known)
+            return known;
+        var tracker = new YamlKeyTracker();
+        foreach (var line in lines)
+            tracker.Read(line);
+        _headEndsInQuote = tracker.InQuote;
+        return tracker.InQuote;
+    }
+
     // The new side starts from the file at head; the old side too in the first hunk, and in a later hunk it reads the lines since the last hunk.
+    // Hunks come in file order, so the file at head is read once, down to each hunk in turn.
     private void StartFromHead(string[] lines, int before)
     {
-        _head.Reset();
-        _headLine = 0;
         AdvanceHead(lines, before);
         _tracker.CopyFrom(_head);
         if (!_oldStarted)
