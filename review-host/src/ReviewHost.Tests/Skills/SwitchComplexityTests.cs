@@ -138,6 +138,8 @@ public class SwitchComplexityTests : IDisposable
     [InlineData("src/C.java", "java", JavaWith)]
     [InlineData("src/m.js", "javascript", JavaScriptWith)]
     [InlineData("src/m.ts", "typescript", JavaScriptWith)]
+    [InlineData("src/m.py", "python", PythonWith)]
+    [InlineData("src/C.cs", "c_sharp", CSharpSwitchExpression)]
     public void ASwitch_AddsOneToCognitive_ForTheWholeSwitch(string path, string language, string code)
     {
         var m = ParseSingle(path, language, code);
@@ -146,6 +148,12 @@ public class SwitchComplexityTests : IDisposable
         Assert.Equal(1, m.CognitiveComplexity);
         Assert.Equal(1, m.MaxNestingDepth);
     }
+
+    private const string CSharpSwitchExpression = """
+        class C {
+            int M(int x) => x switch { 1 => 10, 2 => 20, _ => 0 };
+        }
+        """;
 
     // --- C# switch expressions and Python match: the default arm is the bare wildcard only ---
 
@@ -171,19 +179,6 @@ public class SwitchComplexityTests : IDisposable
         Assert.Equal(2, guarded.ConditionalCount);
     }
 
-    [Fact]
-    public void CSharp_SwitchExpression_IsNotCountedAsAJavaSwitch()
-    {
-        // The Java fix reads a switch_expression with a switch_block body; a C# switch expression has neither the body
-        // nor a nesting entry, so its cognitive complexity is unchanged.
-        var m = ParseSingle("src/C.cs", "c_sharp", """
-            class C {
-                int M(int x) => x switch { 1 => 10, _ => 0 };
-            }
-            """);
-        Assert.Equal(0, m.CognitiveComplexity);
-        Assert.Equal(0, m.MaxNestingDepth);
-    }
 
     [Fact]
     public void Python_GuardedWildcard_Counts_ButTheBareWildcardDoesNot()
@@ -268,5 +263,139 @@ public class SwitchComplexityTests : IDisposable
         Assert.Equal(1, m.CognitiveComplexity);
         Assert.Equal(1, m.MaxNestingDepth);
         Assert.Equal(3, m.CyclomaticComplexity);
+    }
+
+    // --- C# switch expressions and Python match count for cognitive complexity like a switch statement ---
+
+    [Theory]
+    [InlineData("src/C.cs", "c_sharp", """
+        class C {
+            int M(int x, bool y) {
+                if (y) {
+                    return x switch { 1 => 10, _ => 0 };
+                }
+                return 2;
+            }
+        }
+        """)]
+    [InlineData("src/m.py", "python", """
+        def m(x, y):
+            if y:
+                match x:
+                    case 1:
+                        return 1
+                    case _:
+                        return 0
+            return 2
+
+        """)]
+    public void ASwitchExpressionOrMatch_InsideAnIf_AddsOnePlusItsNesting(string path, string language, string code)
+    {
+        var m = ParseSingle(path, language, code);
+
+        // if 1 + 0, then the switch expression or match at nesting level 1: 1 + 1. Total 3.
+        Assert.Equal(3, m.CognitiveComplexity);
+        Assert.Equal(2, m.MaxNestingDepth);
+    }
+
+    [Theory]
+    [InlineData("src/C.cs", "c_sharp", """
+        class C {
+            int M(int x, bool y) => x switch { 1 => y ? 10 : 20, _ => 0 };
+        }
+        """)]
+    [InlineData("src/m.py", "python", """
+        def m(x, y):
+            match x:
+                case 1:
+                    if y:
+                        return 1
+                    return 2
+                case _:
+                    return 0
+
+        """)]
+    public void CodeInAnArm_IsOneLevelDeeper(string path, string language, string code)
+    {
+        var m = ParseSingle(path, language, code);
+
+        // The switch expression or match 1 + 0, then the condition inside the arm at nesting level 1: 1 + 1. Total 3.
+        Assert.Equal(3, m.CognitiveComplexity);
+        Assert.Equal(2, m.MaxNestingDepth);
+    }
+
+    // --- Patterns that always match are the default branch too, unless a guard (when, if) can make them fail ---
+
+    [Theory]
+    // C# switch statement: `case _:` and `case var v:` always match; with a `when` guard they can fail.
+    [InlineData("case _: return 0;", 2)]
+    [InlineData("case var v: return 0;", 2)]
+    [InlineData("case var v when v > 5: return 0;", 3)]
+    [InlineData("case _ when x > 5: return 0;", 3)]
+    [InlineData("case int i: return 0;", 3)]
+    public void CSharp_SwitchStatement_AlwaysMatchingCase_AddsNothing(string lastCase, int expectedCyclomatic)
+    {
+        var m = ParseSingle("src/C.cs", "c_sharp", $$"""
+            class C {
+                int M(int x) {
+                    switch (x) {
+                        case 1: return 1;
+                        {{lastCase}}
+                    }
+                    return 2;
+                }
+            }
+            """);
+
+        // Base 1 + `case 1`, plus 1 only when the last case can fail to match.
+        Assert.Equal(expectedCyclomatic, m.CyclomaticComplexity);
+        Assert.Equal(expectedCyclomatic - 1, m.ConditionalCount);
+    }
+
+    [Theory]
+    // C# switch expression: `var y =>` and the parenthesised discard `(_) =>` always match.
+    [InlineData("var y => 0", 2)]
+    [InlineData("(_) => 0", 2)]
+    [InlineData("var y when y > 5 => 0", 3)]
+    [InlineData("> 5 => 0", 3)]
+    public void CSharp_SwitchExpression_AlwaysMatchingArm_AddsNothing(string lastArm, int expectedCyclomatic)
+    {
+        var m = ParseSingle("src/C.cs", "c_sharp", $$"""
+            class C {
+                int M(int x) => x switch { 1 => 10, {{lastArm}} };
+            }
+            """);
+
+        // Base 1 + the `1 =>` arm, plus 1 only when the last arm can fail to match.
+        Assert.Equal(expectedCyclomatic, m.CyclomaticComplexity);
+        Assert.Equal(expectedCyclomatic - 1, m.ConditionalCount);
+    }
+
+    [Theory]
+    // Python: `_ as y` binds the wildcard to a name and `(_)` is the wildcard in brackets; both always match.
+    // `(_,)` is a one-item tuple, which matches only a sequence of one item, and an `if` guard can fail.
+    [InlineData("case _ as y:", 2)]
+    [InlineData("case (_):", 2)]
+    [InlineData("case ((_)):", 2)]
+    [InlineData("case (_ as y):", 2)]
+    [InlineData("case _ as y if y:", 3)]
+    [InlineData("case (_) if x:", 3)]
+    [InlineData("case (_,):", 3)]
+    [InlineData("case 2 as y:", 3)]
+    public void Python_AlwaysMatchingCase_AddsNothing(string lastCase, int expectedCyclomatic)
+    {
+        var m = ParseSingle("src/m.py", "python", $"""
+            def m(x):
+                match x:
+                    case 1:
+                        return 1
+                    {lastCase}
+                        return 0
+
+            """);
+
+        // Base 1 + `case 1`, plus 1 only when the last case can fail to match.
+        Assert.Equal(expectedCyclomatic, m.CyclomaticComplexity);
+        Assert.Equal(expectedCyclomatic - 1, m.ConditionalCount);
     }
 }
