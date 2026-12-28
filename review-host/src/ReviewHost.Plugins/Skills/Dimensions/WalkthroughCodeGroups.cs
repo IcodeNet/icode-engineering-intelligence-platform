@@ -15,10 +15,10 @@ public static class WalkthroughCodeGroups
     /// <summary>A source name shorter than this joins nothing, so a file such as <c>a.ts</c> does not take every test whose name starts with "a".</summary>
     public const int MinNameLength = 3;
 
-    /// <summary>At most this many lines of each document are read for file names.</summary>
+    /// <summary>Only the lines of each document within this many lines of the new file are read for file names, counted from the <c>@@</c> header of each hunk.</summary>
     public const int MaxDocumentLines = 2000;
 
-    /// <summary>A longer line of a document is read up to this many characters.</summary>
+    /// <summary>A longer line of a document is read up to this many characters; a name that runs past the cut is not read.</summary>
     public const int MaxLineLength = 1000;
 
     /// <summary>The walkthrough with each source that a test or a document joins moved to its own row, or <paramref name="walkthrough"/> as it is when none joins.</summary>
@@ -107,33 +107,61 @@ public static class WalkthroughCodeGroups
     }
 
     /// <summary>
-    /// The source file names that each document names in its added and unchanged lines of the diff, at most <see cref="MaxDocumentLines"/> lines per
-    /// document. A name is a run of letters, digits, <c>_</c>, <c>-</c> and <c>.</c>, so a path or a code span names its last part; a full stop at its end goes.
+    /// The source file names that each document names in its added and unchanged lines of the diff, only on lines 1 to <see cref="MaxDocumentLines"/>
+    /// of the new file. A name is a run of letters, digits, <c>_</c>, <c>-</c> and <c>.</c>, so a path or a code span names its last part; a full stop at
+    /// its end goes.
     /// </summary>
     internal static Dictionary<string, HashSet<string>> NamesInDocuments(string unifiedDiff, HashSet<string> documents, HashSet<string> fileNames)
     {
-        var named = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-        string? current = null;
-        var inHeader = false;
-        var read = 0;
+        var reader = new DocumentReader(documents, fileNames);
         foreach (var raw in unifiedDiff.Split('\n'))
+            reader.Read(raw.TrimEnd('\r'));
+        return reader.Named;
+    }
+
+    // Reads a unified diff one line at a time: the document that each file section opens, and the new-file line number from each hunk header.
+    private sealed class DocumentReader(HashSet<string> documents, HashSet<string> fileNames)
+    {
+        private string? _current;
+        private bool _inHeader;
+        private int _position;
+
+        public Dictionary<string, HashSet<string>> Named { get; } = new(StringComparer.Ordinal);
+
+        public void Read(string line)
         {
-            var line = raw.TrimEnd('\r');
             if (line.StartsWith("diff --git ", StringComparison.Ordinal))
-            {
-                (current, inHeader, read) = (null, true, 0);
-                continue;
-            }
-            if (inHeader)
-            {
-                current = HeaderDocument(line, documents) ?? current;
-                inHeader = !line.StartsWith("@@", StringComparison.Ordinal);
-                continue;
-            }
-            if (current != null && read++ < MaxDocumentLines && line.Length > 0 && line[0] is '+' or ' ')
-                AddNames(line, fileNames, named, current);
+                (_current, _inHeader, _position) = (null, true, 0);
+            else if (line.StartsWith("@@", StringComparison.Ordinal))
+                (_inHeader, _position) = (false, HunkStart(line));
+            else if (_inHeader)
+                _current = HeaderDocument(line, documents) ?? _current;
+            else
+                ReadBodyLine(line);
         }
-        return named;
+
+        // An added or unchanged line moves the new-file position on and is read while it is within the cap; a removed line or a marker is not.
+        private void ReadBodyLine(string line)
+        {
+            if (line.Length == 0 || line[0] is not ('+' or ' '))
+                return;
+            if (_current != null && _position <= MaxDocumentLines)
+                AddNames(line, fileNames, Named, _current);
+            _position++;
+        }
+    }
+
+    /// <summary>
+    /// The new-file line number that a hunk header such as <c>@@ -12,3 +14,5 @@</c> starts at, or one past <see cref="MaxDocumentLines"/> when the header
+    /// cannot be read, so nothing of that hunk is read.
+    /// </summary>
+    internal static int HunkStart(string header)
+    {
+        var plus = header.IndexOf(" +", StringComparison.Ordinal);
+        if (plus < 0)
+            return MaxDocumentLines + 1;
+        var digits = header[(plus + 2)..].TakeWhile(char.IsAsciiDigit).Count();
+        return digits is > 0 and < 10 && int.TryParse(header.AsSpan(plus + 2, digits), out var start) ? Math.Max(start, 1) : MaxDocumentLines + 1;
     }
 
     // The document that a "+++" header line opens, when it is one of the documents.
@@ -147,8 +175,7 @@ public static class WalkthroughCodeGroups
 
     private static void AddNames(string line, HashSet<string> fileNames, Dictionary<string, HashSet<string>> named, string document)
     {
-        var text = line.Length > MaxLineLength + 1 ? line[1..(MaxLineLength + 1)] : line[1..];
-        foreach (var token in Tokens(text))
+        foreach (var token in Tokens(ReadPart(line)))
         {
             var name = token.TrimEnd('.');
             if (name.Length == 0 || !fileNames.Contains(name))
@@ -159,7 +186,28 @@ public static class WalkthroughCodeGroups
         }
     }
 
-    private static bool IsNameChar(char c) => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.';
+    /// <summary>
+    /// The text of a diff line after its <c>+</c> or space, up to <see cref="MaxLineLength"/> characters. When the cut falls inside a name, that name is
+    /// dropped, so a part of a longer name such as <c>PriceRules.cs</c> of <c>PriceRules.csx</c> is not read as a file name.
+    /// </summary>
+    internal static string ReadPart(string line)
+    {
+        if (line.Length <= MaxLineLength + 1)
+            return line[1..];
+        var text = line[1..(MaxLineLength + 1)];
+        return IsNameChar(line[MaxLineLength + 1]) ? WithoutLastName(text) : text;
+    }
+
+    // The text without the run of name characters at its end.
+    private static string WithoutLastName(string text)
+    {
+        var end = text.Length;
+        while (end > 0 && IsNameChar(text[end - 1]))
+            end--;
+        return text[..end];
+    }
+
+    private static bool IsNameChar(char c) => char.IsLetterOrDigit(c) || c is '_' or '-' or '.';
 
     // The runs of name characters of a line.
     private static List<string> Tokens(string text)
