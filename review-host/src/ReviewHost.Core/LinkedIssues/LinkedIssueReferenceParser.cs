@@ -27,15 +27,16 @@ public static class LinkedIssueReferenceParser
 {
     private static readonly Regex Closing = new(
         @"(?<![\w-])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+(?:" +
-        @"https?://(?<uhost>[A-Za-z0-9.:-]+)/(?<uowner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/(?<urepo>[A-Za-z0-9._-]{1,100})/issues/(?<unum>[0-9]{1,9})(?:\#issuecomment-[0-9]{1,12})?" +
-        @"|(?<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/(?<repo>[A-Za-z0-9._-]{1,100})#(?<num>[0-9]{1,9})" +
-        @"|#(?<bnum>[0-9]{1,9})" +
+        @"https?://(?<uhost>[A-Za-z0-9.:-]+)/(?<uowner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/(?<urepo>[A-Za-z0-9._-]{1,100})/issues/(?<unum>[0-9]{1,9})(?!\p{Nd})(?:\#issuecomment-[0-9]{1,12}(?!\p{Nd}))?" +
+        @"|(?<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/(?<repo>[A-Za-z0-9._-]{1,100})#(?<num>[0-9]{1,9})(?!\p{Nd})" +
+        @"|#(?<bnum>[0-9]{1,9})(?!\p{Nd})" +
         @")(?![\w/#-])",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
         TimeSpan.FromSeconds(1));
 
     // The pattern takes only the ASCII digits 0 to 9 (in .NET, \d also matches other scripts' digits, such as the Arabic-Indic ١٢), and at most 9 of them, so the
-    // number always fits an int; TryParse still guards it, and a value it cannot read gives 0, which is not a reference.
+    // number always fits an int. (?!\p{Nd}) after each number rejects a number that goes on in other digits, such as #1٢, rather than reading its ASCII start;
+    // TryParse still guards it, and a value it cannot read gives 0, which is not a reference.
     private static int Number(Group group) =>
         int.TryParse(group.ValueSpan, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number) ? number : 0;
 

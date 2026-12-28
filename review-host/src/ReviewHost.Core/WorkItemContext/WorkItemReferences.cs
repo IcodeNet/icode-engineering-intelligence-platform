@@ -8,12 +8,13 @@ namespace ReviewHost.Core;
 public static class WorkItemReferences
 {
     // GitHub #123 (also owner/repo#123 and a closing keyword such as "Closes #123") and Azure DevOps AB#123: a '#' followed by the ASCII digits 0 to 9
-    // (in .NET, \d also matches other scripts' digits, such as the Arabic-Indic ١٢, which make no reference).
-    private static readonly Regex NumberedRef = new(@"#[0-9]+", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    // (in .NET, \d also matches other scripts' digits, such as the Arabic-Indic ١٢, which make no reference). A number that goes on in other digits, such as #1٢,
+    // is not a reference either: (?!\p{Nd}) rejects it rather than reading its ASCII start.
+    private static readonly Regex NumberedRef = new(@"#[0-9]+(?!\p{Nd})", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     // A GitHub closing keyword followed by an issue URL: "Fixes https://github.com/acme-co/acme-orders-web/issues/12".
     private static readonly Regex ClosingKeywordUrl = new(
-        @"\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b:?\s+https?://\S+/issues/[0-9]+",
+        @"\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b:?\s+https?://\S+/issues/[0-9]+(?!\p{Nd})",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
         TimeSpan.FromSeconds(1));
 

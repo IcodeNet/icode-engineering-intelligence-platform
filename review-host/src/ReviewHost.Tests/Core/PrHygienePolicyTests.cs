@@ -167,6 +167,13 @@ public class PrHygienePolicyTests : IDisposable
     // Only the ASCII digits 0 to 9 make a number: Arabic-Indic digits (U+0661, U+0662) and fullwidth digits (U+FF11, U+FF12) do not.
     [InlineData("Closes #\u0661\u0662", false)]
     [InlineData("AB#\uFF11\uFF12", false)]
+    // A number that goes on in other digits is not read as its ASCII start: #1 followed by the Arabic-Indic two (U+0662).
+    [InlineData("#1\u0662", false)]
+    [InlineData("Fixes #1\u0662", false)]
+    [InlineData("AB#1\u0662", false)]
+    [InlineData("#1", true)]
+    [InlineData("Fixes #1", true)]
+    [InlineData("AB#1", true)]
     public void NumberedReference_IsTheWorkItemLinkageCheck(string text, bool expected)
     {
         Assert.Equal(expected, WorkItemReferences.HasNumberedReference(text));
@@ -179,6 +186,7 @@ public class PrHygienePolicyTests : IDisposable
     [InlineData("Closes https://github.com/acme-co/acme-orders-web/pull/12", false)]
     // An issue number in Arabic-Indic digits (U+0661, U+0662) is not an issue number.
     [InlineData("Fixes https://github.com/acme-co/acme-orders-web/issues/\u0661\u0662", false)]
+    [InlineData("Fixes https://github.com/acme-co/acme-orders-web/issues/1\u0662", false)]
     public void ClosingKeywordUrl_NeedsAKeywordAndAnIssueUrl(string text, bool expected)
     {
         Assert.Equal(expected, WorkItemReferences.HasClosingKeywordUrl(text));

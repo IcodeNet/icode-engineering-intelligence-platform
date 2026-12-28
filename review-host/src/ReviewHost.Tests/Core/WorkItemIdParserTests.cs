@@ -51,11 +51,22 @@ public class WorkItemIdParserTests
     // Only the ASCII digits 0 to 9 make an ID: Arabic-Indic digits (U+0661, U+0662) and fullwidth digits (U+FF11, U+FF12) do not.
     [InlineData("Fixes AB#\u0661\u0662")]
     [InlineData("Fixes AB#\uFF11\uFF12")]
+    // An ID that goes on in other digits is skipped, not read as its ASCII start: AB#1 followed by the Arabic-Indic two (U+0662).
+    [InlineData("Fixes AB#1\u0662")]
+    [InlineData("Fixes AB#12\u0662")]
     // An ID too large for an int is skipped, not an error.
     [InlineData("Fixes AB#99999999999")]
     public void ParseAzureDevOpsIds_NonAsciiOrTooLargeId_Ignored(string text)
     {
         Assert.Empty(WorkItemIdParser.ParseAzureDevOpsIds(text));
+    }
+
+    [Fact]
+    public void ParseAzureDevOpsIds_MixedDigitIdBesideANormalOne_KeepsTheNormalOne()
+    {
+        var ids = WorkItemIdParser.ParseAzureDevOpsIds("AB#1\u0662 and AB#1");
+        Assert.Equal([1], ids);
+        Assert.Empty(WorkItemIdParser.ParseAzureDevOpsIds("AB#1\u0662"));
     }
 
     [Fact]

@@ -102,6 +102,10 @@ public class LinkedIssueProviderTests
     [InlineData("Fixes #\uFF11\uFF12")]
     [InlineData("Closes #\u0967")]
     [InlineData("Fixes #1\u0662")]
+    [InlineData("#1\u0662")]
+    [InlineData("Closes acme-co/acme-billing#1\u0662")]
+    [InlineData("Fixes https://github.com/acme-co/acme-billing/issues/1\u0662")]
+    [InlineData("Fixes https://github.com/acme-co/acme-billing/issues/7#issuecomment-1\u0662")]
     [InlineData("Closes acme-co/acme-billing#\u0661\u0662")]
     [InlineData("Fixes https://github.com/acme-co/acme-billing/issues/\u0661\u0662")]
     [InlineData("Fixes https://github.com/acme-co/acme-billing/issues/7#issuecomment-\u0661\u0662")]
@@ -114,6 +118,14 @@ public class LinkedIssueProviderTests
     public void Parser_NonAsciiOrTooLongNumbers_AreIgnored(string text)
     {
         Assert.Empty(LinkedIssueReferenceParser.Parse(text, Repo));
+    }
+
+    [Fact]
+    public void Parser_MixedDigitNumber_IsIgnoredButTheAsciiNumberIsRead()
+    {
+        Assert.Empty(LinkedIssueReferenceParser.Parse("Fixes #1\u0662", Repo));
+        var reference = Assert.Single(LinkedIssueReferenceParser.Parse("Fixes #1", Repo));
+        Assert.Equal(1, reference.Number);
     }
 
     [Fact]
