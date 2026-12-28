@@ -504,15 +504,23 @@ if (PolicyLoader.LoadReportSecuritySurface(effectivePolicyPath).Enabled)
 // prefix, or "no behaviour change" in the description), the labels of the linked issues the host read and every changed file (paths.exclude not applied),
 // and with it the related issues that the description and the branch name name without closing them. The branch name is GITHUB_HEAD_REF, which the
 // workflow and the action set on pull request runs; it is untrusted text with a length cap. Display only: it never changes a finding or the gate.
+// Both sections are optional, so each is built with OptionalReportSection: if one throws, a warning goes to stderr and that section is left out, and the
+// artefacts are still written (the related issues are written after the change type line, so they are left out too when the change type fails).
 var changeTypeAiOn = aiAudit.Enabled && plugins.Any(p => p.Name == AIPluginNames.AICodeReview);
 var headBranch = Environment.GetEnvironmentVariable("GITHUB_HEAD_REF");
-var changeType = PolicyLoader.LoadReportChangeType(effectivePolicyPath).Enabled
-    ? ReviewHost.Skills.ChangeTypeBuilder.Build(prTitle, context.LinkedIssues, context.AllChangedFiles, changeTypeAiOn, headBranch, prBody) with
-    {
-        RelatedIssues = RelatedIssuesMarkdown.Build(prTitle, prBody, headBranch, Environment.GetEnvironmentVariable("GITHUB_REPOSITORY"),
-            Environment.GetEnvironmentVariable("GITHUB_SERVER_URL"), changeTypeAiOn)
-    }
-    : null;
+ChangeTypeSummary? changeType = null;
+if (PolicyLoader.LoadReportChangeType(effectivePolicyPath).Enabled)
+{
+    changeType = OptionalReportSection.TryBuild("change type",
+        () => ReviewHost.Skills.ChangeTypeBuilder.Build(prTitle, context.LinkedIssues, context.AllChangedFiles, changeTypeAiOn, headBranch, prBody), Console.Error);
+    if (changeType != null)
+        changeType = changeType with
+        {
+            RelatedIssues = OptionalReportSection.TryBuild("related issues",
+                () => RelatedIssuesMarkdown.Build(prTitle, prBody, headBranch, Environment.GetEnvironmentVariable("GITHUB_REPOSITORY"),
+                    Environment.GetEnvironmentVariable("GITHUB_SERVER_URL"), changeTypeAiOn), Console.Error)
+        };
+}
 // report.walkthrough.enabled (default on): the changed files by area for report.md, from the analysed files and the diff. Display-only.
 var walkthrough = PolicyLoader.LoadReportWalkthrough(effectivePolicyPath).Enabled
     ? ReviewHost.Skills.Dimensions.ChangeWalkthroughBuilder.Build(context.ChangedFiles, context.UnifiedDiff, skippedFiles)

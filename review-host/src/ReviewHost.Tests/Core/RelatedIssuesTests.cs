@@ -106,6 +106,23 @@ public class RelatedIssuesTests
     [InlineData("issue-\u0661\u0662")]
     public void NonAsciiDigitsInTheBranch_AreNotRead_AndDoNotThrow(string branch) => Assert.Null(RelatedIssueReferenceParser.BranchNumber(branch));
 
+    // A closing reference with non-ASCII digits (Arabic-Indic one and two, alone or after an ASCII 1) made the closing reference parser throw
+    // FormatException before it read only the ASCII digits 0 to 9; the related issues list reads it on every pull request, so it must not throw.
+    [Theory]
+    [InlineData("Fixes #\u0661\u0662\nSee #3", "Round the totals")]
+    [InlineData("Fixes #1\u0662\nSee #3", "Round the totals")]
+    [InlineData("See #3", "Fix #\u0661\u0662: x")]
+    public void AClosingReferenceWithNonAsciiDigits_DoesNotThrow_AndTheRelatedIssueIsStillListed(string body, string title) =>
+        Assert.Equal([3], Numbers(body, title: title));
+
+    [Theory]
+    [InlineData("See #1\u0662")]             // an ASCII digit followed by an Arabic-Indic digit
+    [InlineData("See #99999999999")]         // too large for an issue number
+    public void ANumberThatIsNotAnIssueNumber_GivesNothing(string body) => Assert.Empty(Numbers(body));
+
+    [Fact]
+    public void ABranchNumberFollowedByANonAsciiDigit_GivesNothing() => Assert.Null(RelatedIssueReferenceParser.BranchNumber("fix/1\u0662-x"));
+
     [Fact]
     public void TextAfterACodeBlock_IsRead()
     {
