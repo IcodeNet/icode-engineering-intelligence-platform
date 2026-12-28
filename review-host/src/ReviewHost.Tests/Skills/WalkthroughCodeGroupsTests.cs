@@ -245,6 +245,79 @@ public class WalkthroughCodeGroupsTests
         Assert.DoesNotContain(part.Areas, a => a.IsCodeGroup);
     }
 
+    [Theory]
+    [InlineData("+See e\u0301Rules.cs.")]
+    [InlineData("+See \U0001D49CRules.cs.")]
+    [InlineData("+See Rules.cs\u20DD.")]
+    [InlineData("+See Rules.cs\u0903.")]
+    public void ANameWithACombiningMarkOrALetterOutsideTheBasicPlane_IsReadWhole(string text)
+    {
+        var files = new[] { "src/Orders/Rules.cs", "docs/rules.md" };
+
+        var walkthrough = ChangeWalkthroughBuilder.Build(files, FileDiff(files[0], 1, 0) + FileDiff(files[1], 1, 0, "", text))!;
+
+        Assert.DoesNotContain(walkthrough.Areas, a => a.IsCodeGroup);
+    }
+
+    [Fact]
+    public void ANameWithALetterOutsideTheBasicPlane_JoinsItsSource()
+    {
+        var files = new[] { "src/Math/\U0001D49CRules.cs", "docs/math.md" };
+
+        var walkthrough = ChangeWalkthroughBuilder.Build(files, FileDiff(files[0], 1, 0) + FileDiff(files[1], 1, 0, "", "+See `\U0001D49CRules.cs`."))!;
+
+        Assert.Equal(files, Group(walkthrough, files[0]).Files.Select(f => f.Path));
+    }
+
+    [Fact]
+    public void TheLineCut_DoesNotSplitALetterOutsideTheBasicPlane()
+    {
+        // The pad puts the first half of 𝒜 (two UTF-16 code units) last before the cut and its second half first after it.
+        var spaced = new string(' ', WalkthroughCodeGroups.MaxLineLength - 1 - "Rules.cs ".Length);
+        var joined = new string(' ', WalkthroughCodeGroups.MaxLineLength - 1 - "Rules.cs".Length);
+
+        Assert.Equal($"{spaced}Rules.cs ", WalkthroughCodeGroups.ReadPart($"+{spaced}Rules.cs \U0001D49C"));
+        Assert.Equal(joined, WalkthroughCodeGroups.ReadPart($"+{joined}Rules.cs\U0001D49C"));
+        // A name cut at the limit that starts with 𝒜 goes whole, its first letter too.
+        var before = new string(' ', WalkthroughCodeGroups.MaxLineLength - "\U0001D49CRules.cs".Length);
+        Assert.Equal(before, WalkthroughCodeGroups.ReadPart($"+{before}\U0001D49CRules.csx"));
+    }
+
+    [Theory]
+    [InlineData(".", true)]
+    [InlineData(". More text", true)]
+    [InlineData("..", true)]
+    [InlineData(".)", true)]
+    [InlineData(".x", false)]
+    [InlineData("..x", false)]
+    [InlineData(".\u0301", false)]
+    public void AFullStopJustPastTheLineCut_EndsTheNameOnlyWhenNoMoreNameFollows(string rest, bool kept)
+    {
+        var files = new[] { "src/Orders/Rules.cs", "docs/rules.md" };
+        var pad = new string(' ', WalkthroughCodeGroups.MaxLineLength - "Rules.cs".Length);
+        var diff = FileDiff(files[0], 1, 0) + FileDiff(files[1], 1, 0, "", $"+{pad}Rules.cs{rest}");
+
+        var walkthrough = ChangeWalkthroughBuilder.Build(files, diff)!;
+
+        Assert.Equal(kept, walkthrough.Areas.Any(a => a.IsCodeGroup));
+        Assert.Equal(kept ? $"{pad}Rules.cs" : pad, WalkthroughCodeGroups.ReadPart($"+{pad}Rules.cs{rest}"));
+    }
+
+    [Theory]
+    [InlineData("\u0301", true)]
+    [InlineData("\u0903", true)]
+    [InlineData("\u20DD", true)]
+    [InlineData("\U0001D49C", true)]
+    [InlineData("\U0001D7D9", true)]
+    [InlineData("_", true)]
+    [InlineData(" ", false)]
+    [InlineData("`", false)]
+    [InlineData("\U0001F600", false)]
+    public void ANameCharacter_IsALetterDigitCombiningMarkOrPunctuationOfAName(string character, bool isName)
+    {
+        Assert.Equal(isName, WalkthroughCodeGroups.IsNameRune(System.Text.Rune.GetRuneAt(character, 0)));
+    }
+
     [Fact]
     public void TheEmptyPullRequest_HasNoWalkthrough()
     {

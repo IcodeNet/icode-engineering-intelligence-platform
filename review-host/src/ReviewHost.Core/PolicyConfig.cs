@@ -128,6 +128,33 @@ public sealed record AiInventoryConfig
 }
 
 /// <summary>
+/// The <c>portability</c> policy section: a Minor finding for each added line of a test file that uses something whose result differs between operating
+/// systems (a path root, the path separator, a drive letter or a <c>/tmp</c> path written in a string, or two file names that differ only in letter case)
+/// when the test has no platform guard. Off by default: the check runs only when <see cref="Platforms"/> names two or more of the platforms it knows.
+/// </summary>
+public sealed record PortabilityConfig
+{
+    /// <summary>The platform names the section accepts, in lower case.</summary>
+    public static IReadOnlyList<string> KnownPlatforms { get; } = ["linux", "windows", "macos"];
+
+    /// <summary>The platforms the project supports, each once, from <see cref="KnownPlatforms"/>. Empty by default, so the check is off.</summary>
+    public IReadOnlyList<string> Platforms { get; init; } = Array.Empty<string>();
+    /// <summary>Globs of changed files that are not read, for example test fixtures. Empty by default. <c>paths.exclude</c> also applies.</summary>
+    public IReadOnlyList<string> Exclude { get; init; } = Array.Empty<string>();
+    /// <summary>Problems found while reading the section; the check still runs with the defaults for those keys.</summary>
+    public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
+
+    /// <summary>True when <see cref="Platforms"/> names two or more platforms, so there is something to compare.</summary>
+    public bool Enabled => Platforms.Count >= 2;
+
+    /// <summary>True when Windows and Linux or macOS are both named: path roots, separators, drive letters and <c>/tmp</c> differ between them.</summary>
+    public bool ChecksPathShape => Platforms.Contains("windows") && (Platforms.Contains("linux") || Platforms.Contains("macos"));
+
+    /// <summary>True when Linux and Windows or macOS are both named: Linux file names are case-sensitive, and by default Windows and macOS ones are not.</summary>
+    public bool ChecksLetterCase => Platforms.Contains("linux") && (Platforms.Contains("windows") || Platforms.Contains("macos"));
+}
+
+/// <summary>
 /// The <c>actionPinning</c> policy section: GitHub Actions references in changed workflow and composite action files must name a full commit SHA.
 /// Off by default, so a policy without the section changes nothing.
 /// </summary>

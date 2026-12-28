@@ -89,23 +89,76 @@ internal static class LanguageMap
     };
 
     /// <summary>
-    /// Whether the node adds +1 to cyclomatic complexity and to the conditional count: a node type in <see cref="CyclomaticDecisionTypes"/>,
-    /// or a label in <see cref="CaseLabelDecisionTypes"/> whose first token is <c>case</c> (a <c>default</c> label is not a decision).
+    /// Whether the node adds +1 to cyclomatic complexity and to the conditional count: a node type in <see cref="CyclomaticDecisionTypes"/>
+    /// that is not a default branch (<see cref="IsDefaultBranch"/>), or a label in <see cref="CaseLabelDecisionTypes"/> whose first token
+    /// is <c>case</c>. A default branch is the path taken when no <c>case</c> matches, so it is not a decision of its own (issue 437).
     /// </summary>
     internal static bool IsCyclomaticDecision(Node node)
     {
         var nodeType = node.Type;
-        if (CyclomaticDecisionTypes.Contains(nodeType))
-            return true;
-        if (!CaseLabelDecisionTypes.Contains(nodeType))
+        if (CaseLabelDecisionTypes.Contains(nodeType))
+            return FirstTokenIs(node, "case");
+        return CyclomaticDecisionTypes.Contains(nodeType) && !IsDefaultBranch(node);
+    }
+
+    /// <summary>
+    /// Whether the node is the default branch of a switch or match: a C# <c>default:</c> section, a C# <c>_ =&gt;</c> switch expression arm
+    /// with no <c>when</c> guard, or a Python <c>case _:</c> with no <c>if</c> guard. A guarded wildcard (<c>_ when x =&gt;</c>, <c>case _ if x:</c>)
+    /// can fail to match, so it stays a decision. JavaScript and TypeScript give <c>default</c> its own node type (<c>switch_default</c>),
+    /// and Java's <c>default</c> label is left out by <see cref="IsCyclomaticDecision"/>.
+    /// </summary>
+    internal static bool IsDefaultBranch(Node node) => node.Type switch
+    {
+        "switch_section" => FirstTokenIs(node, "default"),
+        "switch_expression_arm" => IsUnguardedDiscardArm(node),
+        "case_clause" => IsUnguardedWildcardCase(node),
+        _ => false,
+    };
+
+    /// <summary>C#: an arm whose pattern is the discard <c>_</c> and that has no <c>when</c> clause.</summary>
+    private static bool IsUnguardedDiscardArm(Node arm)
+    {
+        var named = arm.NamedChildren;
+        return named.Count > 0 && named[0].Type == "discard" && !HasChildOfType(arm, "when_clause");
+    }
+
+    /// <summary>Python: a <c>case</c> clause with one pattern that is only the wildcard <c>_</c>, and no <c>if</c> guard.</summary>
+    private static bool IsUnguardedWildcardCase(Node clause)
+    {
+        if (HasChildOfType(clause, "if_clause"))
             return false;
+        var patterns = clause.NamedChildren.Where(c => c.Type == "case_pattern").ToList();
+        if (patterns.Count != 1)
+            return false;
+        var parts = patterns[0].Children;
+        return parts.Count == 1 && parts[0].Type == "_";
+    }
+
+    private static bool FirstTokenIs(Node node, string tokenType)
+    {
         var children = node.Children;
-        return children.Count > 0 && children[0].Type == "case";
+        return children.Count > 0 && children[0].Type == tokenType;
+    }
+
+    private static bool HasChildOfType(Node node, string childType) => node.Children.Any(c => c.Type == childType);
+
+    /// <summary>
+    /// Whether the node is a structure that adds 1 plus the nesting level to cognitive complexity and adds a nesting level for its children:
+    /// a node type in <see cref="NestingStructureTypes"/>, or a Java switch. Java's grammar gives every <c>switch</c>, statement or expression,
+    /// the node type <c>switch_expression</c> with a <c>switch_block</c> body (issue 438). A C# switch expression (<c>x switch { ... }</c>) has the
+    /// same node type but no <c>switch_block</c>, so it is not counted here. The whole switch counts once, not once per case.
+    /// </summary>
+    internal static bool IsNestingStructure(Node node)
+    {
+        var nodeType = node.Type;
+        if (NestingStructureTypes.Contains(nodeType))
+            return true;
+        return nodeType == "switch_expression" && HasChildOfType(node, "switch_block");
     }
 
     /// <summary>
     /// Node types that create nesting for cognitive complexity.
-    /// These contribute (1 + nesting_level) when nested.
+    /// These contribute (1 + nesting_level) when nested. <see cref="IsNestingStructure"/> also counts a Java switch.
     /// </summary>
     internal static readonly HashSet<string> NestingStructureTypes = new(StringComparer.Ordinal)
     {

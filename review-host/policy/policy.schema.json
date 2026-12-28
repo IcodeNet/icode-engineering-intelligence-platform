@@ -172,6 +172,15 @@
       },
       "additionalProperties": false
     },
+    "portability": {
+      "description": "Off by default. One Minor finding per added line of a test file that uses something whose result differs between operating systems (a path root, the path separator, a drive letter or a /tmp path in a string, or two file names that differ only in letter case) when the test has no platform guard or skip. Turned on by naming two or more platforms.",
+      "type": "object",
+      "properties": {
+        "platforms": {"description": "The platforms the project supports: linux, windows and macos. Two or more turn the check on. Default: none, so the check is off.", "type": "array", "items": {"type": "string"}},
+        "exclude": {"description": "Globs of changed files that are not read, for example test fixtures. paths.exclude also applies. Default: none.", "type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
     "prRisk": {
       "type": "object",
       "properties": {

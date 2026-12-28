@@ -300,7 +300,7 @@ public class FindingTaxonomyTests : IDisposable
             PrHygieneSkill.TitleRule, PrHygieneSkill.DescriptionRule, PrHygieneSkill.WorkItemRule, PrHygieneSkill.LinkedIssueRule,
             PrHygieneSkill.ScopeRule, PrHygieneSkill.DocstringsRule, ChangedLineCoverageSkill.RuleName, DependencyReviewSkill.ChangesId, DependencyReviewSkill.DeniedPackageId,
             DependencyReviewSkill.DeniedLicenceId, DependencyReviewSkill.LicenceNotAllowedId, DependencyReviewSkill.UnknownLicenceId,
-            AiInventorySkill.RuleName, ActionPinningSkill.RuleName, GateLogic.ConfigurationRule, PluginRunner.PluginFailureRule,
+            AiInventorySkill.RuleName, PortabilitySkill.RuleName, ActionPinningSkill.RuleName, GateLogic.ConfigurationRule, PluginRunner.PluginFailureRule,
             OrgPolicyLayer.LockViolationRule, TemplateDrift.Rule, SuppressionEngine.SecretScanRule, AstFindingBuilder.FunctionFindingId,
         ];
         foreach (var id in constants)
@@ -322,6 +322,7 @@ public class FindingTaxonomyTests : IDisposable
     [Theory]
     [InlineData("SecretScan", null, FindingCategories.Security, FixEfforts.Moderate)]
     [InlineData("ActionPinning", null, FindingCategories.Security, FixEfforts.QuickWin)]
+    [InlineData("Portability", null, FindingCategories.FunctionalCorrectness, FixEfforts.QuickWin)]
     [InlineData("TestExpectation", null, FindingCategories.Tests, FixEfforts.Moderate)]
     [InlineData("PrHygiene-Title", null, FindingCategories.Governance, FixEfforts.QuickWin)]
     [InlineData("PrHygiene-Docstrings", null, FindingCategories.Documentation, FixEfforts.Moderate)]

@@ -19,7 +19,7 @@ public static class GoldenCaseEngine
     [
         "PrRisk", "ArchitectureBoundary", "SecretScan", "TestExpectation",
         "CrossRepoBoundary", "WorkItemLinkage", "ReasoningStub", "CustomRules", "AICodeReview", "PrHygiene", "ActionPinning", "DependencyReview",
-        "AiInventory",
+        "AiInventory", "Portability",
     ];
 
     /// <summary>The time a case's related pull requests are listed at; <see cref="GoldenHistoryCommit.DaysAgo"/> counts back from it, so output does not depend on the day.</summary>
@@ -425,10 +425,17 @@ public static class GoldenCaseEngine
         "PrHygiene" => new PrHygieneSkill().Evaluate(ctx),
         "ReasoningStub" => new ReasoningStubPlugin().Run(ctx),
         "CustomRules" => new CustomRulesSkill().Evaluate(ctx),
+        "AICodeReview" => EvaluateAiReview(ctx),
+        _ => EvaluateOptIn(name, ctx),
+    };
+
+    // The opt-in checks, apart from the others so each switch stays within the per-function limits.
+    private static IReadOnlyList<Finding> EvaluateOptIn(string name, ReviewContext ctx) => name switch
+    {
         "ActionPinning" => new ActionPinningSkill().Evaluate(ctx),
         "DependencyReview" => new DependencyReviewSkill().Evaluate(ctx),
         "AiInventory" => new AiInventorySkill().Evaluate(ctx),
-        "AICodeReview" => EvaluateAiReview(ctx),
+        "Portability" => new PortabilitySkill().Evaluate(ctx),
         _ => throw new ArgumentException($"Unknown golden skill '{name}'. Known: {string.Join(", ", KnownSkills)}."),
     };
 }

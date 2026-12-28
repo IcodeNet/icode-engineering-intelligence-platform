@@ -667,6 +667,55 @@ public static class PolicyLoader
         };
     }
 
+    /// <summary>
+    /// Load the portability section. A missing section or file gives the defaults (off). A <c>platforms</c> name other than linux, windows or macos is
+    /// ignored, one platform alone turns nothing on, and an <c>exclude</c> or <c>platforms</c> value that is not a list gives an empty list; each is
+    /// described in <see cref="PortabilityConfig.Warnings"/>.
+    /// </summary>
+    public static PortabilityConfig LoadPortability(string policyPath)
+    {
+        if (!File.Exists(policyPath))
+            return new PortabilityConfig();
+        var section = GetSection(DeserializeRoot(policyPath), "portability");
+        if (section == null)
+            return new PortabilityConfig();
+        var warnings = new List<string>();
+        var platforms = PortabilityPlatforms(section, warnings);
+        var exclude = PortabilityList(section, "exclude", warnings);
+        return new PortabilityConfig
+        {
+            Platforms = platforms,
+            Exclude = PathExclusion.CleanGlobs(exclude, "portability.exclude", warnings),
+            Warnings = warnings,
+        };
+    }
+
+    private static List<string> PortabilityPlatforms(Dictionary<object, object> section, List<string> warnings)
+    {
+        var platforms = new List<string>();
+        foreach (var name in PortabilityList(section, "platforms", warnings))
+        {
+            var known = name.ToLowerInvariant();
+            if (!PortabilityConfig.KnownPlatforms.Contains(known))
+                warnings.Add($"portability.platforms: '{SanitiseForMessage(name)}' is not linux, windows or macos; it is ignored");
+            else if (!platforms.Contains(known))
+                platforms.Add(known);
+        }
+        if (platforms.Count == 1)
+            warnings.Add($"portability.platforms: names one platform ({platforms[0]}); the check compares two or more, so it is off");
+        return platforms;
+    }
+
+    private static List<string> PortabilityList(Dictionary<object, object> section, string key, List<string> warnings)
+    {
+        if (!section.TryGetValue(key, out var raw) || raw == null)
+            return [];
+        if (GetList(section, key) is { } list)
+            return list.Select(x => x?.ToString()?.Trim() ?? "").Where(x => x.Length > 0).ToList();
+        warnings.Add($"portability.{key}: expected a list; using an empty list");
+        return [];
+    }
+
     private static Severity DependencyReviewSeverity(Dictionary<object, object> section, string key, Severity fallback, List<string> warnings)
     {
         if (GetString(section, key) is not { } text)

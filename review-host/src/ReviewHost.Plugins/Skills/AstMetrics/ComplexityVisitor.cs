@@ -71,7 +71,7 @@ internal sealed class ComplexityVisitor
     {
         var nodeType = node.Type;
         var isDecision = LanguageMap.IsCyclomaticDecision(node);
-        var isNesting = LanguageMap.NestingStructureTypes.Contains(nodeType);
+        var isNesting = LanguageMap.IsNestingStructure(node);
         var isFlatCognitive = LanguageMap.FlatCognitiveOnlyTypes.Contains(nodeType);
         var isBranch = LanguageMap.BranchKeywordTypes.Contains(nodeType);
 

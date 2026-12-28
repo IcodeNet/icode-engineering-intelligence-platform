@@ -443,6 +443,13 @@
       "fix": "Nothing to fix. Check that this AI use is approved and recorded where your organisation lists its AI use, and that any key comes from a secret store.",
       "doc": "docs/wiki/Policy-cookbook.md#ai-use-inventory",
       "suppress": null
+    },
+    "Portability-OsDependentTest": {
+      "title": "Test that depends on one operating system",
+      "checks": "An added line of a test file uses something whose result differs between the platforms the portability section names: a path root or separator from the platform's API, a drive letter or a /tmp path in a string, or two file names that differ only in letter case, with no platform check or skip in the same test.",
+      "fix": "Build the expected path at run time, or compare paths after normalising them, so the test holds on every platform. Or guard the test with a platform check, such as OperatingSystem.IsWindows(), or skip it where it cannot hold.",
+      "doc": "docs/wiki/Policy-cookbook.md#tests-that-depend-on-one-operating-system",
+      "suppress": null
     }
   },
   "families": [
