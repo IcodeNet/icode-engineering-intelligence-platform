@@ -146,6 +146,34 @@ public class WalkthroughCodeGroupsTests
         Assert.DoesNotContain(ChangeWalkthroughBuilder.Build(files, FileDiff(files[0], 1, 0) + FileDiff(files[1], 1, 0))!.Areas, a => a.IsCodeGroup);
     }
 
+    [Theory]
+    [InlineData("src/Menu/Caf\u00E9.cs", "tests/Menu.Tests/Cafe\u0301Tests.cs")]
+    [InlineData("src/Menu/Cafe\u0301.cs", "tests/Menu.Tests/Caf\u00E9Tests.cs")]
+    public void ATestWhoseNameIsWrittenInTheOtherFormOfAnAccent_JoinsItsSource(string source, string test)
+    {
+        // NFC normalisation: an é saved as one character or as an e followed by a combining accent is the same name, for tests as for documents.
+        var walkthrough = ChangeWalkthroughBuilder.Build(new[] { source, test }, FileDiff(source, 1, 0) + FileDiff(test, 1, 0))!;
+
+        Assert.Equal(new[] { source, test }, Group(walkthrough, source).Files.Select(f => f.Path));
+    }
+
+    [Fact]
+    public void TwoSourcesThatDifferOnlyInTheFormOfAnAccent_AreOneNameAndTakeNoTest()
+    {
+        var files = new[] { "src/Menu/Caf\u00E9.cs", "src/Old/Cafe\u0301.cs", "tests/Menu.Tests/Caf\u00E9Tests.cs" };
+
+        Assert.DoesNotContain(ChangeWalkthroughBuilder.Build(files, string.Concat(files.Select(f => FileDiff(f, 1, 0))))!.Areas, a => a.IsCodeGroup);
+    }
+
+    [Fact]
+    public void TheMinimumNameLength_IsCountedAfterNormalisation()
+    {
+        // C, a, then the combining accent U+0301 is three UTF-16 code units as saved, but the two characters Cá once normalised, like Cá saved as one.
+        var files = new[] { "src/a/Ca\u0301.ts", "src/a/Ca\u0301.test.ts" };
+
+        Assert.DoesNotContain(ChangeWalkthroughBuilder.Build(files, FileDiff(files[0], 1, 0) + FileDiff(files[1], 1, 0))!.Areas, a => a.IsCodeGroup);
+    }
+
     [Fact]
     public void CodeGroups_CountTowardsTheRowCap()
     {
@@ -383,13 +411,16 @@ public class WalkthroughCodeGroupsTests
     [Theory]
     [InlineData("+See \u00B2Rules.cs.")]
     [InlineData("+See \u2163Rules.cs.")]
+    [InlineData("+See Rules.cs\u00B2 for more.")]
+    [InlineData("+See Rules.cs\u2460.")]
     [InlineData("+See e\u200DRules.cs.")]
     [InlineData("+See Rules.cs\u200Dx.")]
     [InlineData("+\u0301Rules.cs")]
     [InlineData("+See \u0301Rules.cs.")]
     public void ANameWithASuperscriptARomanNumeralAJoinerOrALeadingMark_DoesNotNameTheShorterSource(string text)
     {
-        // A combining mark at the start of a line or after a space begins the name, so Rules.cs is not named: a cautious miss.
+        // A combining mark at the start of a line or after a space begins the name, and a footnote mark such as ² or ① after a name is part of it, so
+        // Rules.cs is not named: a cautious miss.
         var files = new[] { "src/Orders/Rules.cs", "docs/rules.md" };
 
         var walkthrough = ChangeWalkthroughBuilder.Build(files, FileDiff(files[0], 1, 0) + FileDiff(files[1], 1, 0, "", text))!;
@@ -402,6 +433,9 @@ public class WalkthroughCodeGroupsTests
     [InlineData("+See Rules.cs\u200D and more")]
     [InlineData("+\u200DRules.cs\u200D")]
     [InlineData("+See Rules.cs\u200D\u200Dx.")]
+    [InlineData("+See Rules.cs\u200D.")]
+    [InlineData("+See Rules.cs\u200D..")]
+    [InlineData("+See Rules.cs.\u200D.")]
     public void AJoinerThatIsNotBetweenTwoNameCharacters_EndsTheName(string text)
     {
         var files = new[] { "src/Orders/Rules.cs", "docs/rules.md" };
