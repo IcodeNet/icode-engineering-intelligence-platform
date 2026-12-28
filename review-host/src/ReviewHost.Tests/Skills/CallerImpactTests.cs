@@ -6,7 +6,8 @@ namespace ReviewHost.Tests.Skills;
 /// <summary>
 /// The callers and operators line under the security surface rating (<see cref="CallerImpactBuilder"/>, <see cref="CallerImpactMarkdown"/>): each kind of
 /// change, the changes that need nothing from callers (a private method, a new optional input, a new action, a value change), test and documentation files,
-/// the YAML section from the file at head or from the hunk header, the read cap, the AI reading and the line in the report.
+/// the YAML section from the file at head or from the hunk header, policy keys in less common YAML shapes (a dot in a key, quoted values over several
+/// lines, flow mappings, an anchor, a later hunk), the read cap, the AI reading and the line in the report.
 /// </summary>
 public class CallerImpactTests : IDisposable
 {
@@ -207,6 +208,77 @@ public class CallerImpactTests : IDisposable
         // The removed level sat under legacy, not under the added modern section, so it is removed even though modern.level is added.
         var diff = Diff("config/acme-policy.yml", 1, "gate:", "  legacy:", "+  modern:", "-    level: high", "+    level: high");
         Assert.Equal(1, Count(Build(diff), CallerImpactCodes.PolicyKey));
+    }
+
+    [Fact]
+    public void KeyWithADot_IsNotTheSamePathAsTheNestedKey()
+    {
+        // At head gate holds legacy; the literal key "gate.legacy" that the change removes is another key.
+        WriteHead("config/acme-policy.yml", "gate:\n  legacy: true\n");
+        var diff = Diff("config/acme-policy.yml", 1, "gate:", "  legacy: true", "-gate.legacy: true");
+        Assert.Equal(1, Count(Build(diff, repoRoot: _dir), CallerImpactCodes.PolicyKey));
+
+        // Without the file at head, removing gate.legacy and adding the literal key is a rename.
+        var renamed = Diff("config/acme-policy.yml", 1, "gate:", "-  legacy: true", "+gate.legacy: true");
+        Assert.Equal(1, Count(Build(renamed), CallerImpactCodes.PolicyKey));
+    }
+
+    [Theory]
+    [InlineData("\"first line", "    legacy: example\"")]
+    [InlineData("'it''s the first line", "    legacy: example'")]
+    public void LineInsideAQuotedStringAtHead_IsNoKey(string opening, string closing)
+    {
+        // The quoted value of note runs over two lines; its second line looks like gate.legacy but is text.
+        WriteHead("config/acme-policy.yml", $"gate:\n  level: high\n  note: {opening}\n{closing}\n");
+        var diff = Diff("config/acme-policy.yml", 1, "gate:", "  level: high", "-  legacy: true", $"  note: {opening}", closing);
+        Assert.Equal(1, Count(Build(diff, repoRoot: _dir), CallerImpactCodes.PolicyKey));
+    }
+
+    [Fact]
+    public void QuotedStringThatNeverCloses_FallsBackToTheCountWithoutTheFileAtHead()
+    {
+        WriteHead(".github/eip/policy.yml", "customRules:\n  - id: a\n    mode: error\nnote: \"open\n");
+        var diff = Diff(".github/eip/policy.yml", 1, "customRules:", "  - id: a", "    mode: error", "-  - id: b", "-    mode: warning");
+        Assert.Equal(2, Count(Build(diff, repoRoot: _dir), CallerImpactCodes.PolicyKey));
+    }
+
+    [Fact]
+    public void FlowStyleEntryAtHead_KeepsTheKeysOfARemovedEntry()
+    {
+        WriteHead(".github/eip/policy.yml", "customRules:\n  - {id: a, mode: error}\n");
+        var diff = Diff(".github/eip/policy.yml", 1, "customRules:", "  - {id: a, mode: error}", "-  - id: b", "-    mode: warning");
+        Assert.Empty(Build(diff, repoRoot: _dir).Changes);
+    }
+
+    [Fact]
+    public void RemovedFlowStyleEntry_CountsItsKeys_AndAFlowMappingValueCountsOnce()
+    {
+        var entry = Diff(".github/eip/policy.yml", 1, "customRules:", "  - id: a", "-  - {id: b, mode: warning}");
+        Assert.Equal(2, Count(Build(entry), CallerImpactCodes.PolicyKey));
+
+        var mapping = Diff("config/acme-policy.yml", 1, "gate:", "-  legacy: {enabled: true, level: high}");
+        Assert.Equal(1, Count(Build(mapping), CallerImpactCodes.PolicyKey));
+    }
+
+    [Fact]
+    public void OldSideOfALaterHunk_KeepsTheParentsThatAnEarlierHunkRemoved()
+    {
+        // Hunk 1 renames old to new; hunk 2 removes child, which sat under old. Only the rename counts.
+        WriteHead("config/acme-policy.yml", "new:\n  a: 1\n  b: 2\n  c: 3\n  d: 4\n  e: 5\n  f: 6\n  g: 7\n  h: 8\n");
+        const string path = "config/acme-policy.yml";
+        var diff = $"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n" +
+            "@@ -1,2 +1,2 @@\n-old:\n+new:\n   a: 1\n" +
+            "@@ -8,3 +8,2 @@\n   g: 7\n-  child: 1\n   h: 8\n";
+        Assert.Equal(1, Count(Build(diff, repoRoot: _dir), CallerImpactCodes.PolicyKey));
+    }
+
+    [Fact]
+    public void MappingWithAnAnchor_IsTheParentOfItsKeys()
+    {
+        // An anchor (&settings) names the mapping so other places can reuse it; gate is still the parent of legacy.
+        WriteHead("config/acme-policy.yml", "gate: &settings\n  level: high\nlegacy: true\n");
+        var diff = Diff("config/acme-policy.yml", 1, "gate: &settings", "  level: high", "-  legacy: true", "legacy: true");
+        Assert.Equal(1, Count(Build(diff, repoRoot: _dir), CallerImpactCodes.PolicyKey));
     }
 
     [Fact]

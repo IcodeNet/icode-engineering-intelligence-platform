@@ -47,52 +47,159 @@ internal enum CallerImpactFileKind
 }
 
 /// <summary>One key line of YAML: the keys of the mappings it sits in, outermost first, its own key and its value (empty for a mapping that opens).</summary>
-internal readonly record struct YamlKeyLine(string[] Parents, string Key, string Value);
+internal readonly record struct YamlKeyLine(string[] Parents, string Key, string Value)
+{
+    /// <summary>The key path of the line: its parents and its own key, joined by <see cref="YamlKeyTracker.PathSeparator"/>.</summary>
+    public string Path => YamlKeyTracker.Join(Parents, Key);
+}
 
 /// <summary>
 /// Follows the keys of a YAML file line by line by their indentation, so a line of a hunk can be placed in its section (for example
-/// <c>on.workflow_call.inputs</c>). It reads key lines only, so a list item or a block of text does not move it. Bounded: one regex with a match timeout per line.
+/// <c>on.workflow_call.inputs</c>). It reads key lines only, so a list item or a block of text does not move it; the lines inside a quoted value that runs
+/// over several lines are no keys. A mapping that carries only an anchor (<c>gate: &amp;settings</c>) is a parent like any other. A flow mapping on one line
+/// (<c>{id: a, mode: error}</c>, as a value or as a list entry) gives the key paths of its keys through <see cref="ReadPaths"/>. Bounded: a regex with a match
+/// timeout per line.
 /// </summary>
 internal sealed class YamlKeyTracker
 {
+    /// <summary>Joins the keys of a path; the key pattern never matches it, so a key with a dot in it is not read as two keys.</summary>
+    public const char PathSeparator = '\u001f';
+
+    private static readonly TimeSpan MatchTimeout = TimeSpan.FromMilliseconds(200);
+
     private static readonly Regex KeyLine = new(
         @"^(?<lead>[ ]*(?:-[ ]+)?)[""']?(?<key>[A-Za-z0-9_$][A-Za-z0-9_.$/-]*)[""']?[ ]*:(?:[ ]+(?<value>.*)|[ ]*)$",
-        RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
+        RegexOptions.CultureInvariant, MatchTimeout);
+
+    // A list entry that is no key line: its lead (indentation and dash) and the rest of the line.
+    private static readonly Regex ItemLine = new(@"^(?<lead>[ ]*-[ ]+)(?<rest>.*)$", RegexOptions.CultureInvariant, MatchTimeout);
+
+    // A key of a flow mapping, unquoted.
+    private static readonly Regex FlowKey = new(@"^[A-Za-z0-9_$][A-Za-z0-9_.$/-]*$", RegexOptions.CultureInvariant, MatchTimeout);
+
+    // An anchor alone: the name of a mapping that opens on the next lines.
+    private static readonly Regex AnchorOnly = new(@"^&[^\s]+$", RegexOptions.CultureInvariant, MatchTimeout);
 
     private readonly List<(int Indent, string Key)> _stack = [];
+    private char _quote;
+    private string[] _itemKeys = [];
 
-    public void Reset() => _stack.Clear();
+    /// <summary>True while the line read last ends inside a quoted value, so the structure of a file that ends here cannot be read.</summary>
+    public bool InQuote => _quote != '\0';
+
+    public static string Join(IEnumerable<string> parents, string key) => string.Join(PathSeparator, parents.Append(key));
+
+    public void Reset()
+    {
+        _stack.Clear();
+        _quote = '\0';
+    }
 
     /// <summary>Takes the keys of another tracker, for a hunk that starts where it stopped.</summary>
     public void CopyFrom(YamlKeyTracker other)
     {
         _stack.Clear();
         _stack.AddRange(other._stack);
+        _quote = other._quote;
     }
 
     /// <summary>Reads one line; the key line it is, or null when it is no key line.</summary>
     public YamlKeyLine? Read(string code)
     {
-        Match match;
+        _itemKeys = [];
+        if (InQuote)
+        {
+            _quote = OpenQuote(code, 0, _quote);
+            return null;
+        }
+        if (Match(KeyLine, code) is not { } match)
+        {
+            ReadItem(code);
+            return null;
+        }
+        var parents = ParentsAt(match.Groups["lead"].Length);
+        var key = match.Groups["key"].Value;
+        var raw = match.Groups["value"].Value.Trim();
+        _quote = StartQuote(raw);
+        var value = Value(raw);
+        if (Match(AnchorOnly, value) != null)
+            value = "";
+        if (value.Length == 0 || value[0] is '|' or '>')
+            _stack.Add((match.Groups["lead"].Length, key));
+        return new YamlKeyLine(parents, key, value);
+    }
+
+    /// <summary>Reads one line; every key path it holds: a key line's own path and those of the keys of its flow mapping value, or the paths of a flow list entry.</summary>
+    public List<string> ReadPaths(string code)
+    {
+        if (Read(code) is { } line)
+            return [line.Path, .. FlowKeys(line.Value).Select(k => line.Path + PathSeparator + k)];
+        var parents = _stack.Select(s => s.Key).ToArray();
+        return _itemKeys.Select(k => Join(parents, k)).ToList();
+    }
+
+    // The keys of the mappings above a line at the given indentation.
+    private string[] ParentsAt(int indent)
+    {
+        while (_stack.Count > 0 && _stack[^1].Indent >= indent)
+            _stack.RemoveAt(_stack.Count - 1);
+        return _stack.Select(s => s.Key).ToArray();
+    }
+
+    // A list entry that opens a quoted value, or a flow mapping entry, whose keys sit under the mappings above its dash.
+    private void ReadItem(string code)
+    {
+        if (Match(ItemLine, code) is not { } match)
+            return;
+        var rest = match.Groups["rest"].Value.Trim();
+        _quote = StartQuote(rest);
+        var keys = FlowKeys(Value(rest));
+        if (keys.Count == 0)
+            return;
+        ParentsAt(match.Groups["lead"].Length);
+        _itemKeys = [.. keys];
+    }
+
+    // The keys of a flow mapping on one line, or none when the text is no such mapping or holds quotes or nested brackets, which it does not read.
+    private static List<string> FlowKeys(string text)
+    {
+        if (text.Length < 2 || text[0] != '{' || text[^1] != '}' || text[1..^1].IndexOfAny(['{', '}', '[', ']', '"', '\'']) >= 0)
+            return [];
+        return text[1..^1].Split(',')
+            .Select(part => part.Split(':', 2)[0].Trim())
+            .Where(key => key.Length > 0 && Match(FlowKey, key) != null)
+            .ToList();
+    }
+
+    // The quote that a value opens and does not close on its line, or none.
+    private static char StartQuote(string raw) => raw.Length > 0 && raw[0] is '"' or '\'' ? OpenQuote(raw, 1, raw[0]) : '\0';
+
+    // The quote still open after the text from the given index, or none when the text closes it: a backslash escapes in double quotes, '' in single quotes.
+    private static char OpenQuote(string text, int start, char quote)
+    {
+        for (var i = start; i < text.Length; i++)
+        {
+            if (quote == '"' && text[i] == '\\')
+                i++;
+            else if (text[i] == quote && quote == '\'' && i + 1 < text.Length && text[i + 1] == '\'')
+                i++;
+            else if (text[i] == quote)
+                return '\0';
+        }
+        return quote;
+    }
+
+    private static Match? Match(Regex regex, string code)
+    {
         try
         {
-            match = KeyLine.Match(code);
+            var match = regex.Match(code);
+            return match.Success ? match : null;
         }
         catch (RegexMatchTimeoutException)
         {
             return null;
         }
-        if (!match.Success)
-            return null;
-        var indent = match.Groups["lead"].Length;
-        while (_stack.Count > 0 && _stack[^1].Indent >= indent)
-            _stack.RemoveAt(_stack.Count - 1);
-        var parents = _stack.Select(s => s.Key).ToArray();
-        var key = match.Groups["key"].Value;
-        var value = Value(match.Groups["value"].Value);
-        if (value.Length == 0 || value[0] is '|' or '>')
-            _stack.Add((indent, key));
-        return new YamlKeyLine(parents, key, value);
     }
 
     // The value without a trailing comment; a value that is only a comment is empty.
