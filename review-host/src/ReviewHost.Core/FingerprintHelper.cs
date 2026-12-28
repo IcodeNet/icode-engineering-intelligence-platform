@@ -137,7 +137,7 @@ public static class FingerprintHelper
     /// (<c>&lt;anonymous&gt;@L12:C17</c> becomes <see cref="AnonymousPositionToken"/>), so its fingerprint stays the same when the callback moves; the
     /// occurrence index keeps two such findings in one file apart. Any other finding's message keeps that text as it is.
     /// </summary>
-    public static string NormaliseText(Finding finding)
+    internal static string NormaliseText(Finding finding)
     {
         var message = finding.Message ?? "";
         var positionless = IsFunctionLimitFinding(finding) ? AnonymousPositionPattern.Replace(message, AnonymousPositionToken) : message;
