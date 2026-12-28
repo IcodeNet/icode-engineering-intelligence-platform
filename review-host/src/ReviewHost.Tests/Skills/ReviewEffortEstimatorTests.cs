@@ -115,9 +115,9 @@ public class ReviewEffortEstimatorTests
         Assert.Equal(weighted, ReviewEffortWeights.WeightedLines(source, test, moved));
 
     [Fact]
-    public void FiveMinutesPerFiftyMovedLines_HasNoBinaryErrorAtAnExactMultiple()
+    public void FiveMinutesPerFiftyMovedLines_StayAtAnExactMultipleOfFive()
     {
-        // 750 moved lines weigh 150 lines; 0.2 x 750 in binary is a hair over 150, which must not push 20 minutes to 25.
+        // 750 moved lines weigh 150 lines, and 5 + 0.1 x 150 is 20 minutes exactly. A guard: the rounding steps make sure that 20 stays 20 and is not pushed to 25.
         var weighted = ReviewEffortWeights.WeightedLines(0, 0, 750);
         Assert.Equal(20, ReviewEffortWeights.MinutesFor(weighted, 0));
     }
@@ -261,6 +261,26 @@ public class ReviewEffortEstimatorTests
         // One removed and one added copy are moved; the two other added copies are source lines.
         Assert.Equal(new ReviewEffortLineSplit(3, 1, 2, 0, 2), split);
         Assert.Equal(split.Added + split.Removed, split.Source + split.Test + split.Moved);
+    }
+
+    [Fact]
+    public void ALineRemovedInSourceAndAddedInATestFile_IsMovedOnBothSides()
+    {
+        var diff = LinesDiff("src/Orders.cs", ["var total = Sum(items);"], []) + LinesDiff("tests/OrdersTests.cs", [], ["var total = Sum(items);"]);
+        var split = ReviewEffortEstimator.SplitLines(new[] { "src/Orders.cs", "tests/OrdersTests.cs" }, diff);
+        // One moved pair: the added copy in the test file weighs a fifth, not a quarter.
+        Assert.Equal(new ReviewEffortLineSplit(1, 1, 0, 0, 2), split);
+    }
+
+    [Fact]
+    public void UnevenCopies_GiveTheMovedWeightToSourceCopiesFirst_WhateverTheOrderOfTheFiles()
+    {
+        // One copy is removed in source and two are added: one in a test file, listed first, and one in another source file.
+        var diff = LinesDiff("tests/OrdersTests.cs", [], ["var total = Sum(items);"]) + LinesDiff("src/Orders.cs", ["var total = Sum(items);"], [])
+                 + LinesDiff("src/OrderTotals.cs", [], ["var total = Sum(items);"]);
+        var split = ReviewEffortEstimator.SplitLines(new[] { "tests/OrdersTests.cs", "src/Orders.cs", "src/OrderTotals.cs" }, diff);
+        // The source copy in src/OrderTotals.cs is the moved one; the copy in the test file is a test line at a quarter.
+        Assert.Equal(new ReviewEffortLineSplit(2, 1, 0, 1, 2), split);
     }
 
     [Fact]
