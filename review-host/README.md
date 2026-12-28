@@ -140,7 +140,7 @@ The governance reasons are the `Ai.Reason` codes of [Troubleshooting](../docs/wi
 
 Output goes to `EIP_OUTPUT` if set, otherwise `{repo root}/.eip/out`. Artefacts written:
 
-- `findings.json` — machine-readable findings (schema v1.7)
+- `findings.json` — machine-readable findings (schema v1.8)
 - `report.md` — human-readable summary
 - `results.sarif` — SARIF 2.1.0 for GitHub Code Scanning inline annotations
 - `routing.json` — suggested reviewers from CODEOWNERS
@@ -255,7 +255,7 @@ See `policy/policy.yml` for schema. The base policy leaves `businessContext.work
 - `warnIfChangedFilesOver` / `warnIfDiffLinesOver` (scope and size)
 - `warnIfConditionalLogicOver` / `warnIfBranchingLogicOver` (branch growth)
 - `warnIfCyclomaticComplexityOver` (cyclomatic proxy from diff additions)
-- `warnIfFunctionCyclomaticOver` / `warnIfFunctionCognitiveOver` / `warnIfFunctionConditionalOver` / `warnIfFunctionBranchingOver` (the limit for one function, default 15 each: a finding exists only for a function over its limit, and its message states the function's value and the limit; the PR totals above only score the dimensions)
+- `warnIfFunctionCyclomaticOver` / `warnIfFunctionCognitiveOver` / `warnIfFunctionConditionalOver` / `warnIfFunctionBranchingOver` (the limit for one function, default 15 each: a finding exists only for a function over its limit, and its message states the function's value and the limit; the PR totals above only score the dimensions, and with AST metrics they leave out the functions of test files)
 - `warnIfDataApiDependencyFilesOver` (API/data dependency touch count)
 - `warnIfRiskScoreOver` (aggregate weighted score threshold)
 - `componentPathIndicators`, `testPathIndicators`, `apiPathIndicators`, `criticalPathPrefixes`

@@ -19,6 +19,10 @@ public sealed record Finding
     /// <summary>Optional machine-applicable fix for the finding (see <see cref="FindingFix"/>). Only deterministic rules that know the exact fix set it; it is written to <c>findings.json</c> as <c>fix</c> and to <c>results.sarif</c> as <c>fixes</c>.</summary>
     public FindingFix? Fix { get; init; }
     public double? Confidence { get; init; }
+
+    /// <summary>How far a function is over its per-function limits: the highest value divided by its limit, among the metrics over their limit. Only the
+    /// <c>PrRisk-FunctionComplexity</c> finding sets it; <c>FindingTaxonomy</c> reads it for the fix effort. It is not written to any artefact.</summary>
+    public double? OverLimitRatio { get; init; }
     public string? Fingerprint { get; init; }
 
     /// <summary>Line-independent fingerprint (rule, file, normalised message, occurrence index); see <c>FingerprintHelper.ComputeV2</c>.</summary>
