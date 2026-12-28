@@ -962,6 +962,7 @@ prRisk:
   warnIfRiskScoreOver: 70
   criticalPathPrefixes: [src/payments, src/auth]
   apiPathIndicators: [api, client, controller, contract, openapi]
+  componentPathIndicators: [.tsx, .jsx, .vue, .svelte, components]
   dimensions:
     analyzers:
       BlastRadius: { enabled: true }
@@ -976,6 +977,13 @@ prRisk:
     testImpact: 0.14
     riskUnknowns: 0.10
 ```
+
+**What counts as a component file.** The component complexity signal (`PrRisk-ComponentComplexity`) gives 3 points for each changed UI component file, plus one point for each decision keyword (`if`, `else if`, `switch`, a ternary, `&&`, `||`) and each exit keyword (`case`, `catch`, `return`, `throw`, `break`, `continue`) in the lines that the pull request adds to those files; it raises a Minor finding when the total is over `warnIfComponentComplexityOver` (default 20). Each entry of `componentPathIndicators` is one of two kinds:
+
+- an entry that starts with a dot is a file extension: `.tsx` matches `src/app/OrderWidget.tsx` wherever it is;
+- any other entry is a folder name or folder path: `components` matches `web/src/components/orderForm.ts`, but only for front-end source files (`.ts`, `.js`, `.tsx`, `.jsx`, `.vue`, `.svelte` and the module forms of TypeScript and JavaScript), so a C# file under a `Components` folder is not a component. The whole folder name must match, ignoring letter case, so `component` does not match `src/componentsLib/` or a file named `OrderComponentFactory.cs`.
+
+Test files are never component files (the files of every test-expectation stack, and files under a `test`, `tests`, `__tests__` or `spec` folder or named `test_*`, `test-*`, `*.test.*` or `*.spec.*`), and the lines of tests, other source files and documentation add no keywords. The default list is `[.tsx, .jsx, .vue, .svelte, components]`.
 
 **What counts as a delete.** `warnIfDeletesUnderPaths` lists the paths where removing a file needs a second look. The finding `PrRisk-DeletesUnderPath` ("PR deletes or moves files out of ...") and the "Sensitive deletes under" note of `PrRisk-RiskUnknowns` count only a file that the pull request takes away from such a path:
 

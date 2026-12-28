@@ -383,6 +383,8 @@ public class MergeRiskTests : IDisposable
 
     [Theory]
     [InlineData("2")]
+    [InlineData("7")]
+    [InlineData("-1")]
     [InlineData("moderate")]
     [InlineData("Low, Moderate")]
     [InlineData("")]
