@@ -21,20 +21,24 @@ public sealed record LinkedIssueReference(string? Owner, string? Repo, int Numbe
 /// (<c>GITHUB_SERVER_URL</c>, default <c>https://github.com</c>; the host is compared without regard to case, and the host must be ASCII, checked after the match (plain English letters,
 /// digits, <c>.</c>, <c>:</c> and <c>-</c>), so no case-folding rule can make a look-alike letter such as the Turkish dotless <c>ı</c> match; a host with an underscore
 /// or an IPv6 address in square brackets is not read). A URL on another host, a mention without a keyword
-/// (<c>see #12</c>), issue number 0 and a repository named <c>.</c> or <c>..</c> are not closing references. Callers remove HTML comments first.
+/// (<c>see #12</c>), a number in other than the ASCII digits 0 to 9 (such as <c>#١٢</c>), a number of more than 9 digits, issue number 0 and a repository named <c>.</c> or <c>..</c> are not closing references. Callers remove HTML comments first.
 /// </summary>
 public static class LinkedIssueReferenceParser
 {
     private static readonly Regex Closing = new(
         @"(?<![\w-])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+(?:" +
-        @"https?://(?<uhost>[A-Za-z0-9.:-]+)/(?<uowner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/(?<urepo>[A-Za-z0-9._-]{1,100})/issues/(?<unum>\d{1,9})(?:\#issuecomment-\d{1,12})?" +
-        @"|(?<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/(?<repo>[A-Za-z0-9._-]{1,100})#(?<num>\d{1,9})" +
-        @"|#(?<bnum>\d{1,9})" +
+        @"https?://(?<uhost>[A-Za-z0-9.:-]+)/(?<uowner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/(?<urepo>[A-Za-z0-9._-]{1,100})/issues/(?<unum>[0-9]{1,9})(?!\p{Nd})(?:\#issuecomment-[0-9]{1,12}(?!\p{Nd}))?" +
+        @"|(?<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/(?<repo>[A-Za-z0-9._-]{1,100})#(?<num>[0-9]{1,9})(?!\p{Nd})" +
+        @"|#(?<bnum>[0-9]{1,9})(?!\p{Nd})" +
         @")(?![\w/#-])",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
         TimeSpan.FromSeconds(1));
 
-    private static int Number(Group group) => int.Parse(group.Value, System.Globalization.CultureInfo.InvariantCulture);
+    // The pattern takes only the ASCII digits 0 to 9 (in .NET, \d also matches other scripts' digits, such as the Arabic-Indic ١٢), and at most 9 of them, so the
+    // number always fits an int. (?!\p{Nd}) after each number rejects a number that goes on in other digits, such as #1٢, rather than reading its ASCII start;
+    // TryParse still guards it, and a value it cannot read gives 0, which is not a reference.
+    private static int Number(Group group) =>
+        int.TryParse(group.ValueSpan, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number) ? number : 0;
 
     /// <summary>The server whose issue URLs count when the run does not name one (<c>GITHUB_SERVER_URL</c> not set).</summary>
     public const string DefaultServerUrl = "https://github.com";
