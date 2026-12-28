@@ -122,6 +122,76 @@ public class ComponentComplexityAnalyzerTests
         Assert.Equal(expected, ComponentComplexityAnalyzer.IsComponentFile(path, indicators));
     }
 
+    // A type declaration file only describes types, and a Storybook story only shows a component: neither is a component, under a component folder or by
+    // an extension indicator.
+    [Theory]
+    [InlineData("web/src/components/orderWidget.d.ts")]
+    [InlineData("web/src/components/orderWidget.d.mts")]
+    [InlineData("web/src/components/orderWidget.d.cts")]
+    [InlineData("web/src/components/OrderWidget.stories.tsx")]
+    [InlineData("web/src/components/OrderWidget.stories.ts")]
+    [InlineData("src/app/OrderWidget.Stories.jsx")]
+    public void ATypeDeclarationOrAStory_IsNotAComponent(string path)
+    {
+        var result = Analyze(path);
+
+        Assert.Equal(Summary(0, 0), result.Summary);
+    }
+
+    [Theory]
+    [InlineData("web/src/components/storiesList.tsx")]
+    [InlineData("web/src/components/stories/OrderWidget.tsx")]
+    [InlineData("web/src/components/d.ts/orderWidget.ts")]
+    public void AComponentWhosePathOnlyHoldsTheWordsStoriesOrDts_IsStillAComponent(string path)
+    {
+        var result = Analyze(path);
+
+        Assert.Equal(Summary(1, ComponentComplexityAnalyzer.PointsPerComponentFile + SourceKeywords), result.Summary);
+    }
+
+    // A deleted file: its header says so and its hunk holds only removed lines.
+    private static IEnumerable<string> DeletedFile(string path) =>
+        new[] { $"diff --git a/{path} b/{path}", "deleted file mode 100644", $"--- a/{path}", "+++ /dev/null", $"@@ -1,{SourceLines.Length} +0,0 @@" }
+            .Concat(SourceLines.Select(l => "-" + l));
+
+    // A deleted component file adds neither keywords nor the points per file, also when the changed file list still names it.
+    [Fact]
+    public void ADeletedComponentFile_AddsNoPoints()
+    {
+        var diff = string.Join('\n', NewFile("src/components/OrderWidget.tsx", SourceLines).Concat(DeletedFile("src/components/OldWidget.tsx"))) + "\n";
+
+        var result = new ComponentComplexityAnalyzer().Analyze(
+            new ReviewContext { RepoRoot = "/tmp", ChangedFiles = ["src/components/OrderWidget.tsx", "src/components/OldWidget.tsx"], UnifiedDiff = diff });
+
+        Assert.Equal(Summary(1, ComponentComplexityAnalyzer.PointsPerComponentFile + SourceKeywords), result.Summary);
+    }
+
+    // A name that is not valid UTF-8 is the one kind of deleted file that the host's file filter keeps, because it never opens such a name.
+    [Fact]
+    public void ADeletedComponentWhoseNameIsNotValidUtf8_AddsNoPoints()
+    {
+        const string key = "\"src/app/bad\\377.tsx\"";
+        var diff = string.Join('\n', new[] { "diff --git \"a/src/app/bad\\377.tsx\" \"b/src/app/bad\\377.tsx\"", "deleted file mode 100644",
+            "--- \"a/src/app/bad\\377.tsx\"", "+++ /dev/null", "@@ -1,1 +0,0 @@", "-if (a) return b;" }) + "\n";
+
+        var result = new ComponentComplexityAnalyzer().Analyze(new ReviewContext { RepoRoot = "/tmp", ChangedFiles = [key], UnifiedDiff = diff });
+
+        Assert.Equal(Summary(0, 0), result.Summary);
+    }
+
+    // A file that is only renamed has no added lines but is still a changed component file.
+    [Fact]
+    public void ARenamedComponentFile_StillAddsThePointsPerFile()
+    {
+        var diff = string.Join('\n', "diff --git a/src/components/Old.tsx b/src/components/New.tsx", "similarity index 100%",
+            "rename from src/components/Old.tsx", "rename to src/components/New.tsx") + "\n";
+
+        var result = new ComponentComplexityAnalyzer().Analyze(
+            new ReviewContext { RepoRoot = "/tmp", ChangedFiles = ["src/components/New.tsx"], UnifiedDiff = diff });
+
+        Assert.Equal(Summary(1, ComponentComplexityAnalyzer.PointsPerComponentFile), result.Summary);
+    }
+
     [Fact]
     public void TheDefaultIndicators_AreTheFrontEndConventions()
     {

@@ -199,7 +199,7 @@ prRisk:
   # Seconds one PR risk run may spend; blast radius and hotspot churn that have not run when it is used up are skipped and raise an Info finding.
   # Keep it under gate.pluginTimeoutSeconds (30), which stops the whole PrRisk plugin. 0 = no budget.
   timeBudgetSeconds: 25
-  # A UI component file: an indicator with a leading dot is a file extension; any other is a folder, and matches front-end source files under it. Test files never count.
+  # A UI component file: an indicator with a leading dot is a file extension; any other is a folder, and matches front-end source files under it. Test files, type declaration files (.d.ts) and Storybook stories (*.stories.*) never count.
   componentPathIndicators: [.tsx, .jsx, .vue, .svelte, components]
   testPathIndicators: [test, tests, spec, __tests__]
   apiPathIndicators: [api, client, controller, endpoint, contract, swagger, openapi]

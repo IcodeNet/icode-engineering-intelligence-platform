@@ -16,13 +16,18 @@ public sealed class ComponentComplexityAnalyzer : IDimensionAnalyzer
     private static readonly HashSet<string> FrontEndExtensions = new(StringComparer.OrdinalIgnoreCase)
         { ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte" };
 
+    // The endings of TypeScript type declaration files, which describe types and hold no component.
+    private static readonly string[] TypeDeclarationEndings = [".d.ts", ".d.mts", ".d.cts"];
+
     public DimensionResult Analyze(ReviewContext context)
     {
         var config = LoadConfig(context);
         // Files are keyed as git writes them, the key the diff readers give, so src/a.tsx and src\a.tsx stay two files; only matching reads a
-        // normalised form.
+        // normalised form. A file the diff deletes is not counted, also when the changed file list still names it: it has no added lines and no
+        // longer exists.
+        var deleted = ChangeWalkthroughBuilder.AddedAndDeleted(context.UnifiedDiff).Deleted.ToHashSet(StringComparer.Ordinal);
         var componentFiles = context.ChangedFiles
-            .Where(p => IsComponentFile(p, config.ComponentPathIndicators))
+            .Where(p => !deleted.Contains(p) && IsComponentFile(p, config.ComponentPathIndicators))
             .ToHashSet(StringComparer.Ordinal);
 
         // Only the keywords of the component files' added lines count: tests, other source files and documentation add nothing.
@@ -63,7 +68,8 @@ public sealed class ComponentComplexityAnalyzer : IDimensionAnalyzer
 
     /// <summary>
     /// True when <paramref name="path"/> is a UI component file by one of <paramref name="indicators"/> (<c>prRisk.componentPathIndicators</c>) and is
-    /// not a test file (<see cref="ReviewEffortEstimator.IsTest"/>). An indicator that starts with a dot is a file extension, such as <c>.tsx</c>;
+    /// not a test file (<see cref="ReviewEffortEstimator.IsTest"/>), a type declaration file or a Storybook story (<see cref="IsTypeDeclarationOrStory"/>).
+    /// An indicator that starts with a dot is a file extension, such as <c>.tsx</c>;
     /// any other indicator is a folder name or folder path, such as <c>components</c>, and matches a file under that folder that has a front-end
     /// source extension (<c>.ts</c>, <c>.js</c>, <c>.tsx</c>, <c>.jsx</c>, <c>.vue</c>, <c>.svelte</c> and the module forms of TypeScript and
     /// JavaScript). Letter case is ignored. A name that is not valid UTF-8, which git writes quoted (<c>"src/app/bad\377.tsx"</c>), is matched as it
@@ -72,7 +78,19 @@ public sealed class ComponentComplexityAnalyzer : IDimensionAnalyzer
     internal static bool IsComponentFile(string path, IReadOnlyList<string> indicators)
     {
         var normalized = NormalizePath(GitQuotedPath.DisplayForm(path));
-        return !ReviewEffortEstimator.IsTest(normalized) && indicators.Any(i => MatchesComponentIndicator(normalized, i));
+        return !ReviewEffortEstimator.IsTest(normalized) && !IsTypeDeclarationOrStory(normalized) && indicators.Any(i => MatchesComponentIndicator(normalized, i));
+    }
+
+    /// <summary>
+    /// True when the file name of <paramref name="path"/> is a TypeScript type declaration file (<c>.d.ts</c>, <c>.d.mts</c> or <c>.d.cts</c>), which only
+    /// describes types, or a Storybook story (<c>.stories.</c> in the name, such as <c>Button.stories.tsx</c>), which only shows a component. Letter case
+    /// is ignored; only the file name is read, so a folder named <c>stories</c> does not count.
+    /// </summary>
+    private static bool IsTypeDeclarationOrStory(string path)
+    {
+        var name = path[(path.LastIndexOf('/') + 1)..];
+        return TypeDeclarationEndings.Any(e => name.EndsWith(e, StringComparison.OrdinalIgnoreCase))
+            || name.Contains(".stories.", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool MatchesComponentIndicator(string path, string? indicator)
