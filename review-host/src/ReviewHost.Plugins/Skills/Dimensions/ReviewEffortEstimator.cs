@@ -85,8 +85,8 @@ public static class ReviewEffortWeights
 
     /// <summary>
     /// The minutes for the weighted lines and the counted files, rounded up to a multiple of 5, from 5 to <see cref="MaxMinutes"/>. The raw minutes are
-    /// rounded to three decimals first (0.1 per line of at most two decimals), so an exact multiple of 5 such as 5 + 0.1 × 150 = 20 stays 20 and is
-    /// not pushed to 25 by the binary error of 0.1.
+    /// rounded to three decimals first (0.1 per line of at most two decimals gives at most three). This is a guard: should the binary form of 0.1 ever
+    /// leave the raw minutes a hair over an exact multiple of 5, the step keeps that multiple instead of rounding up to the next one.
     /// </summary>
     public static int MinutesFor(double lines, int files)
     {
@@ -222,22 +222,24 @@ public static class ReviewEffortEstimator
     /// text is added again in the same change, in the same file or another counted file; each such pair makes two moved lines, the removed one and the
     /// added one. Matching is exact on the text after trimming white space, so a line that only changed its indentation counts as moved too. Lines shorter
     /// than <see cref="ReviewEffortWeights.MinMovedLineLength"/> characters after trimming, or with no letter or digit (blank lines, braces, <c>});</c>),
-    /// never count as moved. When a text is removed more often than it is added (or the other way round), the first copies in the order of
-    /// <paramref name="counted"/> and of the diff are the moved ones. Every other changed line is a test line when <see cref="IsTest"/> says its file is
+    /// never count as moved. When a text is removed more often than it is added (or the other way round), the copies in source files are moved
+    /// first and those in test files after them; among files of one kind, the first copies in the order of <paramref name="counted"/> and of the diff
+    /// are the moved ones. So the result does not depend on whether a test file is listed before a source file. Every other changed line is a test line when <see cref="IsTest"/> says its file is
     /// a test file, and a source line otherwise. The rule is deterministic and reads only the diff; a common line such as <c>return result;</c> removed
-    /// in one method and added in another counts as moved, which lowers the estimate a little and never touches the gate.
+    /// in one method and added in another counts as moved, which lowers the estimate a little and never touches the gate. A deleted file is not in
+    /// <paramref name="counted"/>, so code moved out of a deleted file into another file is not matched and its added copies weigh as new lines.
     /// </summary>
     public static ReviewEffortLineSplit SplitLines(IReadOnlyList<string> counted, string? unifiedDiff)
     {
         var perFile = ChangedLineTexts(unifiedDiff);
-        var files = counted.Where(perFile.ContainsKey).Select(p => (Path: p, Texts: perFile[p])).ToList();
+        // Source files first, then test files, each in the order of counted (OrderBy is stable), so uneven copies give the moved weight to source copies first.
+        var files = counted.Where(perFile.ContainsKey).Select(p => (Texts: perFile[p], IsTest: IsTest(p))).OrderBy(f => f.IsTest).ToList();
         var removedBudget = MovedBudget(files.SelectMany(f => f.Texts.Removed), files.SelectMany(f => f.Texts.Added));
         var addedBudget = new Dictionary<string, int>(removedBudget, StringComparer.Ordinal);
 
         var tally = new LineTally();
-        foreach (var (path, texts) in files)
+        foreach (var (texts, isTest) in files)
         {
-            var isTest = IsTest(path);
             tally.Take(texts.Removed, removedBudget, isTest);
             tally.Take(texts.Added, addedBudget, isTest);
         }

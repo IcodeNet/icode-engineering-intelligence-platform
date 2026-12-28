@@ -5,7 +5,8 @@ namespace ReviewHost.Skills.Dimensions;
 /// <summary>
 /// Groups the changed files of a pull request by area for the "Walkthrough" section of <c>report.md</c>, from the file list and the diff only.
 /// The areas are the modules of <see cref="ReviewEffortEstimator.ModuleOf"/> over the files that <see cref="ReviewEffortEstimator.Counts"/> keeps, so the
-/// files, lines and modules agree with the review effort estimate. The files that the estimate skips (documentation, config-only, generated and binary)
+/// files, the modules and the added and removed lines agree with the review effort estimate (its <c>Files</c>, <c>Modules</c>, <c>LinesAdded</c> and
+/// <c>LinesRemoved</c>; the rows show no weighted lines, so they do not match its <c>WeightedLines</c>). The files that the estimate skips (documentation, config-only, generated and binary)
 /// form one combined row. A file that the change deletes is not analysed, so it adds no file or line to a row and is named in its "What changed" text.
 /// The files that <see cref="DiffService.Filter"/> leaves out as binary or over the size limit are named in the combined row the same way, with their reason;
 /// a path it leaves out as missing (a deleted file, a submodule, a symbolic link to a directory) or unreadable is not named.
