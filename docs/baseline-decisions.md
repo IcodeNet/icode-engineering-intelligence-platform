@@ -73,7 +73,7 @@ and one optional secret, `eip-repo-token`, needed only when the caller's token c
 
 - **Workflow permissions.** The workflow opens the decisions pull request with the run's token, so the repository (or its organisation) must allow GitHub Actions to create pull requests: Settings, Actions, General, "Allow GitHub Actions to create and approve pull requests".
 - **Checks on the decisions pull request.** A pull request opened with the run's token does not start other workflows, so required checks do not run on it by themselves. A maintainer can close and reopen it, or push a commit to its branch, to start them.
-- **Token.** The decisions pull request is opened with the run's own token; the reusable workflow takes no other token for it. Planned: an optional GitHub App or fine-grained token for opening the decisions pull request, so that its checks start by themselves.
+- **Token.** The decisions pull request is opened with the run's own token; the reusable workflow takes no other token for it, so its checks do not start by themselves (see the item above).
 - **Protect the file.** Add the decisions file to `CODEOWNERS`, for example under `.github/eip/`, so a decision needs a code owner's review.
 
 ## Who can run a command
