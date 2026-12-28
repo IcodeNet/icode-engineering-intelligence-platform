@@ -166,6 +166,50 @@ public class CallerImpactTests : IDisposable
     }
 
     [Fact]
+    public void RemovedListEntry_IsNoChange_WhenTheOtherEntriesKeepItsKeys()
+    {
+        // At head the list still has an entry with an id and a mode, so no key path is gone.
+        WriteHead(".github/eip/policy.yml", "customRules:\n  - id: a\n    mode: error\n");
+        var diff = Diff(".github/eip/policy.yml", 1, "customRules:", "  - id: a", "    mode: error", "-  - id: b", "-    mode: warning");
+        Assert.Empty(Build(diff, repoRoot: _dir).Changes);
+    }
+
+    [Fact]
+    public void RemovedListEntry_WithoutTheFileAtHead_StillCounts()
+    {
+        var diff = Diff(".github/eip/policy.yml", 1, "customRules:", "  - id: a", "    mode: error", "-  - id: b", "-    mode: warning");
+        Assert.Equal(2, Count(Build(diff), CallerImpactCodes.PolicyKey));
+    }
+
+    [Fact]
+    public void RemovedMappingKey_StillCounts_WithTheFileAtHead()
+    {
+        WriteHead("config/acme-policy.yml", "gate:\n  level: high\nreport:\n  enabled: true\n");
+        var diff = Diff("config/acme-policy.yml", 1, "gate:", "  level: high", "-  legacy: true", "report:");
+        Assert.Equal(1, Count(Build(diff, repoRoot: _dir), CallerImpactCodes.PolicyKey));
+    }
+
+    [Fact]
+    public void RenamedKeyOfAListEntry_Counts_OnlyWhenNoEntryAtHeadKeepsTheOldKey()
+    {
+        WriteHead(".github/eip/policy.yml", "customRules:\n  - id: a\n    level: error\n");
+        var only = Diff(".github/eip/policy.yml", 1, "customRules:", "  - id: a", "-    mode: error", "+    level: error");
+        Assert.Equal(1, Count(Build(only, repoRoot: _dir), CallerImpactCodes.PolicyKey));
+
+        WriteHead(".github/eip/policy.yml", "customRules:\n  - id: a\n    level: error\n  - id: b\n    mode: warning\n");
+        var kept = Diff(".github/eip/policy.yml", 1, "customRules:", "  - id: a", "-    mode: error", "+    level: error", "  - id: b", "    mode: warning");
+        Assert.Empty(Build(kept, repoRoot: _dir).Changes);
+    }
+
+    [Fact]
+    public void AddedMapping_IsNotTheParentOfRemovedLines()
+    {
+        // The removed level sat under legacy, not under the added modern section, so it is removed even though modern.level is added.
+        var diff = Diff("config/acme-policy.yml", 1, "gate:", "  legacy:", "+  modern:", "-    level: high", "+    level: high");
+        Assert.Equal(1, Count(Build(diff), CallerImpactCodes.PolicyKey));
+    }
+
+    [Fact]
     public void RepositoryPolicyFile_IsAPolicyFile_WhateverItsName()
     {
         var diff = Diff("ops/review.yml", 1, "gate:", "-  failThreshold: Major", "+  threshold: Major");
