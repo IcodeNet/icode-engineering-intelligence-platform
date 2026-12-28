@@ -145,7 +145,9 @@ internal static class LanguageMap
 
     /// <summary>
     /// C#: the discard <c>_</c>, a <c>var x</c> (or <c>var _</c>) pattern, an <c>or_pattern</c> with at least one alternative that
-    /// always matches (<c>2 or _</c>), or any of those in brackets.
+    /// always matches (<c>2 or _</c>), or any of those in brackets. C# reads <c>not 2 or _</c> as <c>(not 2) or _</c>, which always
+    /// matches, but the parser reads it as <c>not (2 or _)</c>, a <c>negated_pattern</c>, so it stays a decision: one path too many, the
+    /// safe way.
     /// </summary>
     private static bool IsCSharpCatchAllPattern(Node pattern)
     {
