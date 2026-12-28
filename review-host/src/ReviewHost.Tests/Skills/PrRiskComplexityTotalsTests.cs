@@ -74,6 +74,21 @@ public class PrRiskComplexityTotalsTests : IDisposable
     }
 
     [Fact]
+    public void SourceOnlyChange_SaysNoTestFunctionsChanged()
+    {
+        var root = WriteRepo((SourceFile, SourceFunction(4)));
+
+        var (skill, _) = Run(root, SourceFile);
+
+        Assert.StartsWith("4 conditional(s) in source files (AST, no test functions changed, scored against 20).", Dimension(skill, "ConditionalLogic").Summary);
+        foreach (var name in ComplexityDimensions)
+        {
+            Assert.Contains("(AST, no test functions changed, scored against ", Dimension(skill, name).Summary);
+            Assert.DoesNotContain("tests left out", Dimension(skill, name).Summary);
+        }
+    }
+
+    [Fact]
     public void TestFunctionOverItsLimits_StillGetsItsFunctionFinding_ButAddsNothingToTheTotals()
     {
         // One test function with 20 ifs that each return (20 conditionals, 21 branches, cyclomatic 21), nested 6 levels deep: over every limit.
