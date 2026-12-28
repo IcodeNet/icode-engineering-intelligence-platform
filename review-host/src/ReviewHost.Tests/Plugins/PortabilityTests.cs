@@ -453,6 +453,50 @@ public class PortabilityTests : IDisposable
         Assert.Equal(8, Assert.Single(findings).Line);
     }
 
+    // A guard on a class or describe block that comes after a test does not hide that test's finding.
+
+    [Fact]
+    public void CSharp_AGuardedSiblingClassAfterTheTest_DoesNotHideItsFinding()
+    {
+        var finding = Single(CsTest, "public class A", "{", "    [Fact]", "    public void Export()", "    {",
+            "        Assert.Equal(\"/\", Path.GetPathRoot(dir));", "    }", "}", "[SupportedOSPlatform(\"windows\")]", "public class B", "{", "    [Fact]",
+            "    public void OnWindows() => Assert.True(true);", "}");
+        Assert.Equal(6, finding.Line);
+    }
+
+    [Fact]
+    public void CSharp_AGuardedNestedClassAfterTheTest_DoesNotHideItsFinding()
+    {
+        var finding = Single(CsTest, "public class ExportTests", "{", "    [Fact]", "    public void B() => Assert.Equal(\"/\", Path.GetPathRoot(dir));",
+            "    [SupportedOSPlatform(\"windows\")]", "    public class OnWindows", "    {", "        [Fact]",
+            "        public void A() => Assert.Equal(\"C:\\\\\", Path.GetPathRoot(dir));", "    }", "}");
+        Assert.Equal(4, finding.Line);
+    }
+
+    [Fact]
+    public void Python_ASkippedSiblingClassAfterTheTest_DoesNotHideItsFinding()
+    {
+        var finding = Single("tests/test_export.py", "class TestA:", "    def test_a(self):", "        assert os.sep == '/'",
+            "@pytest.mark.skipif(sys.platform == 'win32', reason='POSIX')", "class TestB:", "    def test_b(self):", "        assert True");
+        Assert.Equal(3, finding.Line);
+    }
+
+    [Fact]
+    public void Script_ASkippedSiblingDescribeAfterTheTest_DoesNotHideItsFinding()
+    {
+        var finding = Single("src/export.test.ts", "describe('a', () => {", "  it('a', () => {", "    expect(path.sep).toBe('/');", "  });", "});",
+            "describe.skipIf(process.platform !== 'win32')('b', () => {", "  it('b', () => {", "    expect(true).toBe(true);", "  });", "});");
+        Assert.Equal(3, finding.Line);
+    }
+
+    [Fact]
+    public void Script_ASkippedNestedDescribeAfterTheTest_DoesNotHideItsFinding()
+    {
+        var finding = Single("src/export.test.ts", "describe('outer', () => {", "  it('a', () => {", "    expect(path.sep).toBe('/');", "  });",
+            "  describe.skipIf(process.platform !== 'win32')('on Windows', () => {", "    it('b', () => {", "      expect(true).toBe(true);", "    });", "  });", "});");
+        Assert.Equal(3, finding.Line);
+    }
+
     // Timeouts
 
     [Fact]

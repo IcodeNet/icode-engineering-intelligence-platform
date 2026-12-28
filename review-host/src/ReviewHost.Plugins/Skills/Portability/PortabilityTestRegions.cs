@@ -1,6 +1,7 @@
 // Finds the tests of one test file for the portability check, and which of them a platform guard or skip covers: a guard in the test itself, or
 // on the class, the module or the describe block that holds it.
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -39,7 +40,9 @@ internal sealed record PortabilityFileLine(int Number, string Raw, PortabilityLi
 /// Where each test of a file starts (its first attribute or decorator line) and which lines hold a guard. A test runs from its start to the line
 /// before the next test's start; lines before the first test form one more region. A guard on a scope covers every line of that scope: the
 /// attributes or decorators of a class in C#, Java and Python, a <c>pytestmark</c> in Python (the module, or the class it sits in), and a guarded
-/// <c>describe</c> line in JavaScript and TypeScript, such as <c>describe.skipIf(process.platform !== 'win32')</c>.
+/// <c>describe</c> line in JavaScript and TypeScript, such as <c>describe.skipIf(process.platform !== 'win32')</c>. Those scope guard lines count
+/// only for their scope, never as a guard of the test whose region they fall in, so a guarded class or describe block after a test does not
+/// hide that test's finding.
 /// </summary>
 internal sealed class PortabilityTestRegions
 {
@@ -51,6 +54,7 @@ internal sealed class PortabilityTestRegions
     private readonly List<int> _starts;
     private readonly List<int> _guards;
     private readonly List<(int From, int To)> _scopes;
+    private readonly HashSet<int> _scopeGuardLines = [];
     private readonly int _last;
 
     public PortabilityTestRegions(List<PortabilityFileLine> file, PortabilityLanguage language, PortabilityScan scan)
@@ -62,11 +66,11 @@ internal sealed class PortabilityTestRegions
         var start = PortabilityPatterns.TestStartOf(language);
         _starts = Enumerable.Range(0, file.Count).Where(k => !file[k].IsComment && scan.IsMatch(start, file[k].Read.Code))
             .Select(k => file[AttributesAbove(k)].Number).ToList();
-        _guards = file.Where(IsGuard).Select(l => l.Number).ToList();
         _scopes = GuardedScopes();
+        _guards = file.Where(l => IsGuard(l) && !_scopeGuardLines.Contains(l.Number)).Select(l => l.Number).ToList();
     }
 
-    /// <summary>True when the test that holds line <paramref name="number"/> has a guard line, or a guarded scope holds the line.</summary>
+    /// <summary>True when the test that holds line <paramref name="number"/> has a guard line of its own, or a guarded scope holds the line.</summary>
     public bool IsGuarded(int number)
     {
         if (_scopes.Any(s => s.From <= number && number <= s.To))
@@ -88,7 +92,7 @@ internal sealed class PortabilityTestRegions
         return first;
     }
 
-    // The scopes whose guard covers the tests inside them.
+    // The scopes whose guard covers the tests inside them. Their guard lines go into _scopeGuardLines.
     private List<(int From, int To)> GuardedScopes()
     {
         var opener = PortabilityPatterns.ScopeOf(_language);
@@ -99,8 +103,8 @@ internal sealed class PortabilityTestRegions
                 continue;
             if (_scan.IsMatch(opener, _file[k].Read.Code))
                 AddOpenerScope(k, scopes);
-            else if (_language == PortabilityLanguage.Python && _scan.IsMatch(PortabilityPatterns.PytestMark, _file[k].Read.Code) && StatementIsGuarded(k))
-                scopes.Add(Enclosing(k));
+            else if (_language == PortabilityLanguage.Python && _scan.IsMatch(PortabilityPatterns.PytestMark, _file[k].Read.Code))
+                AddPytestMarkScope(k, scopes);
         }
         return scopes;
     }
@@ -109,8 +113,20 @@ internal sealed class PortabilityTestRegions
     private void AddOpenerScope(int k, List<(int From, int To)> scopes)
     {
         var first = AttributesAbove(k);
-        if (_file.Skip(first).Take(k - first + 1).Any(IsGuard))
-            scopes.Add((_file[first].Number, BlockEnd(k)));
+        AddScope(_file.Skip(first).Take(k - first + 1), () => (_file[first].Number, BlockEnd(k)), scopes);
+    }
+
+    // A pytestmark statement: a scope (the module, or the class it sits in) when any line of the statement holds a guard.
+    private void AddPytestMarkScope(int k, List<(int From, int To)> scopes) => AddScope(StatementLines(k), () => Enclosing(k), scopes);
+
+    // Adds the scope when any of the lines holds a guard, and keeps those guard lines apart from the per-test guards.
+    private void AddScope(IEnumerable<PortabilityFileLine> lines, Func<(int From, int To)> scope, List<(int From, int To)> scopes)
+    {
+        var guards = lines.Where(IsGuard).Select(l => l.Number).ToList();
+        if (guards.Count == 0)
+            return;
+        scopes.Add(scope());
+        _scopeGuardLines.UnionWith(guards);
     }
 
     // The last line of the block that line k opens: in Python the line before the next code line indented no deeper; in the other languages the
@@ -128,19 +144,17 @@ internal sealed class PortabilityTestRegions
         return _last;
     }
 
-    // A pytestmark statement holds a guard on its first line or on a line before its brackets close, at most 20 lines.
-    private bool StatementIsGuarded(int k)
+    // The lines of the pytestmark statement that starts at line k: its first line and the lines up to where its brackets close, at most 20 lines.
+    private IEnumerable<PortabilityFileLine> StatementLines(int k)
     {
         var depth = 0;
         foreach (var line in _file.Skip(k).Take(MaxStatementLines))
         {
-            if (IsGuard(line))
-                return true;
+            yield return line;
             depth += line.Read.Code.Count(c => c is '(' or '[' or '{') - line.Read.Code.Count(c => c is ')' or ']' or '}');
             if (depth <= 0)
-                return false;
+                yield break;
         }
-        return false;
     }
 
     // The block that holds line k: the whole file at the top level, otherwise from the nearest code line above indented less to the line before
