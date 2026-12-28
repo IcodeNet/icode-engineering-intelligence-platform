@@ -804,4 +804,31 @@ public class CustomRulesSkillTests : IDisposable
         Assert.Equal("src\\x.ts", f.File);
         Assert.Equal(1, f.Line);
     }
+
+    /// <summary>The v2 fingerprint as it was before unnamed-function positions were normalised: the message with numbers, hashes and GUIDs
+    /// replaced and whitespace collapsed, and nothing else, then the rule, the file and the occurrence index.</summary>
+    private static string V2BeforePositionNormalising(Finding f, int occurrence)
+    {
+        static string Hex(string text) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
+        var text = System.Text.RegularExpressions.Regex.Replace(FingerprintHelper.StabilizeMessage(f.Message, 400), @"\s+", " ").Trim();
+        text = text.Length > 200 ? text[..200] : text;
+        return Hex($"v2:{f.Rule}:{f.File}:{Hex(text)}:{occurrence}")[..32];
+    }
+
+    [Fact]
+    public void AMessageHoldingTheNameOfAnUnnamedFunction_KeepsItsV2Fingerprint_AndItsOrder()
+    {
+        // The policy text is copied into the message unchanged. Only the unnamed-function check normalises <anonymous>@L12:C17, so a dismissal
+        // recorded for this custom-rule finding keeps matching.
+        var policy = Rule("no-anon", "anon\\(", "      message: 'Do not call anon() here; see `<anonymous>@L12:C17` in the notes.'\n");
+        var diff = Diff("+++ b/src/a.ts", "@@ -0,0 +1,2 @@", "+anon(1);", "+anon(2);");
+
+        var findings = FingerprintHelper.PopulateFingerprintsV2(Run(policy, diff, ["src/a.ts"]).OrderByDescending(f => f.Line).ToList());
+
+        Assert.Equal(2, findings.Count);
+        Assert.Contains("`<anonymous>@L12:C17`", findings[0].Message);
+        Assert.Equal(new[] { 2, 1 }, findings.Select(f => f.Line!.Value));
+        Assert.Equal(V2BeforePositionNormalising(findings[1], 0), findings[1].FingerprintV2);
+        Assert.Equal(V2BeforePositionNormalising(findings[0], 1), findings[0].FingerprintV2);
+    }
 }

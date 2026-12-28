@@ -201,11 +201,16 @@ internal sealed class ComplexityVisitor
         return AssignedName(funcNode) ?? $"<anonymous>@L{funcNode.StartPosition.Row + 1}:C{funcNode.StartPosition.Column + 1}";
     }
 
-    /// <summary>The text of the variable, property or key that a function with no name of its own is assigned to, or null when it is not assigned.</summary>
+    /// <summary>
+    /// The text of the variable, property or key that a function with no name of its own is assigned to, or null when it is not assigned.
+    /// A C# property with an initialiser (<c>public Func&lt;int, bool&gt; IsLarge { get; } = x =&gt; x &gt; 10;</c>) holds the function directly in its
+    /// <c>property_declaration</c>, so it names the function too; the body of an expression-bodied property (<c>=&gt; ...</c>) sits in an
+    /// <c>arrow_expression_clause</c> and does not.
+    /// </summary>
     private static string? AssignedName(Node funcNode)
     {
         var parent = funcNode.Parent;
-        if (parent?.Type is not ("variable_declarator" or "assignment_expression" or "assignment" or "pair" or "public_field_definition" or "field_definition"))
+        if (parent?.Type is not ("variable_declarator" or "assignment_expression" or "assignment" or "pair" or "public_field_definition" or "field_definition" or "property_declaration"))
             return null;
         var holder = TryGetField(parent, "name") ?? TryGetField(parent, "key") ?? TryGetField(parent, "left") ?? TryGetField(parent, "property");
         return string.IsNullOrEmpty(holder?.Text) ? null : holder.Text;

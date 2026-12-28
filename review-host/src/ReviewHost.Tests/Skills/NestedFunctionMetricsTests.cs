@@ -51,6 +51,25 @@ public class NestedFunctionMetricsTests : IDisposable
     }
 
     [Fact]
+    public void CSharp_ALambdaInAPropertyInitialiser_IsNamedByTheProperty()
+    {
+        // An auto-property with an initialiser (a value given after the accessors, "{ get; } = ...") names its lambda, like a variable or a field.
+        // An expression-bodied property ("=> ...") returns a new lambda on each read, so that lambda is not the property's value and keeps its position name.
+        var results = Parse("src/Rules.cs", "c_sharp", """
+            public class Rules {
+                public Func<int, bool> IsLarge { get; } = x => x > 10;
+                private Func<int, int> clamp = x => x > 100 ? 100 : x;
+                public Func<int, bool> IsSmall => x => x < 0;
+            }
+            """);
+
+        Assert.Equal(new[] { "IsLarge", "clamp", "<anonymous>@L4:C39" }, results.Select(f => f.FunctionName));
+        var isLarge = Named(results, "IsLarge");
+        Assert.Equal((1, 0, 0, 2, 2), (isLarge.CyclomaticComplexity, isLarge.CognitiveComplexity, isLarge.MaxNestingDepth, isLarge.StartLine, isLarge.EndLine));
+        Assert.Equal(2, Named(results, "clamp").CyclomaticComplexity);
+    }
+
+    [Fact]
     public void Java_LambdasGetTheirOwnMetrics_AndAreNotCountedInTheMethod()
     {
         var results = Parse("src/Orders.java", "java", """
@@ -248,7 +267,7 @@ public class NestedFunctionMetricsTests : IDisposable
 
         Assert.Equal(2, findings.Count);
         Assert.NotEqual(findings[0].Message, findings[1].Message);
-        Assert.Equal(FingerprintHelper.NormaliseText(findings[0].Message), FingerprintHelper.NormaliseText(findings[1].Message));
+        Assert.Equal(FingerprintHelper.NormaliseText(findings[0]), FingerprintHelper.NormaliseText(findings[1]));
         Assert.NotEqual(findings[0].FingerprintV2, findings[1].FingerprintV2);
     }
 
@@ -301,16 +320,19 @@ public class NestedFunctionMetricsTests : IDisposable
     [Fact]
     public void ANestedFunctionOverItsLimit_IsReportedOnItsOwn_WhileTheEnclosingFunctionStaysWithinItsLimits()
     {
-        var conditions = string.Join(" && ", Enumerable.Range(1, 16).Select(i => $"x > {i} || x < -{i}"));
-        var results = Parse("src/filter.ts", "typescript", $$"""
+        var code = $$"""
             export function filter(xs: number[]): number[] {
-              return xs.filter((x) => {{conditions}});
+              return xs.filter((x) => {{Conditions("x")}});
             }
-            """);
+            """;
+        var results = Parse("src/filter.ts", "typescript", code);
 
         var outer = Named(results, "filter");
         Assert.Equal(1, outer.CyclomaticComplexity);
         var callback = Named(results, "<anonymous>@L2:C20");
         Assert.True(callback.CyclomaticComplexity > 15, $"cyclomatic {callback.CyclomaticComplexity}");
+        var finding = Assert.Single(OverLimitFindings("src/filter.ts", "typescript", code));
+        Assert.Contains("`<anonymous>@L2:C20`", finding.Message);
+        Assert.DoesNotContain("`filter`", finding.Message);
     }
 }
