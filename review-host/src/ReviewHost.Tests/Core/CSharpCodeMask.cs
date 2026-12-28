@@ -3,7 +3,7 @@ namespace ReviewHost.Tests.Core;
 /// <summary>
 /// Marks which characters of C# source text are code and which are inside a comment or a literal, so that a source scan can leave out text that only
 /// looks like code. It reads <c>//</c> and <c>/* */</c> comments, string literals (also with <c>$</c> or <c>@</c> in front, verbatim strings with
-/// <c>""</c> for a quote, and raw strings of three or more quotes) and character literals such as <c>'"'</c>. It is a small lexer for the scan, not a
+/// <c>""</c> for a quote, and raw strings of three or more quotes with no <c>@</c> in front) and character literals such as <c>'"'</c>. It is a small lexer for the scan, not a
 /// C# parser: it does not read code inside an interpolation hole (<c>{...}</c>) as code.
 /// </summary>
 internal static class CSharpCodeMask
@@ -44,10 +44,11 @@ internal static class CSharpCodeMask
             quote++;
         if (quote >= text.Length || text[quote] != '"')
             return i;
-        var quotes = RunOf(text, quote, '"');
-        if (quotes >= 3)
-            return Found(text.IndexOf(new string('"', quotes), quote + quotes, StringComparison.Ordinal), text.Length, quotes);
         var verbatim = text.AsSpan(i, quote - i).Contains('@');
+        var quotes = RunOf(text, quote, '"');
+        // A raw string cannot have @ in front, so @"""" is a verbatim string that holds one quote mark, not the start of a raw string.
+        if (quotes >= 3 && !verbatim)
+            return Found(text.IndexOf(new string('"', quotes), quote + quotes, StringComparison.Ordinal), text.Length, quotes);
         return verbatim ? EndOfVerbatim(text, quote + 1) : EndOfQuoted(text, quote + 1, '"');
     }
 

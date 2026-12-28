@@ -399,6 +399,9 @@ public class SwitchComplexityTests : IDisposable
     [InlineData("case Point(x=0):", 3)]
     [InlineData("case \"a\":", 3)]
     [InlineData("case None:", 3)]
+    // True and False are literals, not names to capture: each compares with one value, so each can fail.
+    [InlineData("case True:", 3)]
+    [InlineData("case False:", 3)]
     [InlineData("case (y,):", 3)]
     public void Python_AlwaysMatchingCase_AddsNothing(string lastCase, int expectedCyclomatic)
     {

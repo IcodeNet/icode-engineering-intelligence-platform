@@ -39,7 +39,8 @@ public class FindingTaxonomyTests : IDisposable
     //   anything else is unresolved and fails the scan;
     // - the rule argument of PrHygieneSkill.Make, the helper that takes the rule as a parameter, which must be a string literal or a string constant. The call
     //   may name the type with its namespace (ReviewHost.Skills.PrHygieneSkill.Make), and it may leave the type out in PrHygieneSkill.cs and in a file
-    //   with "using static ...PrHygieneSkill;", unless that file declares a Make method of its own, which its bare calls then name. Spaces around the full
+    //   with "using static ...PrHygieneSkill;", unless that file declares a Make method of its own, which its bare calls then name. A declaration is a
+    //   type name before Make (MakeDeclaration); a keyword before it, such as return, or a query keyword, such as select or where, is not a type name. Spaces around the full
     //   stop and before the bracket are allowed. A call inside a comment or a string is not code and is left out. Each file's calls are also counted
     //   (MakeCallCandidate); when the regex read fewer of them, for example because the first argument holds brackets, the scan fails and names the file;
     // - a constant whose name holds Rule;
@@ -49,7 +50,7 @@ public class FindingTaxonomyTests : IDisposable
     private static readonly Regex RuleAssignment = new(@"\bRule\s*=(?!=)\s*(?<rhs>[^,;\r\n}]+?)\s*(?=[,;\r\n}])", RegexOptions.CultureInvariant);
     private static readonly Regex RuleHelperCall = new(@"(?<!\w)(?<!\.\s*)(?<!\bFinding\s+)(?<qualifier>(?:\w+\s*\.\s*)*PrHygieneSkill\s*\.\s*)?Make\s*\(\s*[^,()]+,\s*(?<arg>[^,]+?)\s*,", RegexOptions.CultureInvariant);
     private static readonly Regex MakeCallCandidate = new(@"(?<!\w)(?<!\.\s*)(?<!\bFinding\s+)(?<qualifier>(?:\w+\s*\.\s*)*PrHygieneSkill\s*\.\s*)?Make\s*\(", RegexOptions.CultureInvariant);
-    private static readonly Regex MakeDeclaration = new(@"\b(?!(?:return|await|new|throw|else|yield|in|is|as|case|when|and|or|not)\b)\w+(?:<[^<>()]*>)?\??(?:\[\])?\s+Make\s*\(", RegexOptions.CultureInvariant);
+    private static readonly Regex MakeDeclaration = new(@"\b(?!(?:return|await|new|throw|else|yield|in|is|as|case|when|and|or|not|from|where|select|group|orderby|let|on|equals|into|join|by|ascending|descending)\b)\w+(?:<[^<>()]*>)?\??(?:\[\])?\s+Make\s*\(", RegexOptions.CultureInvariant);
     private static readonly Regex UsingStaticPrHygieneSkill = new(@"\busing\s+static\s+(?:\w+\.)*PrHygieneSkill\s*;", RegexOptions.CultureInvariant);
     private static readonly Regex RuleConstant = new(@"const\s+string\s+\w*Rule\w*\s*=\s*""(?<id>[^""]+)""", RegexOptions.CultureInvariant);
     private static readonly Regex StringConstant = new(@"const\s+string\s+(?<name>\w+)\s*=\s*(?<rhs>[^;]+?)\s*;", RegexOptions.CultureInvariant);
@@ -351,6 +352,17 @@ public class FindingTaxonomyTests : IDisposable
         Assert.Empty(result.UnreadCalls);
     }
 
+    [Fact]
+    public void AVerbatimStringOfOneQuoteMark_IsNotTakenForARawString()
+    {
+        // @"""" is a verbatim string that holds one quote mark. A raw string cannot have @ in front, so the call after it is still code.
+        var result = ScanOne("ReviewHost.Plugins/Skills/NewCheck.cs", "var t = @\"\"\"\"; findings.Add(PrHygieneSkill.Make(id, \"PrHygiene-Bogus\", s, m, a, b));");
+
+        Assert.Equal(["PrHygiene-Bogus"], result.Ids.ToArray());
+        Assert.False(FindingTaxonomy.Table.ContainsKey("PrHygiene-Bogus"));
+        Assert.Empty(result.UnreadCalls);
+    }
+
     [Theory]
     // The count and the reading take the same spaces around the full stop and before the bracket.
     [InlineData("PrHygieneSkill . Make (id, \"NewRule\", s, m, a, b)")]
@@ -390,6 +402,23 @@ public class FindingTaxonomyTests : IDisposable
 
         Assert.Equal(["NewRule"], result.Ids.ToArray());
         Assert.Empty(result.Unresolved);
+        Assert.Empty(result.UnreadCalls);
+    }
+
+    [Theory]
+    // A query keyword in front of Make (select, where, orderby, group, by, on, equals) is not a return type, so the call is not taken for a declaration.
+    [InlineData("var r = from x in xs select Make(id, \"PrHygiene-Bogus\", s, m, a, b);")]
+    [InlineData("var r = from x in xs where Make(id, \"PrHygiene-Bogus\", s, m, a, b) != null select x;")]
+    [InlineData("var r = from x in xs orderby Make(id, \"PrHygiene-Bogus\", s, m, a, b).Rule select x;")]
+    [InlineData("var r = from x in xs group Make(id, \"PrHygiene-Bogus\", s, m, a, b) by x;")]
+    [InlineData("var r = from x in xs group x by Make(id, \"PrHygiene-Bogus\", s, m, a, b);")]
+    [InlineData("var r = from x in xs join y in ys on Make(id, \"PrHygiene-Bogus\", s, m, a, b) equals y select x;")]
+    [InlineData("var r = from x in xs join y in ys on y equals Make(id, \"PrHygiene-Bogus\", s, m, a, b) select x;")]
+    public void InAUsingStaticFile_ABareCallAfterAQueryKeyword_IsRead(string query)
+    {
+        var result = ScanOne("ReviewHost.Plugins/Skills/NewCheck.cs", $"using static ReviewHost.Skills.PrHygieneSkill;\nclass NewCheck {{ void Run() {{ {query} }} }}");
+
+        Assert.Equal(["PrHygiene-Bogus"], result.Ids.ToArray());
         Assert.Empty(result.UnreadCalls);
     }
 
