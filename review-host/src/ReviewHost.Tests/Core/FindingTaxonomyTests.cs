@@ -42,7 +42,9 @@ public class FindingTaxonomyTests : IDisposable
     //   with "using static ...PrHygieneSkill;", unless that file declares a Make method of its own, which its bare calls then name. A declaration is a
     //   type name before Make (MakeDeclaration); a keyword before it, such as return, or a query keyword, such as select or where, is not a type name. Spaces around the full
     //   stop and before the bracket are allowed. A call inside a comment or a string is not code and is left out. Each file's calls are also counted
-    //   (MakeCallCandidate); when the regex read fewer of them, for example because the first argument holds brackets, the scan fails and names the file;
+    //   (MakeCallCandidate); when the regex read fewer of them, for example because the first argument holds brackets, the scan fails and names the file.
+    //   Two forms are neither counted nor read: a call through a type alias (using PH = ...PrHygieneSkill; then PH.Make(...)) and a call with type
+    //   arguments (Make<T>(...)). No source file uses either; write the call as PrHygieneSkill.Make(...) so the scan sees it;
     // - a constant whose name holds Rule;
     // - a literal finding id of a rule that is looked up by finding id (PrRisk-..., DependencyReview-...); an interpolated one ($"PrRisk-{...}") fails the scan.
     // A string constant is a bare name of the same file or TypeName.Const, where TypeName is the type that declares it. A member of an instance, such as
