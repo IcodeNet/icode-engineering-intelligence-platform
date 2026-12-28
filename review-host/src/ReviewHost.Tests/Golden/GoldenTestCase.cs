@@ -27,6 +27,9 @@ public sealed class GoldenCaseInput
     public string? PrTitle { get; set; }
     public string? PrBody { get; set; }
 
+    /// <summary>Optional head branch name (<c>GITHUB_HEAD_REF</c> in a run), which the change type and the related issues read.</summary>
+    public string? Branch { get; set; }
+
     /// <summary>
     /// Optional recorded issues that the pull request closes, as the host would have read them from the GitHub REST API: each has the reference as the
     /// messages show it (<c>#12</c>) and the issue body as recorded. The engine keeps only what the host keeps, the text under the body's <c>### Affected areas</c>
