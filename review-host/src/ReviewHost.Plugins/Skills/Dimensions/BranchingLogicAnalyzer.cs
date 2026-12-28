@@ -18,7 +18,7 @@ public sealed class BranchingLogicAnalyzer : IDimensionAnalyzer
         {
             var total = AstMetricsCache.TotalBranching;
             var rawScore = NormalizeToUnit(total, threshold);
-            // The PR total scores the dimension and appears in the summary. A function over its limit gets one finding for all its metrics, which PrRiskSkill builds, so this dimension has none.
+            // The PR total of the source files (tests left out) scores the dimension and appears in the summary. A function over its limit gets one finding for all its metrics, which PrRiskSkill builds, so this dimension has none.
             var limit = config.WarnIfFunctionBranchingOver;
             var offenders = AstFindingBuilder.Offenders(AstMetricsCache.Metrics, f => f.BranchingCount, limit);
             return new DimensionResult
@@ -26,7 +26,7 @@ public sealed class BranchingLogicAnalyzer : IDimensionAnalyzer
                 Dimension = Name, RawScore = rawScore, Weight = config.Weights.BranchingLogic,
                 Level = DeriveLevel(rawScore),
                 Summary = AstFindingBuilder.BuildSummary(
-                    $"{total} branch(es) in total (AST, scored against {threshold}).", offenders, f => f.BranchingCount, limit)
+                    $"{total} branch(es) in source files (AST, {AstMetricsCache.TestsLeftOutNote}, scored against {threshold}).", offenders, f => f.BranchingCount, limit)
             };
         }
 

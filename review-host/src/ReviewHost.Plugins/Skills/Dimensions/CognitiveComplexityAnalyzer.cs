@@ -32,7 +32,7 @@ public sealed class CognitiveComplexityAnalyzer : IDimensionAnalyzer
         {
             var total = AstMetricsCache.TotalCognitiveComplexity;
             var rawScore = NormalizeToUnit(total, thresholdForLevel);
-            // The PR total scores the dimension and appears in the summary. A function over its limit gets one finding for all its metrics, which PrRiskSkill builds, so this dimension has none.
+            // The PR total of the source files (tests left out) scores the dimension and appears in the summary. A function over its limit gets one finding for all its metrics, which PrRiskSkill builds, so this dimension has none.
             var limit = config.WarnIfFunctionCognitiveOver;
             var offenders = AstFindingBuilder.Offenders(AstMetricsCache.Metrics, f => f.CognitiveComplexity, limit);
             return new DimensionResult
@@ -40,7 +40,7 @@ public sealed class CognitiveComplexityAnalyzer : IDimensionAnalyzer
                 Dimension = Name, RawScore = rawScore, Weight = 1.5,
                 Level = DeriveLevel(rawScore),
                 Summary = AstFindingBuilder.BuildSummary(
-                    $"Cognitive complexity: PR total {total} (AST, scored against {thresholdForLevel}).", offenders, f => f.CognitiveComplexity, limit)
+                    $"Cognitive complexity: PR total {total} in source files (AST, {AstMetricsCache.TestsLeftOutNote}, scored against {thresholdForLevel}).", offenders, f => f.CognitiveComplexity, limit)
             };
         }
 
