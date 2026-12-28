@@ -74,7 +74,10 @@ internal static class PortabilityPatterns
 
     private static readonly PortabilityPattern[] Python =
     [
-        new("os.sep", R(@"\bos\s*\.\s*(?:path\s*\.\s*)?sep\b"), false,
+        new("os.path.sep", R(@"\bos\s*\.\s*path\s*\.\s*sep\b"), false,
+            "os.path.sep is / on Linux and macOS and \\ on Windows, so text built with it differs between them.",
+            "Compare pathlib.Path objects, or paths after os.path.normpath on both sides, rather than text with a fixed separator."),
+        new("os.sep", R(@"\bos\s*\.\s*sep\b"), false,
             "os.sep is / on Linux and macOS and \\ on Windows, so text built with it differs between them.",
             "Compare pathlib.Path objects, or paths after os.path.normpath on both sides, rather than text with a fixed separator."),
         new("os.path.splitdrive", R(@"\bos\s*\.\s*path\s*\.\s*splitdrive\s*\("), false,
@@ -84,7 +87,10 @@ internal static class PortabilityPatterns
 
     private static readonly PortabilityPattern[] Java =
     [
-        new("File.separator", R(@"\bFile\s*\.\s*separator(?:Char)?\b"), false,
+        new("File.separatorChar", R(@"\bFile\s*\.\s*separatorChar\b"), false,
+            "File.separatorChar is / on Linux and macOS and \\ on Windows, so text built with it differs between them.",
+            "Compare Path objects from Path.of or Paths.get rather than text with a fixed separator."),
+        new("File.separator", R(@"\bFile\s*\.\s*separator\b"), false,
             "File.separator is / on Linux and macOS and \\ on Windows, so text built with it differs between them.",
             "Compare Path objects from Path.of or Paths.get rather than text with a fixed separator."),
         new("File.listRoots", R(@"\bFile\s*\.\s*listRoots\s*\("), false,
@@ -129,6 +135,15 @@ internal static class PortabilityPatterns
     private static readonly Regex JavaTestStart = R(@"^\s*@(?:Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate)\b");
     private static readonly Regex ScriptTestStart = R(@"^\s*(?:it|test)(?:\s*\.\s*\w+)?\s*\(");
 
+    // The lines that open a scope whose guard covers every test inside it: a class (C#, Java, Python) or a describe block (JavaScript, TypeScript).
+    private static readonly Regex CSharpScope = R(@"^\s*(?:(?:public|internal|private|protected|static|sealed|abstract|partial|file|unsafe|record)\s+){0,6}(?:class|record|struct)\s+\w");
+    private static readonly Regex JavaScope = R(@"^\s*(?:(?:public|protected|private|static|final|abstract|strictfp)\s+){0,6}class\s+\w");
+    private static readonly Regex PythonScope = R(@"^\s*class\s+\w");
+    private static readonly Regex ScriptScope = R(@"^\s*(?:x?describe|suite)\b");
+
+    /// <summary>A Python <c>pytestmark</c> assignment, whose marks apply to every test of its module (or of its class, inside a class).</summary>
+    internal static readonly Regex PytestMark = R(@"^\s*pytestmark\s*(?::[^=]{0,100})?=");
+
     /// <summary>An attribute or decorator line, which belongs to the test below it.</summary>
     private static readonly Regex AttributeLine = R(@"^\s*(?:\[|@)");
 
@@ -168,21 +183,24 @@ internal static class PortabilityPatterns
         _ => ScriptTestStart,
     };
 
-    /// <summary>True when <paramref name="regex"/> matches; false when it does not or runs past its time limit.</summary>
-    internal static bool SafeIsMatch(Regex regex, string text)
+    /// <summary>The line that opens a class (C#, Java, Python) or a describe block (JavaScript, TypeScript) in <paramref name="language"/>.</summary>
+    internal static Regex ScopeOf(PortabilityLanguage language) => language switch
     {
-        try
-        {
-            return regex.IsMatch(text);
-        }
-        catch (RegexMatchTimeoutException)
-        {
-            return false;
-        }
-    }
+        PortabilityLanguage.CSharp => CSharpScope,
+        PortabilityLanguage.Python => PythonScope,
+        PortabilityLanguage.Java => JavaScope,
+        _ => ScriptScope,
+    };
+
+    /// <summary>
+    /// The part of a read line that the guard pattern is matched in: the code with strings blanked, so a guard word inside a string such as
+    /// <c>log("do not skip")</c> is not a guard. Java keeps its strings, because one of its guards, <c>System.getProperty("os.name")</c>, is known
+    /// by its string argument.
+    /// </summary>
+    internal static string GuardText(PortabilityLine read, PortabilityLanguage language) => language == PortabilityLanguage.Java ? read.Text : read.Code;
 
     /// <summary>True for an attribute or decorator line (<c>[Platform("Win")]</c>, <c>@pytest.mark.skipif(...)</c>).</summary>
-    internal static bool IsAttributeLine(string text) => SafeIsMatch(AttributeLine, text);
+    internal static bool IsAttributeLine(string text, PortabilityScan scan) => scan.IsMatch(AttributeLine, text);
 
     /// <summary>The comment marker that ends code on a line of <paramref name="language"/>.</summary>
     internal static string CommentMarker(PortabilityLanguage language) => language == PortabilityLanguage.Python ? "#" : "//";

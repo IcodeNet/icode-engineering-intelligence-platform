@@ -14,7 +14,8 @@ namespace ReviewHost.Skills;
 /// Gives one Minor finding per added line of a test file (C#, Python, Java, JavaScript or TypeScript) that uses something whose result differs between
 /// the platforms the policy names, when the test has no platform guard: a path root or the path separator from the platform's API, a drive letter or
 /// a <c>/tmp</c> path written in a string, or a file name that differs only in letter case from one earlier in the file. A guard is a platform check
-/// (such as <c>OperatingSystem.IsWindows()</c>) or a skip anywhere in the same test. Only added lines are read for findings; the file at the head commit
+/// (such as <c>OperatingSystem.IsWindows()</c>) or a skip anywhere in the same test, or on the class, module or describe block that holds it
+/// (<see cref="PortabilityTestRegions"/>). Only added lines are read for findings; the file at the head commit
 /// is read for the guards when it agrees with the diff. Source files are not read. Off by default: <c>portability.platforms</c> turns it on.
 /// </summary>
 public sealed class PortabilitySkill : IReviewSkill
@@ -49,8 +50,10 @@ public sealed class PortabilitySkill : IReviewSkill
             return [];
         var added = UnifiedDiffLines.ParseAddedLines(context.UnifiedDiff, StringComparer.Ordinal);
         var files = added.Order.Where(f => IsRead(f, config)).ToList();
-        var hits = files.SelectMany(f => FileHits(context.RepoRoot, f, added.ByFile[f], config)).ToList();
+        var scan = new PortabilityScan();
+        var hits = files.SelectMany(f => FileHits(context.RepoRoot, f, added.ByFile[f], config, scan)).ToList();
         RecordUnparsed(added.UnparsedFiles.Count(f => IsRead(f, config)), context.Limits);
+        RecordTimeouts(scan.Timeouts, context.Limits);
         return ToFindings(hits, config, context.Limits);
     }
 
@@ -61,19 +64,21 @@ public sealed class PortabilitySkill : IReviewSkill
         && (config.Exclude.Count == 0 || !PathExclusion.IsExcluded(config.Exclude, file));
 
     /// <summary>The reported lines of one test file, in line order.</summary>
-    internal static List<Hit> FileHits(string repoRoot, string file, IReadOnlyList<ScanLine> lines, PortabilityConfig config)
+    internal static List<Hit> FileHits(string repoRoot, string file, IReadOnlyList<ScanLine> lines, PortabilityConfig config, PortabilityScan scan)
     {
         var language = PortabilityPatterns.LanguageOf(file);
-        var tests = new TestRegions(ContextOf(repoRoot, file, lines), language);
+        var context = PortabilityFileLine.ReadAll(ContextOf(repoRoot, file, lines), language);
+        var reads = context.ToDictionary(l => l.Number, l => l.Read);
+        var tests = new PortabilityTestRegions(context, language, scan);
         var names = new Dictionary<string, (string Name, int Line)>(StringComparer.OrdinalIgnoreCase);
         var hits = new List<Hit>();
         foreach (var line in lines.OrderBy(l => l.Number))
         {
             if (PortabilityPatterns.IsCommentLine(line.Text, language))
                 continue;
-            var read = PortabilityLine.Read(line.Text, language);
-            var caseHit = LetterCaseHit(file, line.Number, read, names);
-            var hit = (config.ChecksPathShape ? PathHit(file, line.Number, read, language) : null) ?? (config.ChecksLetterCase ? caseHit : null);
+            var read = reads.TryGetValue(line.Number, out var known) ? known : PortabilityLine.Read(line.Text, language);
+            var caseHit = LetterCaseHit(file, line.Number, read, names, scan);
+            var hit = (config.ChecksPathShape ? PathHit(file, line.Number, read, language, scan) : null) ?? (config.ChecksLetterCase ? caseHit : null);
             if (hit != null && !tests.IsGuarded(line.Number))
                 hits.Add(hit);
         }
@@ -81,18 +86,18 @@ public sealed class PortabilitySkill : IReviewSkill
     }
 
     // The first API pattern found in the code of the line, else a drive letter or /tmp path in its strings.
-    private static Hit? PathHit(string file, int number, PortabilityLine read, PortabilityLanguage language)
+    private static Hit? PathHit(string file, int number, PortabilityLine read, PortabilityLanguage language, PortabilityScan scan)
     {
-        var api = PortabilityPatterns.ApiPatterns(language).FirstOrDefault(p => PortabilityPatterns.SafeIsMatch(p.Regex, read.Code));
-        var pattern = api ?? new[] { PortabilityPatterns.DriveLetter, PortabilityPatterns.TmpPath }.FirstOrDefault(p => PortabilityPatterns.SafeIsMatch(p.Regex, read.Text));
+        var api = PortabilityPatterns.ApiPatterns(language).FirstOrDefault(p => scan.IsMatch(p.Regex, read.Code));
+        var pattern = api ?? new[] { PortabilityPatterns.DriveLetter, PortabilityPatterns.TmpPath }.FirstOrDefault(p => scan.IsMatch(p.Regex, read.Text));
         return pattern == null ? null : HitOf(file, number, pattern.Name, pattern.Risk, pattern.Fix);
     }
 
     // A string literal that looks like a file name and differs only in letter case from one seen earlier in the file. Every such literal is remembered.
-    private static Hit? LetterCaseHit(string file, int number, PortabilityLine read, Dictionary<string, (string Name, int Line)> names)
+    private static Hit? LetterCaseHit(string file, int number, PortabilityLine read, Dictionary<string, (string Name, int Line)> names, PortabilityScan scan)
     {
         Hit? hit = null;
-        foreach (var literal in read.Literals.Where(l => PortabilityPatterns.SafeIsMatch(PortabilityPatterns.FileNameLiteral, l)))
+        foreach (var literal in read.Literals.Where(l => scan.IsMatch(PortabilityPatterns.FileNameLiteral, l)))
         {
             if (!names.TryGetValue(literal, out var seen))
                 names[literal] = (literal, number);
@@ -117,42 +122,16 @@ public sealed class PortabilitySkill : IReviewSkill
         return agrees ? lines.Select((text, i) => (text, i)).ToDictionary(x => x.i + 1, x => x.text) : fallback;
     }
 
-    /// <summary>
-    /// Where each test of a file starts (its first attribute or decorator line) and which lines hold a guard. A test runs from its start to the line
-    /// before the next test's start; lines before the first test form one more region.
-    /// </summary>
-    internal sealed class TestRegions
+    /// <summary>One Analysis limits entry for the matches that ran past their time limit; the detail never names a line's text.</summary>
+    internal static void RecordTimeouts(int timeouts, AnalysisLimits limits)
     {
-        private readonly List<int> _starts;
-        private readonly List<int> _guards;
-        private readonly int _last;
-
-        public TestRegions(IReadOnlyDictionary<int, string> lines, PortabilityLanguage language)
-        {
-            var code = lines.Where(kv => !PortabilityPatterns.IsCommentLine(kv.Value, language)).OrderBy(kv => kv.Key).ToList();
-            var start = PortabilityPatterns.TestStartOf(language);
-            var guard = PortabilityPatterns.GuardOf(language);
-            _starts = code.Where(kv => PortabilityPatterns.SafeIsMatch(start, kv.Value)).Select(kv => WithAttributes(lines, kv.Key)).ToList();
-            _guards = code.Where(kv => PortabilityPatterns.SafeIsMatch(guard, PortabilityLine.Read(kv.Value, language).Text)).Select(kv => kv.Key).ToList();
-            _last = lines.Count == 0 ? 0 : lines.Keys.Max();
-        }
-
-        // The first line of the attribute or decorator block right above a test's first line, or the line itself.
-        private static int WithAttributes(IReadOnlyDictionary<int, string> lines, int number)
-        {
-            var first = number;
-            while (lines.TryGetValue(first - 1, out var above) && PortabilityPatterns.IsAttributeLine(above))
-                first--;
-            return first;
-        }
-
-        /// <summary>True when the test that holds line <paramref name="number"/> has a guard line.</summary>
-        public bool IsGuarded(int number)
-        {
-            var from = _starts.Where(s => s <= number).DefaultIfEmpty(1).Max();
-            var to = _starts.Where(s => s > number).Select(s => s - 1).DefaultIfEmpty(_last).Min();
-            return _guards.Any(g => g >= from && g <= to);
-        }
+        if (timeouts == 0)
+            return;
+        limits.Record(
+            RuleName,
+            AnalysisLimitKinds.Timeout,
+            $"A portability pattern ran past its time limit {timeouts} time(s) and was skipped there, so a test line that depends on one operating system may be missed, or a platform guard not seen.",
+            timeouts);
     }
 
     private static void RecordUnparsed(int files, AnalysisLimits limits)

@@ -186,8 +186,8 @@ public class PortabilityTests : IDisposable
     // Python, Java, TypeScript
 
     [Theory]
-    [InlineData("    expected = 'a' + os.sep + 'b'", "os.sep")]
-    [InlineData("    expected = 'a' + os.path.sep + 'b'", "os.sep")]
+    [InlineData("    expected = 'a' + os.sep + 'b'", "uses os.sep.")]
+    [InlineData("    expected = 'a' + os.path.sep + 'b'", "uses os.path.sep.")]
     [InlineData("    drive, rest = os.path.splitdrive(path)", "os.path.splitdrive")]
     [InlineData("    path = 'C:\\\\data'", "a drive letter in a string")]
     [InlineData("    path = r'C:\\data'", "a drive letter in a string")]
@@ -203,8 +203,8 @@ public class PortabilityTests : IDisposable
     public void Python_CommentsStringsAndPortableCode_AreNotReported(string body) => None("tests/test_export.py", "def test_export():", body);
 
     [Theory]
-    [InlineData("        String expected = \"a\" + File.separator + \"b\";", "File.separator")]
-    [InlineData("        char c = File.separatorChar;", "File.separator")]
+    [InlineData("        String expected = \"a\" + File.separator + \"b\";", "uses File.separator.")]
+    [InlineData("        char c = File.separatorChar;", "uses File.separatorChar.")]
     [InlineData("        File[] roots = File.listRoots();", "File.listRoots")]
     [InlineData("        Path p = Path.of(\"/tmp/orders.csv\");", "a /tmp path in a string")]
     public void Java_Patterns_AreReported(string body, string what) =>
@@ -364,6 +364,111 @@ public class PortabilityTests : IDisposable
     [Fact]
     public void TheLineReader_ReadsAHashInAPythonString_AsText() =>
         Assert.Equal(new[] { "#1" }, PortabilityLine.Read("x = '#1'  # note", PortabilityLanguage.Python).Literals);
+
+    [Theory]
+    [InlineData("var x = 1; /* C:\\data */")]
+    [InlineData("var x = 1; /* see /tmp/orders.csv */ var y = 2;")]
+    [InlineData("var x = Load(/* Path.GetPathRoot(dir) */ dir);")]
+    public void CSharp_TextInATrailingBlockComment_IsNotRead(string body) => None(CsTest, CsFact(body));
+
+    [Fact]
+    public void CSharp_ABlockCommentOverSeveralLines_IsNotRead() =>
+        None(CsTest, "public class ExportTests", "{", "    [Fact]", "    public void Export()", "    {",
+            "        var x = 1; /* the root is", "        Path.GetPathRoot(dir) or \"C:\\\\data\" on Windows", "        */ var y = 2;", "    }", "}");
+
+    [Fact]
+    public void CSharp_CodeAfterABlockCommentCloses_IsRead() =>
+        Assert.Equal(8, Single(CsTest, "public class ExportTests", "{", "    [Fact]", "    public void Export()", "    {",
+            "        /* the root", "        is fixed */", "        var root = Path.GetPathRoot(dir);", "    }", "}").Line);
+
+    // Guards on the class, the module or the describe block
+
+    [Theory]
+    [InlineData("[SupportedOSPlatform(\"windows\")]")]
+    [InlineData("[Platform(\"Win\")]")]
+    public void CSharp_AGuardOnTheClass_CoversItsTests(string attribute) =>
+        None(CsTest, attribute, "public class ExportTests", "{", "    [Fact]", "    public void Export()", "    {",
+            "        Assert.Equal(\"C:\\\\\", Path.GetPathRoot(dir));", "    }", "}");
+
+    [Fact]
+    public void CSharp_AGuardOnOneClass_DoesNotCoverTheNextClass()
+    {
+        var finding = Single(CsTest, "[SupportedOSPlatform(\"windows\")]", "public class WindowsTests", "{", "    [Fact]", "    public void A()", "    {",
+            "        Assert.Equal(\"C:\\\\\", Path.GetPathRoot(dir));", "    }", "}", "public class ExportTests", "{", "    [Fact]", "    public void B()", "    {",
+            "        Assert.Equal(\"/\", Path.GetPathRoot(dir));", "    }", "}");
+        Assert.Equal(15, finding.Line);
+    }
+
+    [Fact]
+    public void CSharp_AGuardOnANestedClass_CoversOnlyThatClass()
+    {
+        var finding = Single(CsTest, "public class ExportTests", "{", "    [SupportedOSPlatform(\"windows\")]", "    public class OnWindows", "    {", "        [Fact]",
+            "        public void A() => Assert.Equal(\"C:\\\\\", Path.GetPathRoot(dir));", "    }", "    [Fact]",
+            "    public void B() => Assert.Equal(\"/\", Path.GetPathRoot(dir));", "}");
+        Assert.Equal(10, finding.Line);
+    }
+
+    [Theory]
+    [InlineData("pytestmark = pytest.mark.skipif(sys.platform != 'win32', reason='Windows paths')")]
+    [InlineData("pytestmark = [pytest.mark.skipif(sys.platform == 'win32', reason='POSIX paths')]")]
+    public void Python_AModulePytestmark_CoversEveryTest(string mark) =>
+        None("tests/test_export.py", "import os, sys, pytest", mark, "", "def test_a():", "    assert os.sep == '/'", "", "def test_b():", "    assert os.sep == '/'");
+
+    [Fact]
+    public void Python_APytestmarkOverSeveralLines_CoversEveryTest() =>
+        None("tests/test_export.py", "pytestmark = [", "    pytest.mark.slow,", "    pytest.mark.skipif(sys.platform == 'win32', reason='POSIX'),", "]", "",
+            "def test_a():", "    assert os.sep == '/'");
+
+    [Fact]
+    public void Python_APytestmarkWithoutAPlatformGuard_DoesNotCount() =>
+        Single("tests/test_export.py", "pytestmark = [", "    pytest.mark.slow,", "]", "", "def test_a():", "    assert os.sep == '/'");
+
+    [Fact]
+    public void Python_AGuardOnTheClass_CoversOnlyThatClass()
+    {
+        var findings = Run(NewFile("tests/test_export.py",
+            "@pytest.mark.skipif(sys.platform == 'win32', reason='POSIX')", "class TestPosix:", "    def test_a(self):", "        assert os.sep == '/'",
+            "class TestMarked:", "    pytestmark = pytest.mark.skipif(sys.platform == 'win32', reason='POSIX')", "    def test_b(self):", "        assert os.sep == '/'",
+            "class TestOther:", "    def test_c(self):", "        assert os.sep == '/'"));
+        Assert.Equal(11, Assert.Single(findings).Line);
+    }
+
+    [Theory]
+    [InlineData("    log('do not skip this on Windows')")]
+    [InlineData("    print(\"sys.platform is not checked here\")")]
+    public void Python_AGuardWordInAString_DoesNotCount(string line) =>
+        Single("tests/test_export.py", "def test_export():", line, "    assert os.sep == '/'");
+
+    [Fact]
+    public void Java_AGuardOnTheClass_CoversItsTests() =>
+        None("src/test/java/acme/ExportTest.java", "@EnabledOnOs(OS.LINUX)", "class ExportTest {", "    @Test", "    void export() {",
+            "        assertEquals(\"/\", File.separator);", "    }", "}");
+
+    [Fact]
+    public void Script_AGuardedDescribe_CoversItsTests_AndNotTheTestsAfterIt()
+    {
+        var findings = Run(NewFile("src/export.test.ts",
+            "describe.skipIf(process.platform !== 'win32')('on Windows', () => {", "  it('a', () => {", "    expect(path.sep).toBe('\\\\');", "  });", "});",
+            "describe('everywhere', () => {", "  it('b', () => {", "    expect(path.sep).toBe('/');", "  });", "});"));
+        Assert.Equal(8, Assert.Single(findings).Line);
+    }
+
+    // Timeouts
+
+    [Fact]
+    public void APatternPastItsTimeLimit_IsCounted_AndRecorded()
+    {
+        var scan = new PortabilityScan();
+        var slow = new System.Text.RegularExpressions.Regex("^(a+)+$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromMilliseconds(1));
+        Assert.False(scan.IsMatch(slow, new string('a', 5000) + "!"));
+        Assert.Equal(1, scan.Timeouts);
+        var limits = new AnalysisLimits();
+        PortabilitySkill.RecordTimeouts(scan.Timeouts, limits);
+        var entry = Assert.Single(limits.Snapshot());
+        Assert.Equal((PortabilitySkill.RuleName, AnalysisLimitKinds.Timeout, 1), (entry.Area, entry.Kind, entry.Count));
+        PortabilitySkill.RecordTimeouts(0, limits);
+        Assert.Single(limits.Snapshot());
+    }
 
     [Fact]
     public void EveryPattern_HasAName_ARisk_AndAFix() =>
