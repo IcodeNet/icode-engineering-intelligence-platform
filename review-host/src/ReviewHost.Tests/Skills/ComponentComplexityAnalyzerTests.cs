@@ -131,6 +131,7 @@ public class ComponentComplexityAnalyzerTests
     [InlineData("web/src/components/OrderWidget.stories.tsx")]
     [InlineData("web/src/components/OrderWidget.stories.ts")]
     [InlineData("src/app/OrderWidget.Stories.jsx")]
+    [InlineData("web/src/components/OrderWidget.story.tsx")]
     public void ATypeDeclarationOrAStory_IsNotAComponent(string path)
     {
         var result = Analyze(path);
@@ -140,6 +141,7 @@ public class ComponentComplexityAnalyzerTests
 
     [Theory]
     [InlineData("web/src/components/storiesList.tsx")]
+    [InlineData("web/src/components/storyCard.tsx")]
     [InlineData("web/src/components/stories/OrderWidget.tsx")]
     [InlineData("web/src/components/d.ts/orderWidget.ts")]
     public void AComponentWhosePathOnlyHoldsTheWordsStoriesOrDts_IsStillAComponent(string path)
@@ -177,6 +179,21 @@ public class ComponentComplexityAnalyzerTests
         var result = new ComponentComplexityAnalyzer().Analyze(new ReviewContext { RepoRoot = "/tmp", ChangedFiles = [key], UnifiedDiff = diff });
 
         Assert.Equal(Summary(0, 0), result.Summary);
+    }
+
+    // A type change, such as a link replaced by a regular file, is written as two blocks: the path is deleted and then added again, so it still counts.
+    [Fact]
+    public void APathDeletedAndAddedAgain_StillCounts()
+    {
+        const string path = "src/components/W.tsx";
+        var diff = string.Join('\n',
+            $"diff --git a/{path} b/{path}", "deleted file mode 120000", $"--- a/{path}", "+++ /dev/null", "@@ -1 +0,0 @@", "-../x",
+            $"diff --git a/{path} b/{path}", "new file mode 100644", "--- /dev/null", $"+++ b/{path}", "@@ -0,0 +1 @@", "+if (a) { return b; }") + "\n";
+
+        var result = new ComponentComplexityAnalyzer().Analyze(new ReviewContext { RepoRoot = "/tmp", ChangedFiles = [path], UnifiedDiff = diff });
+
+        // 2 keywords: if and return.
+        Assert.Equal(Summary(1, ComponentComplexityAnalyzer.PointsPerComponentFile + 2), result.Summary);
     }
 
     // A file that is only renamed has no added lines but is still a changed component file.

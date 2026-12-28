@@ -23,9 +23,10 @@ public sealed class ComponentComplexityAnalyzer : IDimensionAnalyzer
     {
         var config = LoadConfig(context);
         // Files are keyed as git writes them, the key the diff readers give, so src/a.tsx and src\a.tsx stay two files; only matching reads a
-        // normalised form. A file the diff deletes is not counted, also when the changed file list still names it: it has no added lines and no
-        // longer exists.
-        var deleted = ChangeWalkthroughBuilder.AddedAndDeleted(context.UnifiedDiff).Deleted.ToHashSet(StringComparer.Ordinal);
+        // normalised form. A file the diff deletes is not counted, also when the changed file list still names it: it has no added lines and is
+        // gone. A path the diff deletes and adds again (a type change, such as a link replaced by a file) is a file at head and still counts.
+        var (added, deletedPaths) = ChangeWalkthroughBuilder.AddedAndDeleted(context.UnifiedDiff);
+        var deleted = deletedPaths.Where(p => !added.Contains(p)).ToHashSet(StringComparer.Ordinal);
         var componentFiles = context.ChangedFiles
             .Where(p => !deleted.Contains(p) && IsComponentFile(p, config.ComponentPathIndicators))
             .ToHashSet(StringComparer.Ordinal);
@@ -83,14 +84,15 @@ public sealed class ComponentComplexityAnalyzer : IDimensionAnalyzer
 
     /// <summary>
     /// True when the file name of <paramref name="path"/> is a TypeScript type declaration file (<c>.d.ts</c>, <c>.d.mts</c> or <c>.d.cts</c>), which only
-    /// describes types, or a Storybook story (<c>.stories.</c> in the name, such as <c>Button.stories.tsx</c>), which only shows a component. Letter case
-    /// is ignored; only the file name is read, so a folder named <c>stories</c> does not count.
+    /// describes types, or a Storybook story (<c>.stories.</c> or the older <c>.story.</c> in the name, such as <c>Button.stories.tsx</c>), which only
+    /// shows a component. Letter case is ignored; only the file name is read, so a folder named <c>stories</c> does not count. Fixed, not set by policy.
     /// </summary>
     private static bool IsTypeDeclarationOrStory(string path)
     {
         var name = path[(path.LastIndexOf('/') + 1)..];
         return TypeDeclarationEndings.Any(e => name.EndsWith(e, StringComparison.OrdinalIgnoreCase))
-            || name.Contains(".stories.", StringComparison.OrdinalIgnoreCase);
+            || name.Contains(".stories.", StringComparison.OrdinalIgnoreCase)
+            || name.Contains(".story.", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool MatchesComponentIndicator(string path, string? indicator)
