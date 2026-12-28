@@ -201,7 +201,7 @@ public class DocstringCoverageTests : IDisposable
 
         // The complexity traversal is its own: it gives the arrow function and run metrics each.
         using var service = new AstMetricsService();
-        Assert.Equal(new[] { "<anonymous>@L1", "run" }, service.ParseFile("src/boot.js", source, "javascript").Select(f => f.FunctionName));
+        Assert.Equal(new[] { "<anonymous>@L1:C2", "run" }, service.ParseFile("src/boot.js", source, "javascript").Select(f => f.FunctionName));
     }
 
     [Fact]

@@ -181,7 +181,9 @@ internal sealed class ComplexityVisitor
 
     /// <summary>
     /// The function's name: its own name, or for a function with none (<see cref="LanguageMap.AnonymousFunctionNodeTypes"/>) the variable, property
-    /// or key it is assigned to, else <c>&lt;anonymous&gt;@L</c> and its first line, such as <c>&lt;anonymous&gt;@L12</c> for a callback.
+    /// or key it is assigned to (the whole left-hand side of an assignment, such as <c>button.Click</c>), else <c>&lt;anonymous&gt;@L</c> with its
+    /// first line and <c>:C</c> with the column of its first character, counted from 1 in characters as an editor shows it, such as
+    /// <c>&lt;anonymous&gt;@L12:C17</c> for a callback. The column keeps two callbacks on one line apart, so their findings never share a fingerprint.
     /// Any other node with no name, such as a C# operator, is named by its node type.
     /// </summary>
     private static string ResolveFunctionName(Node funcNode)
@@ -193,7 +195,7 @@ internal sealed class ComplexityVisitor
         if (!LanguageMap.AnonymousFunctionNodeTypes.Contains(funcNode.Type))
             return funcNode.Type;
 
-        return AssignedName(funcNode) ?? $"<anonymous>@L{funcNode.StartPosition.Row + 1}";
+        return AssignedName(funcNode) ?? $"<anonymous>@L{funcNode.StartPosition.Row + 1}:C{funcNode.StartPosition.Column + 1}";
     }
 
     /// <summary>The text of the variable, property or key that a function with no name of its own is assigned to, or null when it is not assigned.</summary>
