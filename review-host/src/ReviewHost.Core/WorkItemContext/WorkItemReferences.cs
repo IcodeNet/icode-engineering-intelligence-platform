@@ -7,12 +7,13 @@ namespace ReviewHost.Core;
 /// <summary>Finds references to an issue or work item in pull request text (title and description).</summary>
 public static class WorkItemReferences
 {
-    // GitHub #123 (also owner/repo#123 and a closing keyword such as "Closes #123") and Azure DevOps AB#123: a '#' followed by digits.
-    private static readonly Regex NumberedRef = new(@"#\d+", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    // GitHub #123 (also owner/repo#123 and a closing keyword such as "Closes #123") and Azure DevOps AB#123: a '#' followed by the ASCII digits 0 to 9
+    // (in .NET, \d also matches other scripts' digits, such as the Arabic-Indic ١٢, which make no reference).
+    private static readonly Regex NumberedRef = new(@"#[0-9]+", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     // A GitHub closing keyword followed by an issue URL: "Fixes https://github.com/acme-co/acme-orders-web/issues/12".
     private static readonly Regex ClosingKeywordUrl = new(
-        @"\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b:?\s+https?://\S+/issues/\d+",
+        @"\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b:?\s+https?://\S+/issues/[0-9]+",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
         TimeSpan.FromSeconds(1));
 
