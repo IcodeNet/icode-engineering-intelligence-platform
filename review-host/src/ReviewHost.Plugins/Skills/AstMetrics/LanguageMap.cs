@@ -121,7 +121,9 @@ internal static class LanguageMap
     /// Whether the node is the default branch of a switch or match: the branch taken when nothing before it matched, because its pattern
     /// always matches and it has no guard. That is a C# <c>default:</c> section; a C# <c>case</c> section or switch expression arm whose
     /// pattern is the discard <c>_</c> or <c>var x</c>; or a Python <c>case</c> whose pattern is the wildcard <c>_</c> or a bare name that
-    /// captures the value (<c>case y:</c>), also bound with <c>as</c> (<c>_ as y</c>) or in brackets (<c>(_)</c>). A guarded form
+    /// captures the value (<c>case y:</c>), also bound with <c>as</c> (<c>_ as y</c>) or in brackets (<c>(_)</c>). An "or" pattern (C#
+    /// <c>2 or _</c>, Python <c>2 | _</c>) always matches when any one of its alternatives does by these rules, so it is a default branch
+    /// too, also when the "or" is in brackets or inside another "or". A guarded form
     /// (<c>case var x when x &gt; 5:</c>, <c>_ when x =&gt;</c>, <c>case _ if x:</c>, <c>case y if y &gt; 0:</c>) can fail to match, so it stays
     /// a decision. JavaScript and TypeScript give <c>default</c> its own node type (<c>switch_default</c>), and Java's
     /// <c>default</c> label is left out by <see cref="IsCyclomaticDecision"/>.
@@ -141,7 +143,10 @@ internal static class LanguageMap
         return named.Count > 0 && IsCSharpCatchAllPattern(named[0]) && !HasChildOfType(sectionOrArm, "when_clause");
     }
 
-    /// <summary>C#: the discard <c>_</c>, a <c>var x</c> (or <c>var _</c>) pattern, or either of those in brackets.</summary>
+    /// <summary>
+    /// C#: the discard <c>_</c>, a <c>var x</c> (or <c>var _</c>) pattern, an <c>or_pattern</c> with at least one alternative that
+    /// always matches (<c>2 or _</c>), or any of those in brackets.
+    /// </summary>
     private static bool IsCSharpCatchAllPattern(Node pattern)
     {
         var named = pattern.NamedChildren;
@@ -150,6 +155,7 @@ internal static class LanguageMap
             "discard" => true,
             "parenthesized_pattern" => named.Count == 1 && IsCSharpCatchAllPattern(named[0]),
             "declaration_pattern" => named.Count == 2 && named[0].Type == "implicit_type" && named[1].Type is "identifier" or "discard",
+            "or_pattern" => named.Any(IsCSharpCatchAllPattern),
             _ => false,
         };
     }
@@ -173,16 +179,24 @@ internal static class LanguageMap
     private static bool IsPythonCatchAll(Node casePattern)
     {
         var parts = casePattern.Children;
-        if (parts.Count != 1)
-            return false;
-        var only = parts[0];
-        var named = only.NamedChildren;
-        return only.Type switch
+        return parts.Count == 1 && IsPythonCatchAllPart(parts[0]);
+    }
+
+    /// <summary>
+    /// Python: the one part of a <c>case_pattern</c>, or one alternative of a <c>union_pattern</c>, that always matches (see
+    /// <see cref="IsPythonCatchAll"/>). A <c>union_pattern</c> (<c>2 | _</c>) holds its alternatives directly, between <c>|</c> tokens,
+    /// and always matches when any one of them does.
+    /// </summary>
+    private static bool IsPythonCatchAllPart(Node part)
+    {
+        var named = part.NamedChildren;
+        return part.Type switch
         {
             "_" => true,
             "dotted_name" => named.Count == 1 && named[0].Type == "identifier",
             "as_pattern" => named.Count > 0 && named[0].Type == "case_pattern" && IsPythonCatchAll(named[0]),
-            "tuple_pattern" => named.Count == 1 && !HasChildOfType(only, ",") && IsPythonCatchAll(named[0]),
+            "tuple_pattern" => named.Count == 1 && !HasChildOfType(part, ",") && named[0].Type == "case_pattern" && IsPythonCatchAll(named[0]),
+            "union_pattern" => part.Children.Any(c => c.Type != "|" && IsPythonCatchAllPart(c)),
             _ => false,
         };
     }
