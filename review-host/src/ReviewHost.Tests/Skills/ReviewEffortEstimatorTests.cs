@@ -117,7 +117,7 @@ public class ReviewEffortEstimatorTests
     [Fact]
     public void FiveMinutesPerFiftyMovedLines_StayAtAnExactMultipleOfFive()
     {
-        // 750 moved lines weigh 150 lines, and 5 + 0.1 x 150 is 20 minutes exactly. 20 is exact here; the three-decimal rounding in MinutesFor is a guard that would keep 20 at 20, and not push it to 25, if a floating-point sum came out a hair above 20.
+        // 750 moved lines weigh 150 lines, and 5 + 0.1 x 150 is 20 minutes exactly. The three-decimal rounding in MinutesFor is a guard that would keep 20 at 20, and not push it to 25, if a floating-point sum came out a hair above 20.
         var weighted = ReviewEffortWeights.WeightedLines(0, 0, 750);
         Assert.Equal(20, ReviewEffortWeights.MinutesFor(weighted, 0));
     }
