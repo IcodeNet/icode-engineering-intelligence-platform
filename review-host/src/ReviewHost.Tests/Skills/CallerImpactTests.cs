@@ -471,6 +471,8 @@ public class CallerImpactTests : IDisposable
     [InlineData("src/a.py", "+print(f\"{{os.environ['ACME_TOKEN']}}\")")]
     [InlineData("src/A.cs", "+var help = \"set Environment.GetEnvironmentVariable(\\\"ACME_TOKEN\\\") first\";")]
     [InlineData("src/A.cs", "+var help = $\"value: {{Environment.GetEnvironmentVariable(\\\"X\\\")}}\".Replace(\"process.env.ACME_TOKEN\", \"\");")]
+    [InlineData("src/a.go", "+fmt.Println(`run os.Getenv(\"ACME_TOKEN\") first`)")]
+    [InlineData("src/a.rs", "+let help = r#\"call env::var(\"ACME_TOKEN\") first\"#;")]
     public void VariableNameInsideAString_IsNoRead(string file, string line)
     {
         Assert.Empty(Build(Diff(file, 1, line)).Changes);
@@ -487,6 +489,15 @@ public class CallerImpactTests : IDisposable
     [InlineData("src/A.cs", "+var text = $\"token {Environment.GetEnvironmentVariable(\"ACME_TOKEN\")}\";")]
     [InlineData("src/a.rb", "+puts \"token #{ENV['ACME_TOKEN']}\"")]
     [InlineData("src/a.rs", "+fn token<'a>(x: &'a str) -> String { env::var(\"ACME_TOKEN\").unwrap() }")]
+    [InlineData("src/A.cs", "+var p = @\"C:\\temp\\\"; var x = Environment.GetEnvironmentVariable(\"HOME\");")]
+    [InlineData("src/A.cs", "+var p = @\"say \"\"hi\"\" \\\"; var x = Environment.GetEnvironmentVariable(\"HOME\");")]
+    [InlineData("src/a.go", "+re := `\\d+\\`; v := os.Getenv(\"HOME\")")]
+    [InlineData("src/a.rs", "+if c == '\"' { let v = env::var(\"HOME\"); }")]
+    [InlineData("src/A.cs", "+var t = $\"\"\"{Environment.GetEnvironmentVariable(\"HOME\")}\"\"\";")]
+    [InlineData("src/a.ts", "+line two` + process.env.HOME;")]
+    [InlineData("src/a.py", "+\"\"\" + os.environ[\"HOME\"]")]
+    [InlineData("src/a.ts", "+const t = \"#{\" + process.env.HOME;")]
+    [InlineData("src/a.ts", "+const v = /* it's */ process.env.HOME;")]
     public void RealRead_StillCounts_NextToStrings(string file, string line)
     {
         Assert.Equal(1, Count(Build(Diff(file, 1, line)), CallerImpactCodes.NewEnvironmentVariable));

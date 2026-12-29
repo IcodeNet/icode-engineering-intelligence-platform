@@ -233,7 +233,12 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
             return [];
         if (kind == CallerImpactFileKind.ExampleEnvironment)
             return Match(EnvironmentKey, code, "n") is { } key ? [key] : [];
-        return rules.Timeouts.Matches(EnvironmentRead, code).Where(m => !SourceStringScan.InString(code, m.Index, file)).Select(m => m.Groups["n"].Value).ToList();
+        var matches = rules.Timeouts.Matches(EnvironmentRead, code);
+        if (matches.Count == 0)
+            return [];
+        // A read inside a string literal is text, but only on a line that ends back in code with every string closed; on any other line every read counts.
+        var inString = SourceStringScan.StringMask(code, file);
+        return matches.Where(m => inString == null || !inString[m.Index]).Select(m => m.Groups["n"].Value).ToList();
     }
 
     private static bool IsComment(string code)

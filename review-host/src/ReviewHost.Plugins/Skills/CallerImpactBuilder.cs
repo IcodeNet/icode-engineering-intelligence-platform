@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Threading;
 using ReviewHost.Contracts;
 using ReviewHost.Core;
 using ReviewHost.Skills.Dimensions;
@@ -33,8 +34,13 @@ public sealed record CallerImpactInput(
 /// </summary>
 internal sealed class CallerImpactTimeouts
 {
+    private int _count;
+
+    /// <summary>One shared counter for the matches that no run records, such as the path rules called on their own.</summary>
+    public static CallerImpactTimeouts Uncounted { get; } = new();
+
     /// <summary>How many matches ran past their time limit.</summary>
-    public int Count { get; private set; }
+    public int Count => Volatile.Read(ref _count);
 
     /// <summary>The match, or null when the pattern does not match or runs past its time limit.</summary>
     public Match? Match(Regex regex, string text)
@@ -46,7 +52,7 @@ internal sealed class CallerImpactTimeouts
         }
         catch (RegexMatchTimeoutException)
         {
-            Count++;
+            Interlocked.Increment(ref _count);
             return null;
         }
     }
@@ -60,7 +66,7 @@ internal sealed class CallerImpactTimeouts
         }
         catch (RegexMatchTimeoutException)
         {
-            Count++;
+            Interlocked.Increment(ref _count);
             return [];
         }
     }
@@ -205,7 +211,7 @@ public static class CallerImpactBuilder
             return false;
         if (Folders(path).Any(MigrationFolders.Contains) || path.Contains("alembic/versions/", StringComparison.OrdinalIgnoreCase))
             return true;
-        return (timeouts ?? new CallerImpactTimeouts()).Match(FlywayName, name) != null
+        return (timeouts ?? CallerImpactTimeouts.Uncounted).Match(FlywayName, name) != null
             || name.EndsWith(".up.sql", StringComparison.OrdinalIgnoreCase)
             || name.EndsWith(".down.sql", StringComparison.OrdinalIgnoreCase);
     }

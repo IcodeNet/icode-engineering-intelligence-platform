@@ -65,7 +65,7 @@ internal readonly record struct YamlKeyLine(string[] Parents, string Key, string
 /// </summary>
 internal sealed class YamlKeyTracker(CallerImpactTimeouts? timeouts = null)
 {
-    private readonly CallerImpactTimeouts _timeouts = timeouts ?? new CallerImpactTimeouts();
+    private readonly CallerImpactTimeouts _timeouts = timeouts ?? CallerImpactTimeouts.Uncounted;
 
     /// <summary>Joins the keys of a path; the key pattern never matches it, so a key with a dot in it is not read as two keys.</summary>
     public const char PathSeparator = '\u001f';

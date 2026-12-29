@@ -17,9 +17,9 @@ SPEC = importlib.util.spec_from_file_location("check_doc_facts", REPO / ".github
 facts = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(facts)
 SUPPORTED = {"$schema", "$id", "$defs", "$ref", "$comment", "title", "description", "type", "properties", "required", "items",
-             "additionalProperties", "const", "pattern", "format"}
+             "additionalProperties", "const", "pattern", "format", "minimum"}
 # Schemas that no .NET contract test reads, validated only with a full JSON Schema validator, may also use these keywords.
-PYTHON_ONLY = {"controls-record.schema.json": {"allOf", "if", "then", "minItems", "maxItems", "uniqueItems"}, "repo-health-week.schema.json": {"minimum"}}
+PYTHON_ONLY = {"controls-record.schema.json": {"allOf", "if", "then", "minItems", "maxItems", "uniqueItems"}}
 
 
 def walk(schema, path):
