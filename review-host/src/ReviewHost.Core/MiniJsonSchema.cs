@@ -7,7 +7,7 @@ namespace ReviewHost.Core;
 /// A small JSON Schema reader, so that neither the host nor the contract tests need a validator package. The host validates the
 /// baseline decisions file with it (<see cref="BaselineDecisions"/>); the tests check the artefact writers. It supports exactly the keywords
 /// the files in <c>schemas/</c> use: <c>type</c> (a name or a list), <c>properties</c>, <c>required</c>, <c>items</c>,
-/// <c>additionalProperties</c> (a boolean or a schema), <c>const</c>, <c>pattern</c> and a local <c>$ref</c> to <c>#/$defs/&lt;name&gt;</c>.
+/// <c>additionalProperties</c> (a boolean or a schema), <c>const</c>, <c>pattern</c>, <c>minimum</c> (the lowest number allowed) and a local <c>$ref</c> to <c>#/$defs/&lt;name&gt;</c>.
 /// Annotation keywords (<c>description</c>, <c>format</c>, <c>title</c>, <c>x-*</c>) are ignored. A keyword outside this list in a schema file is
 /// a test failure, so the files cannot rely on a keyword that no test checks.
 /// </summary>
@@ -16,7 +16,7 @@ internal sealed class MiniJsonSchema
     private static readonly HashSet<string> Known = new(StringComparer.Ordinal)
     {
         "$schema", "$id", "$defs", "$ref", "$comment", "title", "description", "type", "properties", "required", "items",
-        "additionalProperties", "const", "pattern", "format"
+        "additionalProperties", "const", "pattern", "format", "minimum"
     };
 
     private readonly JsonElement _root;
@@ -150,6 +150,18 @@ internal sealed class MiniJsonSchema
         };
     }
 
+    // The checks of one value against const, pattern (a string) and minimum (a number).
+    private static void CheckValue(JsonElement schema, JsonElement value, string path, List<string> errors)
+    {
+        if (schema.TryGetProperty("const", out var constant) && constant.GetRawText() != value.GetRawText())
+            errors.Add($"{path}: expected {constant.GetRawText()} but found {value.GetRawText()}");
+        if (value.ValueKind == JsonValueKind.String && schema.TryGetProperty("pattern", out var pattern)
+            && !Regex.IsMatch(value.GetString()!, pattern.GetString()!, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))
+            errors.Add($"{path}: '{value.GetString()}' does not match {pattern.GetString()}");
+        if (value.ValueKind == JsonValueKind.Number && schema.TryGetProperty("minimum", out var minimum) && value.GetDouble() < minimum.GetDouble())
+            errors.Add($"{path}: {value.GetRawText()} is below the minimum {minimum.GetRawText()}");
+    }
+
     private void Check(JsonElement schema, JsonElement value, string path, List<string> errors, bool rejectUndescribed)
     {
         if (schema.ValueKind == JsonValueKind.True)
@@ -169,43 +181,64 @@ internal sealed class MiniJsonSchema
             errors.Add($"{path}: expected type {type.GetRawText()} but found {value.ValueKind}");
             return;
         }
-        if (schema.TryGetProperty("const", out var constant) && constant.GetRawText() != value.GetRawText())
-            errors.Add($"{path}: expected {constant.GetRawText()} but found {value.GetRawText()}");
-        if (value.ValueKind == JsonValueKind.String && schema.TryGetProperty("pattern", out var pattern)
-            && !Regex.IsMatch(value.GetString()!, pattern.GetString()!, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))
-            errors.Add($"{path}: '{value.GetString()}' does not match {pattern.GetString()}");
-
+        CheckValue(schema, value, path, errors);
         if (value.ValueKind == JsonValueKind.Object)
-        {
-            if (schema.TryGetProperty("required", out var required))
-                foreach (var name in required.EnumerateArray())
-                    if (!value.TryGetProperty(name.GetString()!, out _))
-                        errors.Add($"{path}: required property '{name.GetString()}' is missing");
-
-            var hasProperties = schema.TryGetProperty("properties", out var props) && props.ValueKind == JsonValueKind.Object;
-            var hasAdditional = schema.TryGetProperty("additionalProperties", out var additional);
-            foreach (var member in value.EnumerateObject())
-            {
-                var child = path + "." + member.Name;
-                if (hasProperties && props.TryGetProperty(member.Name, out var described))
-                    Check(described, member.Value, child, errors, rejectUndescribed);
-                else if (hasAdditional && additional.ValueKind == JsonValueKind.Object)
-                    Check(additional, member.Value, child, errors, rejectUndescribed);
-                else if (hasAdditional && additional.ValueKind == JsonValueKind.False)
-                    errors.Add(child + ": property is not allowed");
-                else if (rejectUndescribed && hasProperties)
-                    errors.Add(child + ": property is not described by the schema");
-            }
-        }
-
+            CheckObject(schema, value, path, errors, rejectUndescribed);
         if (value.ValueKind == JsonValueKind.Array && schema.TryGetProperty("items", out var items))
+            CheckArray(items, value, path, errors, rejectUndescribed);
+    }
+
+    // An object: its required properties, then each member against its property schema, additionalProperties, or the undescribed check.
+    private void CheckObject(JsonElement schema, JsonElement value, string path, List<string> errors, bool rejectUndescribed)
+    {
+        CheckRequired(schema, value, path, errors);
+        JsonElement? props = schema.TryGetProperty("properties", out var p) && p.ValueKind == JsonValueKind.Object ? p : null;
+        JsonElement? additional = schema.TryGetProperty("additionalProperties", out var a) ? a : null;
+        foreach (var member in value.EnumerateObject())
+            CheckMember(props, additional, member, path + "." + member.Name, errors, rejectUndescribed);
+    }
+
+    // One member of an object: its property schema first, then an additionalProperties schema, then additionalProperties false, then the undescribed check.
+    private void CheckMember(JsonElement? props, JsonElement? additional, JsonProperty member, string child, List<string> errors, bool rejectUndescribed)
+    {
+        if (props is { } described && described.TryGetProperty(member.Name, out var schema))
         {
-            var index = 0;
-            foreach (var item in value.EnumerateArray())
-            {
-                Check(items, item, $"{path}[{index}]", errors, rejectUndescribed);
-                index++;
-            }
+            Check(schema, member.Value, child, errors, rejectUndescribed);
+            return;
+        }
+        if (additional is { ValueKind: JsonValueKind.Object } extra)
+        {
+            Check(extra, member.Value, child, errors, rejectUndescribed);
+            return;
+        }
+        if (additional is { ValueKind: JsonValueKind.False })
+        {
+            errors.Add(child + ": property is not allowed");
+            return;
+        }
+        if (rejectUndescribed && props != null)
+            errors.Add(child + ": property is not described by the schema");
+    }
+
+    private static void CheckRequired(JsonElement schema, JsonElement value, string path, List<string> errors)
+    {
+        if (!schema.TryGetProperty("required", out var required))
+            return;
+        foreach (var name in required.EnumerateArray())
+        {
+            if (!value.TryGetProperty(name.GetString()!, out _))
+                errors.Add($"{path}: required property '{name.GetString()}' is missing");
+        }
+    }
+
+    // An array: each item against the items schema, with its index in the path.
+    private void CheckArray(JsonElement items, JsonElement value, string path, List<string> errors, bool rejectUndescribed)
+    {
+        var index = 0;
+        foreach (var item in value.EnumerateArray())
+        {
+            Check(items, item, $"{path}[{index}]", errors, rejectUndescribed);
+            index++;
         }
     }
 }

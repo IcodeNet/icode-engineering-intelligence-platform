@@ -1233,7 +1233,8 @@
         },
         "Total": {
           "description": "The sum of the counts of Changes; 0 means no change needed.",
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
         "AiReading": {
           "description": "The fixed AI reading sentence: \"AI reading: not checked (AI review is off).\" or, with AI review on, \"AI reading: not checked (the AI review does not read the impact on callers and operators).\"",
@@ -1258,7 +1259,8 @@
         },
         "Count": {
           "description": "The number of signatures, inputs, keys, names or files it counts; at least 1.",
-          "type": "integer"
+          "type": "integer",
+          "minimum": 1
         },
         "Text": {
           "description": "The fixed phrase with its count, for example \"1 new required input of an action or reusable workflow\".",

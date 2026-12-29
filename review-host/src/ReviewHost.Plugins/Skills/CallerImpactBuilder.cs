@@ -6,6 +6,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Threading;
+using ReviewHost.Contracts;
 using ReviewHost.Core;
 using ReviewHost.Skills.Dimensions;
 
@@ -17,12 +19,58 @@ namespace ReviewHost.Skills;
 /// <param name="AiOn">True when AI review is on; the AI reading then says that the AI review does not read this line.</param>
 /// <param name="RepoRoot">The checkout, or null: an action, workflow, policy or source file is read from it at head (at most <see cref="CallerImpactBuilder.MaxFilesRead"/> files) to place a hunk in its YAML section and to see whether a file still reads an environment variable.</param>
 /// <param name="RepositoryPolicyPath">The repository-relative path of the repository policy file, or null.</param>
+/// <param name="Limits">The analysis limits of the run, or null: the matches that ran past their time limit are recorded there in one entry (area <see cref="CallerImpactBuilder.LimitArea"/>).</param>
 public sealed record CallerImpactInput(
     IReadOnlyList<string> ChangedFiles,
     string? UnifiedDiff,
     bool AiOn,
     string? RepoRoot = null,
-    string? RepositoryPolicyPath = null);
+    string? RepositoryPolicyPath = null,
+    AnalysisLimits? Limits = null);
+
+/// <summary>
+/// Matches the patterns of one callers and operators run. A pattern that runs past its time limit counts as no match and is counted in
+/// <see cref="Count"/>, which <see cref="CallerImpactBuilder"/> records in one Analysis limits entry.
+/// </summary>
+internal sealed class CallerImpactTimeouts
+{
+    private int _count;
+
+    /// <summary>One shared counter for the matches that no run records, such as the path rules called on their own.</summary>
+    public static CallerImpactTimeouts Uncounted { get; } = new();
+
+    /// <summary>How many matches ran past their time limit.</summary>
+    public int Count => Volatile.Read(ref _count);
+
+    /// <summary>The match, or null when the pattern does not match or runs past its time limit.</summary>
+    public Match? Match(Regex regex, string text)
+    {
+        try
+        {
+            var match = regex.Match(text);
+            return match.Success ? match : null;
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            Interlocked.Increment(ref _count);
+            return null;
+        }
+    }
+
+    /// <summary>Every match, or none when the pattern runs past its time limit.</summary>
+    public List<Match> Matches(Regex regex, string text)
+    {
+        try
+        {
+            return regex.Matches(text).ToList();
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            Interlocked.Increment(ref _count);
+            return [];
+        }
+    }
+}
 
 /// <summary>
 /// Works out whether callers and operators need to change anything, from the changed file list and the diff, with fixed rules and a fixed phrase per kind
@@ -42,6 +90,9 @@ public static class CallerImpactBuilder
 {
     /// <summary>Most files that are read from the checkout in one run, so a large change stays bounded; past it a hunk is placed from its header alone.</summary>
     public const int MaxFilesRead = 50;
+
+    /// <summary>The area of the Analysis limits entry that counts the matches that ran past their time limit.</summary>
+    public const string LimitArea = "Report.CallerImpact";
 
     private static readonly TimeSpan MatchTimeout = TimeSpan.FromMilliseconds(200);
 
@@ -72,7 +123,9 @@ public static class CallerImpactBuilder
     public static CallerImpactSummary Build(CallerImpactInput input)
     {
         var files = input.ChangedFiles.Select(Normalise).Distinct(StringComparer.Ordinal).Where(f => !IsExcluded(f)).ToList();
-        var scan = CallerImpactDiffScan.Run(input.UnifiedDiff, new CallerImpactFileRules(input.RepoRoot, input.RepositoryPolicyPath));
+        var rules = new CallerImpactFileRules(input.RepoRoot, input.RepositoryPolicyPath);
+        var scan = CallerImpactDiffScan.Run(input.UnifiedDiff, rules);
+        var timeouts = rules.Timeouts;
         var changes = new List<CallerImpactChange>();
         Add(changes, CallerImpactCodes.PublicSignature, Signatures(input), "changed public interface or signature", "changed public interfaces or signatures");
         Add(changes, CallerImpactCodes.RequiredInput, scan.RequiredInputs, "new required input of an action or reusable workflow", "new required inputs of an action or reusable workflow");
@@ -81,9 +134,11 @@ public static class CallerImpactBuilder
         Add(changes, CallerImpactCodes.PolicyKey, scan.RemovedPolicyKeys, "removed or renamed key of a policy file or schema", "removed or renamed keys of a policy file or schema");
         Add(changes, CallerImpactCodes.NewEnvironmentVariable, scan.NewEnvironmentVariables, "environment variable that the changed code starts to read", "environment variables that the changed code starts to read");
         Add(changes, CallerImpactCodes.RemovedEnvironmentVariable, scan.RemovedEnvironmentVariables, "environment variable that the changed code stops reading", "environment variables that the changed code stops reading");
-        Add(changes, CallerImpactCodes.Configuration, files.Count(IsConfigurationFile), "changed configuration file", "changed configuration files");
-        Add(changes, CallerImpactCodes.Deployment, files.Count(IsDeploymentFile), "changed deployment file", "changed deployment files");
-        Add(changes, CallerImpactCodes.DatabaseMigration, files.Count(IsMigrationFile), "database migration", "database migrations");
+        Add(changes, CallerImpactCodes.Configuration, files.Count(f => IsConfigurationFile(f, timeouts)), "changed configuration file", "changed configuration files");
+        Add(changes, CallerImpactCodes.Deployment, files.Count(f => IsDeploymentFile(f, timeouts)), "changed deployment file", "changed deployment files");
+        Add(changes, CallerImpactCodes.DatabaseMigration, files.Count(f => IsMigrationFile(f, timeouts)), "database migration", "database migrations");
+        if (input.Limits != null)
+            RecordTimeouts(timeouts.Count, input.Limits);
         return new CallerImpactSummary { Changes = changes, AiReading = input.AiOn ? CallerImpactMarkdown.AiNotBuilt : CallerImpactMarkdown.AiOff };
     }
 
@@ -92,6 +147,18 @@ public static class CallerImpactBuilder
     {
         var changes = InterfaceChangeRiskAnalyzer.FindInterfaceChanges(input.UnifiedDiff);
         return string.IsNullOrEmpty(input.RepoRoot) ? changes.Count : InterfaceChangeRiskAnalyzer.RespectAll(input.RepoRoot, changes).Count;
+    }
+
+    /// <summary>One Analysis limits entry for the matches that ran past their time limit; the detail never names a line's text, a key or a file.</summary>
+    internal static void RecordTimeouts(int timeouts, AnalysisLimits limits)
+    {
+        if (timeouts == 0)
+            return;
+        limits.Record(
+            LimitArea,
+            AnalysisLimitKinds.Timeout,
+            $"A callers and operators pattern ran past its time limit {timeouts} time(s) and was skipped there, so the callers and operators line may miss a change or count one too many.",
+            timeouts);
     }
 
     private static void Add(List<CallerImpactChange> changes, string code, int count, string one, string many)
@@ -137,14 +204,14 @@ public static class CallerImpactBuilder
     /// snapshot file left out, so a migration counts once), a file under <c>alembic/versions/</c>, a Flyway script (<c>V1__init.sql</c>) or an
     /// <c>.up.sql</c> or <c>.down.sql</c> script.
     /// </summary>
-    internal static bool IsMigrationFile(string path)
+    internal static bool IsMigrationFile(string path, CallerImpactTimeouts? timeouts = null)
     {
         var name = FileName(path);
         if (name.EndsWith(".Designer.cs", StringComparison.OrdinalIgnoreCase) || name.EndsWith("ModelSnapshot.cs", StringComparison.OrdinalIgnoreCase))
             return false;
         if (Folders(path).Any(MigrationFolders.Contains) || path.Contains("alembic/versions/", StringComparison.OrdinalIgnoreCase))
             return true;
-        return SafeMatch(FlywayName, name)
+        return (timeouts ?? CallerImpactTimeouts.Uncounted).Match(FlywayName, name) != null
             || name.EndsWith(".up.sql", StringComparison.OrdinalIgnoreCase)
             || name.EndsWith(".down.sql", StringComparison.OrdinalIgnoreCase);
     }
@@ -154,9 +221,9 @@ public static class CallerImpactBuilder
     /// platform file such as <c>Procfile</c> or <c>fly.toml</c>, or a file under a deployment folder (<c>deploy/</c>, <c>k8s/</c>, <c>helm/</c>,
     /// <c>infra/</c> and the rest). Files under <c>.github/</c> and database migrations are not deployment files.
     /// </summary>
-    internal static bool IsDeploymentFile(string path)
+    internal static bool IsDeploymentFile(string path, CallerImpactTimeouts? timeouts = null)
     {
-        if (path.StartsWith(".github/", StringComparison.Ordinal) || IsMigrationFile(path))
+        if (path.StartsWith(".github/", StringComparison.Ordinal) || IsMigrationFile(path, timeouts))
             return false;
         var name = FileName(path);
         return DeploymentNames.Contains(name)
@@ -172,10 +239,10 @@ public static class CallerImpactBuilder
     /// <c>settings</c> folder. Files under <c>.github/</c>, action files, policy and schema files, dependency manifests, deployment files and
     /// database migrations are not counted here.
     /// </summary>
-    internal static bool IsConfigurationFile(string path)
+    internal static bool IsConfigurationFile(string path, CallerImpactTimeouts? timeouts = null)
     {
         if (path.StartsWith(".github/", StringComparison.Ordinal) || IsActionFile(path) || IsSchemaFile(path) || IsPolicyFile(path, null)
-            || SecuritySurfaceBuilder.IsDependencyFile(path) || IsDeploymentFile(path) || IsMigrationFile(path))
+            || SecuritySurfaceBuilder.IsDependencyFile(path) || IsDeploymentFile(path, timeouts) || IsMigrationFile(path, timeouts))
             return false;
         var name = FileName(path);
         if (IsExampleEnvironmentFile(path) || ConfigurationExtensions.Any(e => name.EndsWith(e, StringComparison.OrdinalIgnoreCase)))
@@ -204,17 +271,5 @@ public static class CallerImpactBuilder
         while (p.StartsWith("./", StringComparison.Ordinal))
             p = p[2..];
         return p;
-    }
-
-    private static bool SafeMatch(Regex regex, string text)
-    {
-        try
-        {
-            return regex.IsMatch(text);
-        }
-        catch (RegexMatchTimeoutException)
-        {
-            return false;
-        }
     }
 }
