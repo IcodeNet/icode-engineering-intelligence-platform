@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   dashboard:
-    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-dashboard-issue.yml@<sha> # v1.10.0
+    uses: IcodeNet/icode-engineering-intelligence-platform/.github/workflows/eip-dashboard-issue.yml@<sha> # v1.11.0
     with:
       eip-ref: <sha>
       # Optional. Which file checks are not applicable, so they neither count nor cost points in the repo health score:
