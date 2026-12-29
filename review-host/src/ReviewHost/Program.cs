@@ -505,7 +505,8 @@ if (PolicyLoader.LoadReportSecuritySurface(effectivePolicyPath).Enabled)
         policyRelative != null && !policyRelative.StartsWith("../", StringComparison.Ordinal) ? policyRelative : null,
         aiAudit.Enabled && plugins.Any(p => p.Name == AIPluginNames.AICodeReview),
         repoRoot,
-        context.Limits));
+        context.Limits,
+        headSha));
 }
 // report.changeType.enabled (default on): the kind of change and, for a bug fix, the severity of the issue fixed, from the title prefix (or the branch name
 // prefix, or "no behaviour change" in the description), the labels of the linked issues the host read and every changed file (paths.exclude not applied),

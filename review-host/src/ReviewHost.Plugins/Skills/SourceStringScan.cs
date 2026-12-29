@@ -73,6 +73,9 @@ internal sealed class SourceStringScan
             ? new SourceStringScan(language, stopAtSpan: true).Run(code)
             : null;
 
+    /// <summary>True for a file whose string state <see cref="FileState"/> carries from line to line: Python, C#, Java and Go.</summary>
+    public static bool CarriesState(string file) => LanguageOf(file) is Language.Python or Language.CSharp or Language.Java or Language.Go;
+
     private bool[]? Run(string code)
     {
         var mask = ScanLine(code);
@@ -88,6 +91,8 @@ internal sealed class SourceStringScan
         _continued = false;
         if (_inComment)
             SkipBlockComment(0);
+        else if (IsDirective())
+            _i = _code.Length;
         while (_i < _code.Length && !_inComment && !(_stopAtSpan && _spans))
         {
             if (_stack.TryPeek(out var top) && top.IsString)
@@ -142,10 +147,7 @@ internal sealed class SourceStringScan
         }
 
         /// <summary>A cursor at the first line of the file at head, or null for a language whose lines are read on their own.</summary>
-        public static FileState? Of(string[] lines, string file) =>
-            LanguageOf(file) is var language && language is Language.Python or Language.CSharp or Language.Java or Language.Go
-                ? new FileState(lines, language)
-                : null;
+        public static FileState? Of(string[] lines, string file) => CarriesState(file) ? new FileState(lines, LanguageOf(file)) : null;
 
         /// <summary>
         /// The mask of the line at the 0-based <paramref name="index"/>, scanned from the state it starts in, after which the cursor is past it; null
@@ -177,6 +179,11 @@ internal sealed class SourceStringScan
             return _unknown ? null : mask;
         }
     }
+
+    // A C# preprocessor directive (#region, #if and the rest): a line that starts in code and whose first character that is not a space is #. Its text
+    // is no code and opens no string.
+    private bool IsDirective() =>
+        _language == Language.CSharp && _stack.Count == 0 && _code.AsSpan().TrimStart().StartsWith("#", StringComparison.Ordinal);
 
     // One step inside a string: an escape, the closing text, a hole that opens, or one plain character.
     private void StepInString(Frame frame)

@@ -11,10 +11,16 @@ using ReviewHost.Skills.Dimensions;
 
 namespace ReviewHost.Skills;
 
-/// <summary>The checkout and the repository policy file, and the files read from the checkout, at most <see cref="CallerImpactBuilder.MaxFilesRead"/>.</summary>
-internal sealed class CallerImpactFileRules(string? repoRoot, string? repositoryPolicyPath)
+/// <summary>
+/// The checkout and the repository policy file, and the files read from the checkout, at most <see cref="CallerImpactBuilder.MaxFilesRead"/>; and the
+/// files read at the head commit, at most as many again.
+/// </summary>
+internal sealed class CallerImpactFileRules(string? repoRoot, string? repositoryPolicyPath, string? headSha = null)
 {
     private readonly Dictionary<string, string[]?> _read = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string[]?> _atHead = new(StringComparer.Ordinal);
+    private readonly GitBaseCommitReader? _headReader =
+        string.IsNullOrEmpty(repoRoot) || string.IsNullOrWhiteSpace(headSha) ? null : new GitBaseCommitReader(repoRoot, headSha, SafeFileReader.MaxFileBytes);
 
     public string? RepositoryPolicyPath { get; } = repositoryPolicyPath;
 
@@ -33,6 +39,24 @@ internal sealed class CallerImpactFileRules(string? repoRoot, string? repository
         var result = SafeFileReader.ReadText(repoRoot, file);
         var lines = result.Status == SafeReadStatus.Ok ? result.Text.Replace("\r", "", StringComparison.Ordinal).Split('\n') : null;
         _read[file] = lines;
+        return lines;
+    }
+
+    /// <summary>
+    /// The lines of the file at the head commit, read with <c>git show</c> (<see cref="GitBaseCommitReader"/>, given the head commit), or null when there is
+    /// no checkout or head commit, the commit id is not a full one or is not in the checkout, the file is not in it, or the read cap is spent.
+    /// </summary>
+    public string[]? HeadCommitLines(string file)
+    {
+        if (_headReader == null || file.Length == 0)
+            return null;
+        if (_atHead.TryGetValue(file, out var cached))
+            return cached;
+        if (_atHead.Count >= CallerImpactBuilder.MaxFilesRead)
+            return null;
+        var result = _headReader.Read(file);
+        var lines = result.Status == BaseFileStatus.Read ? result.Content!.Replace("\r", "", StringComparison.Ordinal).Split('\n') : null;
+        _atHead[file] = lines;
         return lines;
     }
 }

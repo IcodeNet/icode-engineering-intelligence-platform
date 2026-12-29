@@ -260,9 +260,17 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
         if (_headStateRead)
             return _headState;
         _headStateRead = true;
-        _headState = rules.HeadLines(file) is { } lines ? SourceStringScan.FileState.Of(lines, file) : null;
+        _headState = HeadCommitState();
         return _headState;
     }
+
+    // A cursor over the file at the head commit, the commit whose lines the diff's hunks number; null for a language that is read line by line, or
+    // when the file cannot be read at that commit. The checkout is not used, because on a pull request it is a test merge with the target branch,
+    // whose own changes above a line could open or close a string.
+    private SourceStringScan.FileState? HeadCommitState() =>
+        kind == CallerImpactFileKind.Source && SourceStringScan.CarriesState(file) && rules.HeadCommitLines(file) is { } lines
+            ? SourceStringScan.FileState.Of(lines, file)
+            : null;
 
     private static bool IsComment(string code)
     {
@@ -291,7 +299,11 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
         if (AddedNames.Count + RemovedNames.Count == 0 || rules.HeadLines(file) is not { } lines)
             return null;
         var reads = new Dictionary<string, int>(StringComparer.Ordinal);
-        var state = kind == CallerImpactFileKind.Source ? SourceStringScan.FileState.Of(lines, file) : null;
+        // The checkout can be a test merge: its lines carry state only when they are the lines of the file at the head commit.
+        var state = kind == CallerImpactFileKind.Source && SourceStringScan.CarriesState(file) && rules.HeadCommitLines(file) is { } atHead
+                    && atHead.SequenceEqual(lines, StringComparer.Ordinal)
+            ? SourceStringScan.FileState.Of(lines, file)
+            : null;
         foreach (var name in lines.SelectMany((code, index) => Names(code, index + 1, () => state)))
             reads[name] = reads.GetValueOrDefault(name) + 1;
         return reads;

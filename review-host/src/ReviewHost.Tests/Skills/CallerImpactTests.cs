@@ -36,10 +36,33 @@ public class CallerImpactTests : IDisposable
     private static string NewFileDiff(string path, params string[] lines) =>
         $"diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{lines.Length} @@\n{string.Join("\n", lines.Select(l => "+" + l))}\n";
 
-    private static CallerImpactSummary Build(string diff, bool aiOn = false, string? repoRoot = null, string? policy = null, params string[] files)
+    private static CallerImpactSummary Build(string diff, bool aiOn = false, string? repoRoot = null, string? policy = null, string? headSha = null, params string[] files)
     {
         var changed = files.Length > 0 ? files : Files(diff);
-        return CallerImpactBuilder.Build(new CallerImpactInput(changed, diff, aiOn, repoRoot, policy));
+        return CallerImpactBuilder.Build(new CallerImpactInput(changed, diff, aiOn, repoRoot, policy, HeadSha: headSha));
+    }
+
+    // Commits everything under the test folder, as the head commit of the pull request, and gives its commit id.
+    private string CommitHead()
+    {
+        if (!Directory.Exists(Path.Combine(_dir, ".git")))
+            Git("init", "-q");
+        Git("add", "-A");
+        Git("commit", "-q", "--allow-empty", "-m", "head");
+        return Git("rev-parse", "HEAD");
+    }
+
+    private string Git(params string[] args)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo("git") { WorkingDirectory = _dir, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        foreach (var a in new[] { "-c", "user.name=EIP Test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false" }.Concat(args))
+            psi.ArgumentList.Add(a);
+        using var p = System.Diagnostics.Process.Start(psi)!;
+        var output = p.StandardOutput.ReadToEnd();
+        var error = p.StandardError.ReadToEnd();
+        p.WaitForExit();
+        Assert.True(p.ExitCode == 0, $"git {string.Join(' ', args)}: {error}");
+        return output.Trim();
     }
 
     private static string[] Files(string diff) =>
@@ -520,12 +543,37 @@ public class CallerImpactTests : IDisposable
         Assert.Equal(1, Count(Build(Diff(file, 1, line)), CallerImpactCodes.NewEnvironmentVariable));
     }
 
-    // Builds the change with every line added at line 1, with no checkout and with the same lines as the file at head: the new-variable count of each.
+    // Builds the change with every line added at line 1, with no checkout and with the same lines as the file at the head commit: the new-variable count of each.
     private (int WithoutCheckout, int WithHead) CountBoth(string file, params string[] lines)
     {
         var diff = Diff(file, 1, lines.Select(l => "+" + l).ToArray());
         WriteHead(file, string.Join("\n", lines) + "\n");
-        return (Count(Build(diff), CallerImpactCodes.NewEnvironmentVariable), Count(Build(diff, repoRoot: _dir), CallerImpactCodes.NewEnvironmentVariable));
+        var head = CommitHead();
+        return (Count(Build(diff), CallerImpactCodes.NewEnvironmentVariable), Count(Build(diff, repoRoot: _dir, headSha: head), CallerImpactCodes.NewEnvironmentVariable));
+    }
+
+    [Fact]
+    public void MergeCheckout_DoesNotHideARead_TheStateComesFromTheHeadCommit()
+    {
+        // The head commit reads ACME_TOKEN in code. The checkout is a test merge in which the target branch opens a triple-quoted string above it.
+        WriteHead("src/a.py", "a = 1\nb = 2\nregion = os.getenv('ACME_TOKEN')\n");
+        var head = CommitHead();
+        WriteHead("src/a.py", "a = \"\"\"\nb = 2\nregion = os.getenv('ACME_TOKEN')\n\"\"\"\n");
+        var diff = Diff("src/a.py", 3, "+region = os.getenv('ACME_TOKEN')");
+        Assert.Equal(1, Count(Build(diff, repoRoot: _dir, headSha: head), CallerImpactCodes.NewEnvironmentVariable));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("HEAD")]
+    [InlineData("0123456789abcdef0123456789abcdef01234567")]
+    public void HeadCommitMissingMalformedOrNotFound_ReadsTheLinesOnTheirOwn(string? headSha)
+    {
+        // Read on its own, the line holds a triple quote, so its read counts; only the state of the head commit would make it text.
+        WriteHead("src/a.py", "help = \"\"\"start\nos.getenv('ACME_TOKEN') is read\"\"\"\n");
+        CommitHead();
+        var diff = Diff("src/a.py", 1, "+help = \"\"\"start", "+os.getenv('ACME_TOKEN') is read\"\"\"");
+        Assert.Equal(1, Count(Build(diff, repoRoot: _dir, headSha: headSha), CallerImpactCodes.NewEnvironmentVariable));
     }
 
     [Fact]
@@ -567,6 +615,7 @@ public class CallerImpactTests : IDisposable
     [InlineData("src/d.tsx", "const p = <p>Use ` here</p>;", "const k = process.env.ACME_TOKEN;")]
     [InlineData("src/e.rs", "/* outer /* inner */ \" */", "let v = env::var(\"ACME_TOKEN\");")]
     [InlineData("src/Q.cs", "var q = @\"\"\"\";", "var x = Environment.GetEnvironmentVariable(\"ACME_TOKEN\");")]
+    [InlineData("src/R.cs", "#region Use @\"paths", "var k = process.env.ACME_TOKEN;")]
     public void UnknownStringForm_DoesNotHideTheReadBelow(string file, string first, string second)
     {
         Assert.Equal((1, 1), CountBoth(file, first, second));
@@ -587,17 +636,29 @@ public class CallerImpactTests : IDisposable
         var lines = new[] { "+help = \"\"\"start", "+os.getenv('ACME_TOKEN') is read\"\"\"" };
         // The file at head has one more line at the top, so line 2 of the hunk is not line 2 of the file: the line is read on its own and its read counts.
         WriteHead("src/a.py", "pad = 1\nhelp = \"\"\"start\nos.getenv('ACME_TOKEN') is read\"\"\"\n");
-        Assert.Equal(1, Count(Build(Diff("src/a.py", 1, lines), repoRoot: _dir), CallerImpactCodes.NewEnvironmentVariable));
+        Assert.Equal(1, Count(Build(Diff("src/a.py", 1, lines), repoRoot: _dir, headSha: CommitHead()), CallerImpactCodes.NewEnvironmentVariable));
         // A line above the hunk is over the length limit, so the state below it is unknown.
         WriteHead("src/b.py", "s = '" + new string('x', SafeFileReader.MaxLineLength) + "'\nhelp = \"\"\"start\nos.getenv('ACME_TOKEN') is read\"\"\"\n");
-        Assert.Equal(1, Count(Build(Diff("src/b.py", 2, lines), repoRoot: _dir), CallerImpactCodes.NewEnvironmentVariable));
+        Assert.Equal(1, Count(Build(Diff("src/b.py", 2, lines), repoRoot: _dir, headSha: CommitHead()), CallerImpactCodes.NewEnvironmentVariable));
         // A line that ends inside a plain string with no backslash leaves the state unknown from there on.
         WriteHead("src/c.py", "s = \"unclosed\nhelp = \"\"\"start\nos.getenv('ACME_TOKEN') is read\"\"\"\n");
-        Assert.Equal(1, Count(Build(Diff("src/c.py", 2, lines), repoRoot: _dir), CallerImpactCodes.NewEnvironmentVariable));
+        Assert.Equal(1, Count(Build(Diff("src/c.py", 2, lines), repoRoot: _dir, headSha: CommitHead()), CallerImpactCodes.NewEnvironmentVariable));
         // A removed line is not in the file at head, so it is read on its own.
         WriteHead("src/d.py", "help = \"\"\"start\nend\"\"\"\n");
         var removed = Diff("src/d.py", 1, "help = \"\"\"start", "-os.getenv('ACME_OLD') is text", "end\"\"\"");
-        Assert.Equal(1, Count(Build(removed, repoRoot: _dir), CallerImpactCodes.RemovedEnvironmentVariable));
+        Assert.Equal(1, Count(Build(removed, repoRoot: _dir, headSha: CommitHead()), CallerImpactCodes.RemovedEnvironmentVariable));
+    }
+
+    // The time to walk the string state of a file of the test folder over every line, in this process. The git read of the head commit runs other
+    // processes, so it is left out: a busy machine would slow it, not the scan.
+    private TimeSpan TimeToScan(string file)
+    {
+        var lines = File.ReadAllText(Path.Combine(_dir, file)).Split('\n');
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var state = SourceStringScan.FileState.Of(lines, file)!;
+        for (var i = 0; i < lines.Length; i++)
+            state.MaskAt(i, lines[i]);
+        return watch.Elapsed;
     }
 
     [Fact]
@@ -607,10 +668,9 @@ public class CallerImpactTests : IDisposable
         var lines = Enumerable.Range(0, 2_000).Select(i => $"os.getenv('ACME_{i % 50}') is text in the string {i,6}").Prepend("help = \"\"\"start").Append("\"\"\"").ToList();
         WriteHead("src/big.py", string.Join("\n", lines) + "\n" + new string('"', 100_000) + "\n");
         var diff = Diff("src/big.py", 1, lines.Select(l => "+" + l).ToArray());
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        var impact = Build(diff, repoRoot: _dir);
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), watch.Elapsed.ToString());
+        var impact = Build(diff, repoRoot: _dir, headSha: CommitHead());
         Assert.DoesNotContain(impact.Changes, c => c.Code == CallerImpactCodes.NewEnvironmentVariable);
+        Assert.True(TimeToScan("src/big.py") is var elapsed && elapsed < TimeSpan.FromSeconds(1), elapsed.ToString());
     }
 
     // Lines that each open more strings and holes: past the most open frames that the state carries, the lines below are read on their own, so the
@@ -624,10 +684,10 @@ public class CallerImpactTests : IDisposable
         var lines = Enumerable.Repeat(opener, count).Append(read).ToArray();
         WriteHead(file, string.Join("\n", lines) + "\n");
         var diff = Diff(file, 1, lines.Select(l => "+" + l).ToArray());
+        var head = CommitHead();
         var before = GC.GetAllocatedBytesForCurrentThread();
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        var impact = Build(diff, repoRoot: _dir);
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), watch.Elapsed.ToString());
+        var impact = Build(diff, repoRoot: _dir, headSha: head);
+        Assert.True(TimeToScan(file) is var elapsed && elapsed < TimeSpan.FromSeconds(1), elapsed.ToString());
         Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 50_000_000, (GC.GetAllocatedBytesForCurrentThread() - before).ToString());
         Assert.Equal(1, Count(impact, CallerImpactCodes.NewEnvironmentVariable));
         // The same opener nested 64 times on one line.
