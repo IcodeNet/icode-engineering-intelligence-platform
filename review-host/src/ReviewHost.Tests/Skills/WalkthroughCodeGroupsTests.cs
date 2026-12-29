@@ -494,6 +494,21 @@ public class WalkthroughCodeGroupsTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AJoinerJustBeforeTheLineCut_ThenAFullStop_NamesTheSourceAsWithoutTheCut(bool atTheCut)
+    {
+        // The kept text ends in the joiner and the line goes on with a full stop and a space; the same words on a short line name Rules.cs too.
+        var files = new[] { "src/Orders/Rules.cs", "docs/rules.md" };
+        var pad = atTheCut ? new string(' ', WalkthroughCodeGroups.MaxLineLength - "Rules.cs\u200D".Length) : " ";
+        var diff = FileDiff(files[0], 1, 0) + FileDiff(files[1], 1, 0, "", $"+{pad}Rules.cs\u200D. More text.");
+
+        var walkthrough = ChangeWalkthroughBuilder.Build(files, diff)!;
+
+        Assert.Equal(files, Group(walkthrough, files[0]).Files.Select(f => f.Path));
+    }
+
+    [Theory]
     [InlineData("a")]
     [InlineData("e\u0301")]
     [InlineData("\u200D")]
