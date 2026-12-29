@@ -206,7 +206,7 @@ GitHub's [SARIF support for code scanning](https://docs.github.com/en/code-secur
 
 ## Analysis limits
 
-`run-summary.json` has a `Limits` array (since 1.5) that lists where the analysis of the run was limited. It is always written, and is an empty array when nothing was limited. Each entry has `Area` (the part of the analysis, for example `PrRisk.BlastRadius`, `PrRisk.HotspotChurn`, `SarifIngest`, `SafeFileReader`, `AI`, `CustomRules`, `Paths`, `Diff` or `Report.CallView`), `Kind`, `Detail` (one sentence) and `Count` (how many files, results or commits were affected, or `null`). `Kind` is one of:
+`run-summary.json` has a `Limits` array (since 1.5) that lists where the analysis of the run was limited. It is always written, and is an empty array when nothing was limited. Each entry has `Area` (the part of the analysis, for example `PrRisk.BlastRadius`, `PrRisk.HotspotChurn`, `SarifIngest`, `SafeFileReader`, `AI`, `CustomRules`, `Paths`, `Diff`, `Report.CallView` or `Report.CallerImpact`), `Kind`, `Detail` (one sentence) and `Count` (how many files, results or commits were affected, or `null`). `Kind` is one of:
 
 | Kind | Meaning |
 |------|---------|
@@ -369,12 +369,12 @@ A `risk-tier-*` reason names where the tier comes from: the risk score from 0 to
 
 ### Callers and operators
 
-`SecuritySurface.CallerImpact` (since 1.17) says whether the people who call or run the code need to change anything: the [callers and operators](wiki/Policy-cookbook.md#callers-and-operators) line under the security surface block of `report.md`. It is never `null` when `SecuritySurface` is set. It never moves the rating and never affects the gate. A reader of 1.16 or earlier finds no `CallerImpact` and treats it as absent.
+`SecuritySurface.CallerImpact` (since 1.17) says whether the people who call or run the code need to change anything: the [callers and operators](wiki/Policy-cookbook.md#callers-and-operators) line under the security surface block of `report.md`. It is never `null` when `SecuritySurface` is set. It never moves the rating and never affects the gate. A reader of 1.16 or earlier finds no `CallerImpact` and treats it as absent. The schema states the bounds with `minimum`: 1 for each `Count` and 0 for `Total`.
 
 | Property | Meaning |
 |----------|---------|
 | `Changes` | Every kind of change that was found, in the order of the table below. Each has a `Code`, a `Count` (at least 1) of the signatures, inputs, keys, names or files it counts, and a `Text`, a fixed phrase with that count that never holds a file name, key, variable name or line of the change. An empty array means "no change needed". |
-| `Total` | The sum of the counts, as the line shows it ("2 changes"); `0` means no change needed. |
+| `Total` | The sum of the counts, as the line shows it ("2 changes"), never below `0`; `0` means no change needed. |
 | `AiReading` | "AI reading: not checked (AI review is off)." or, with AI review on, "AI reading: not checked (the AI review does not read the impact on callers and operators)." |
 
 | Code | What it counts | Text, for example |

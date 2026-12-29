@@ -18,6 +18,9 @@ internal sealed class CallerImpactFileRules(string? repoRoot, string? repository
 
     public string? RepositoryPolicyPath { get; } = repositoryPolicyPath;
 
+    /// <summary>The matches of the run that ran past their time limit.</summary>
+    public CallerImpactTimeouts Timeouts { get; } = new();
+
     /// <summary>The lines of the file at head, or null when there is no checkout, the file cannot be read safely, or the read cap is spent.</summary>
     public string[]? HeadLines(string file)
     {
@@ -58,10 +61,12 @@ internal readonly record struct YamlKeyLine(string[] Parents, string Key, string
 /// <c>on.workflow_call.inputs</c>). It reads key lines only, so a list item or a block of text does not move it; the lines inside a quoted value that runs
 /// over several lines, and those inside a block scalar (also after an anchor or a tag, and also one that is a list entry, as in <c>- |</c> or <c>- - |</c>), are no keys. A mapping that carries only an anchor (<c>gate: &amp;settings</c>) is a parent like any other. A flow mapping on one line
 /// (<c>{id: a, mode: error}</c>, as a value or as a list entry) gives the key paths of its keys through <see cref="ReadPaths"/>. Bounded: a regex with a match
-/// timeout per line.
+/// timeout per line; a match that runs past it counts as no match and is counted in the <see cref="CallerImpactTimeouts"/> the tracker is given.
 /// </summary>
-internal sealed class YamlKeyTracker
+internal sealed class YamlKeyTracker(CallerImpactTimeouts? timeouts = null)
 {
+    private readonly CallerImpactTimeouts _timeouts = timeouts ?? new CallerImpactTimeouts();
+
     /// <summary>Joins the keys of a path; the key pattern never matches it, so a key with a dot in it is not read as two keys.</summary>
     public const char PathSeparator = '\u001f';
 
@@ -180,7 +185,7 @@ internal sealed class YamlKeyTracker
     }
 
     // The keys of a flow mapping on one line, or none when the text is no such mapping or holds quotes or nested brackets, which it does not read.
-    private static List<string> FlowKeys(string text)
+    private List<string> FlowKeys(string text)
     {
         if (text.Length < 2 || text[0] != '{' || text[^1] != '}' || text[1..^1].IndexOfAny(['{', '}', '[', ']', '"', '\'']) >= 0)
             return [];
@@ -207,7 +212,7 @@ internal sealed class YamlKeyTracker
     }
 
     // The value after its anchors (&name) and tags (!!str).
-    private static string Body(string value) => value[Math.Min(value.Length, Match(Properties, value + " ")?.Length ?? 0)..];
+    private string Body(string value) => value[Math.Min(value.Length, Match(Properties, value + " ")?.Length ?? 0)..];
 
     // True when the value (after its anchors and tags) starts a block scalar: | or >, with any chomping or indentation indicators after it.
     private static bool StartsBlock(string body) => body.Length > 0 && body[0] is '|' or '>';
@@ -216,7 +221,7 @@ internal sealed class YamlKeyTracker
     private bool InBlock(int indent) => _stack.Any(s => s.Block && s.Indent < indent);
 
     // The quote that a value opens, after its anchors and tags, and does not close on its line, or none.
-    private static char StartQuote(string raw)
+    private char StartQuote(string raw)
     {
         var text = raw[(Match(Properties, raw)?.Length ?? 0)..];
         return text.Length > 0 && text[0] is '"' or '\'' ? OpenQuote(text, 1, text[0]) : '\0';
@@ -237,18 +242,7 @@ internal sealed class YamlKeyTracker
         return quote;
     }
 
-    private static Match? Match(Regex regex, string code)
-    {
-        try
-        {
-            var match = regex.Match(code);
-            return match.Success ? match : null;
-        }
-        catch (RegexMatchTimeoutException)
-        {
-            return null;
-        }
-    }
+    private Match? Match(Regex regex, string code) => _timeouts.Match(regex, code);
 
     // The value without a trailing comment; a value that is only a comment is empty.
     private static string Value(string raw)

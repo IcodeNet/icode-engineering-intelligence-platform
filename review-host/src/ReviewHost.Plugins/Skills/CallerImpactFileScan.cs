@@ -45,9 +45,9 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
     };
 
     // The keys above a line: the new side for added and context lines, the old side for removed and context lines, so a removed mapping is never the parent of added lines.
-    private readonly YamlKeyTracker _tracker = new();
-    private readonly YamlKeyTracker _oldTracker = new();
-    private readonly YamlKeyTracker _head = new();
+    private readonly YamlKeyTracker _tracker = new(rules.Timeouts);
+    private readonly YamlKeyTracker _oldTracker = new(rules.Timeouts);
+    private readonly YamlKeyTracker _head = new(rules.Timeouts);
     private int _headLine;
     private bool? _headEndsInQuote;
     private bool _oldStarted;
@@ -97,7 +97,7 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
     {
         if (_headEndsInQuote is { } known)
             return known;
-        var tracker = new YamlKeyTracker();
+        var tracker = new YamlKeyTracker(rules.Timeouts);
         foreach (var line in lines)
             tracker.Read(line);
         _headEndsInQuote = tracker.InQuote;
@@ -233,14 +233,7 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
             return [];
         if (kind == CallerImpactFileKind.ExampleEnvironment)
             return Match(EnvironmentKey, code, "n") is { } key ? [key] : [];
-        try
-        {
-            return EnvironmentRead.Matches(code).Select(m => m.Groups["n"].Value).ToList();
-        }
-        catch (RegexMatchTimeoutException)
-        {
-            return [];
-        }
+        return rules.Timeouts.Matches(EnvironmentRead, code).Where(m => !SourceStringScan.InString(code, m.Index, file)).Select(m => m.Groups["n"].Value).ToList();
     }
 
     private static bool IsComment(string code)
@@ -307,23 +300,12 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
     {
         if (kind != CallerImpactFileKind.Policy || _removedKeys.Count == 0 || rules.HeadLines(file) is not { } lines)
             return null;
-        var tracker = new YamlKeyTracker();
+        var tracker = new YamlKeyTracker(rules.Timeouts);
         var paths = new HashSet<string>(StringComparer.Ordinal);
         foreach (var line in lines)
             paths.UnionWith(tracker.ReadPaths(line));
         return tracker.InQuote ? null : paths;
     }
 
-    private static string? Match(Regex regex, string code, string group)
-    {
-        try
-        {
-            var match = regex.Match(code);
-            return match.Success ? match.Groups[group].Value : null;
-        }
-        catch (RegexMatchTimeoutException)
-        {
-            return null;
-        }
-    }
+    private string? Match(Regex regex, string code, string group) => rules.Timeouts.Match(regex, code)?.Groups[group].Value;
 }

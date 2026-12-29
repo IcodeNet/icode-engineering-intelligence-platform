@@ -211,6 +211,17 @@ public class CallerImpactTests : IDisposable
     }
 
     [Fact]
+    public void RemovedMapping_IsNotTheParentOfAddedLines()
+    {
+        // The new side puts region under inputs, next to token: a new required input. The removed outputs mapping above it is not its parent, so the
+        // removed output counts once and region is not taken for an output.
+        var diff = Diff("action.yml", 1, "inputs:", "  token:", "    description: The token", "-outputs:", "-  result:", "+  region:", "+    required: true");
+        var impact = Build(diff);
+        Assert.Equal(1, Count(impact, CallerImpactCodes.RequiredInput));
+        Assert.Equal(1, Count(impact, CallerImpactCodes.RemovedInputOrOutput));
+    }
+
+    [Fact]
     public void KeyWithADot_IsNotTheSamePathAsTheNestedKey()
     {
         // At head gate holds legacy; the literal key "gate.legacy" that the change removes is another key.
@@ -452,6 +463,35 @@ public class CallerImpactTests : IDisposable
         Assert.Empty(Build(Diff("src/c.ts", 2, "+const b = process.env.ACME_KEY;"), repoRoot: _dir).Changes);
     }
 
+    [Theory]
+    [InlineData("src/a.ts", "+console.log(\"set process.env.ACME_TOKEN first\");")]
+    [InlineData("src/a.ts", "+const help = 'read process.env[\"ACME_TOKEN\"] at start';")]
+    [InlineData("src/a.ts", "+const help = `set process.env.ACME_TOKEN first`;")]
+    [InlineData("src/a.py", "+print(\"call os.getenv('ACME_TOKEN') first\")")]
+    [InlineData("src/a.py", "+print(f\"{{os.environ['ACME_TOKEN']}}\")")]
+    [InlineData("src/A.cs", "+var help = \"set Environment.GetEnvironmentVariable(\\\"ACME_TOKEN\\\") first\";")]
+    [InlineData("src/A.cs", "+var help = $\"value: {{Environment.GetEnvironmentVariable(\\\"X\\\")}}\".Replace(\"process.env.ACME_TOKEN\", \"\");")]
+    public void VariableNameInsideAString_IsNoRead(string file, string line)
+    {
+        Assert.Empty(Build(Diff(file, 1, line)).Changes);
+    }
+
+    [Theory]
+    [InlineData("src/a.ts", "+const key = process.env.ACME_TOKEN ?? \"none\";")]
+    [InlineData("src/a.ts", "+const url = `${process.env.ACME_TOKEN}/v1`;")]
+    [InlineData("src/a.ts", "+const url = `${a ? \"x\" : process.env.ACME_TOKEN}/v1`;")]
+    [InlineData("src/a.ts", "+log(\"before\", process.env.ACME_TOKEN, 'after');")]
+    [InlineData("src/a.py", "+region = os.environ['ACME_TOKEN']")]
+    [InlineData("src/a.py", "+print(f\"{os.environ['ACME_TOKEN']}\")")]
+    [InlineData("src/A.cs", "+var token = Environment.GetEnvironmentVariable(\"ACME_TOKEN\");")]
+    [InlineData("src/A.cs", "+var text = $\"token {Environment.GetEnvironmentVariable(\"ACME_TOKEN\")}\";")]
+    [InlineData("src/a.rb", "+puts \"token #{ENV['ACME_TOKEN']}\"")]
+    [InlineData("src/a.rs", "+fn token<'a>(x: &'a str) -> String { env::var(\"ACME_TOKEN\").unwrap() }")]
+    public void RealRead_StillCounts_NextToStrings(string file, string line)
+    {
+        Assert.Equal(1, Count(Build(Diff(file, 1, line)), CallerImpactCodes.NewEnvironmentVariable));
+    }
+
     [Fact]
     public void ExampleEnvironmentFile_NewKey_IsANewVariable_AndAConfigurationFile()
     {
@@ -539,6 +579,27 @@ public class CallerImpactTests : IDisposable
         // A file read before the cap is still served from what was read.
         Assert.NotNull(rules.HeadLines("src/s0.ts"));
         Assert.Null(new CallerImpactFileRules(null, null).HeadLines("src/s0.ts"));
+    }
+
+    [Fact]
+    public void APatternPastItsTimeLimit_IsCounted_AndRecorded()
+    {
+        var timeouts = new CallerImpactTimeouts();
+        var slow = new System.Text.RegularExpressions.Regex("^(a+)+$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromMilliseconds(1));
+        Assert.Null(timeouts.Match(slow, new string('a', 5000) + "!"));
+        Assert.Empty(timeouts.Matches(slow, new string('a', 5000) + "!"));
+        Assert.Equal(2, timeouts.Count);
+        var limits = new ReviewHost.Contracts.AnalysisLimits();
+        CallerImpactBuilder.RecordTimeouts(timeouts.Count, limits);
+        var entry = Assert.Single(limits.Snapshot());
+        Assert.Equal((CallerImpactBuilder.LimitArea, ReviewHost.Contracts.AnalysisLimitKinds.Timeout, 2), (entry.Area, entry.Kind, entry.Count));
+        CallerImpactBuilder.RecordTimeouts(0, limits);
+        Assert.Single(limits.Snapshot());
+
+        // A run whose patterns all finish in time records nothing.
+        var quiet = new ReviewHost.Contracts.AnalysisLimits();
+        CallerImpactBuilder.Build(new CallerImpactInput(["src/a.ts"], Diff("src/a.ts", 1, "+const k = process.env.ACME_KEY;"), false, Limits: quiet));
+        Assert.True(quiet.IsEmpty);
     }
 
     [Fact]

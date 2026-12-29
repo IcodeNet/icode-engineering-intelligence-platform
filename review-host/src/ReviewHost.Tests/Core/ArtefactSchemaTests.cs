@@ -497,6 +497,30 @@ public class ArtefactSchemaTests : IDisposable
     }
 
     [Fact]
+    public void Validator_RejectsACallerImpactCountBelowOne_AndANegativeTotal()
+    {
+        WriteRich();
+        using var schemaDoc = ReadJson(SchemaPath("run-summary.schema.json"));
+        var schema = new MiniJsonSchema(schemaDoc.RootElement);
+
+        // A kind of change is listed only when it counts at least one thing.
+        var count = JsonNode.Parse(File.ReadAllText(Path.Combine(Sample("rich"), "run-summary.json")))!.AsObject();
+        count["SecuritySurface"]!["CallerImpact"]!["Changes"]![0]!.AsObject()["Count"] = 0;
+        using (var doc = JsonDocument.Parse(count.ToJsonString()))
+            Assert.Contains(schema.Validate(doc.RootElement, false), e => e.Contains("CallerImpact.Changes[0].Count", StringComparison.Ordinal));
+
+        // A total of 0 means no change needed, and is valid; a total below 0 is not.
+        var zero = JsonNode.Parse(File.ReadAllText(Path.Combine(Sample("rich"), "run-summary.json")))!.AsObject();
+        zero["SecuritySurface"]!["CallerImpact"]!.AsObject()["Changes"] = new JsonArray();
+        zero["SecuritySurface"]!["CallerImpact"]!.AsObject()["Total"] = 0;
+        using (var doc = JsonDocument.Parse(zero.ToJsonString()))
+            Assert.Empty(schema.Validate(doc.RootElement, false));
+        zero["SecuritySurface"]!["CallerImpact"]!.AsObject()["Total"] = -1;
+        using (var doc = JsonDocument.Parse(zero.ToJsonString()))
+            Assert.Contains(schema.Validate(doc.RootElement, false), e => e.Contains("CallerImpact.Total", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Templates_IsWrittenOnEveryRun_InBothRecords_AndNotUsedWithoutASection()
     {
         WriteRich();

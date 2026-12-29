@@ -491,7 +491,8 @@ var mergeRisk = PolicyLoader.LoadReportMergeRisk(effectivePolicyPath).Enabled
 // report.securitySurface.enabled (default on): one rating from Low to High for the security surface of the change, with one line per signal, from the
 // changed paths, the diff (paths.exclude not applied, so an excluded file still counts) and the findings. Display and outputs only: it never changes a
 // finding or the gate. Under the rating, the callers and operators line says whether people who call or run the code need to change anything, from the
-// same changed files and diff, and reads at most CallerImpactBuilder.MaxFilesRead changed files from the checkout.
+// same changed files and diff, and reads at most CallerImpactBuilder.MaxFilesRead changed files from the checkout; its matches that run past their time
+// limit are recorded in one Report.CallerImpact limit.
 SecuritySurfaceSummary? securitySurface = null;
 if (PolicyLoader.LoadReportSecuritySurface(effectivePolicyPath).Enabled)
 {
@@ -503,7 +504,8 @@ if (PolicyLoader.LoadReportSecuritySurface(effectivePolicyPath).Enabled)
         pluginOutcomes.Any(o => o.Name == ReviewHost.Skills.DependencyReviewSkill.RuleName && o.Status == "success"),
         policyRelative != null && !policyRelative.StartsWith("../", StringComparison.Ordinal) ? policyRelative : null,
         aiAudit.Enabled && plugins.Any(p => p.Name == AIPluginNames.AICodeReview),
-        repoRoot));
+        repoRoot,
+        context.Limits));
 }
 // report.changeType.enabled (default on): the kind of change and, for a bug fix, the severity of the issue fixed, from the title prefix (or the branch name
 // prefix, or "no behaviour change" in the description), the labels of the linked issues the host read and every changed file (paths.exclude not applied),
