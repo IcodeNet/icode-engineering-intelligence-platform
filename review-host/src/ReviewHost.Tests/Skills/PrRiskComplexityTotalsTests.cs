@@ -8,6 +8,7 @@ namespace ReviewHost.Tests.Skills;
 /// The AST totals of the conditional, branching, cyclomatic and cognitive dimensions, and the AST maximum of the nesting dimension, read the
 /// functions of source files only: functions in test files (<c>ReviewEffortEstimator.IsTest</c>) are left out, so a pull request that is mostly
 /// tests does not score as complex code. A function in a test file that is over its own limits still gets its <c>PrRisk-FunctionComplexity</c> finding.
+/// In the cyclomatic total a nested lambda or callback adds only its decisions, not its base of 1.
 /// </summary>
 public class PrRiskComplexityTotalsTests : IDisposable
 {
@@ -109,6 +110,82 @@ public class PrRiskComplexityTotalsTests : IDisposable
         Assert.Equal(DimensionSeverityLevel.Low, Dimension(skill, "NestingDepth").Level);
     }
 
+    /// <summary>
+    /// Thirty trivial nested callbacks (such as <c>x =&gt; x.Id</c>) add nothing to the PR total of the cyclomatic dimension: a nested lambda adds
+    /// only its decisions, not its base of 1. The enclosing function keeps its base of 1, so the total is 1. Each callback keeps its own value of 1.
+    /// </summary>
+    [Theory]
+    [InlineData("src/orders/OrderIds.cs")]
+    [InlineData("src/orders/orderIds.ts")]
+    [InlineData("src/orders/orderIds.js")]
+    [InlineData("src/orders/order_ids.py")]
+    public void ThirtyTrivialNestedLambdas_AddNothingToThePrCyclomaticTotal(string path)
+    {
+        var root = WriteRepo((path, LambdaFunction(path, 30, ternary: false)));
+
+        var (skill, findings) = Run(root, path);
+
+        var cyclomatic = Dimension(skill, "CyclomaticComplexity");
+        Assert.StartsWith("Cyclomatic complexity: PR total 1 in source files", cyclomatic.Summary);
+        Assert.Equal(1.0 / 30, cyclomatic.RawScore, 6);
+        Assert.Equal(DimensionSeverityLevel.Low, cyclomatic.Level);
+        Assert.DoesNotContain(findings, f => f.Id == "PrRisk-FunctionComplexity");
+    }
+
+    /// <summary>A nested lambda with one ternary adds its one decision to the PR total: 1 for the enclosing function plus 1.</summary>
+    [Theory]
+    [InlineData("src/orders/OrderIds.cs")]
+    [InlineData("src/orders/orderIds.ts")]
+    [InlineData("src/orders/orderIds.js")]
+    [InlineData("src/orders/order_ids.py")]
+    public void ANestedLambdaWithATernary_AddsOneToThePrCyclomaticTotal(string path)
+    {
+        var root = WriteRepo((path, LambdaFunction(path, 1, ternary: true)));
+
+        var (skill, _) = Run(root, path);
+
+        Assert.StartsWith("Cyclomatic complexity: PR total 2 in source files", Dimension(skill, "CyclomaticComplexity").Summary);
+    }
+
+    /// <summary>Each nested lambda keeps its own cyclomatic value (1 plus its decisions), so the per-function limit reads the same value as before.</summary>
+    [Theory]
+    [InlineData("src/orders/OrderIds.cs", "c_sharp")]
+    [InlineData("src/orders/orderIds.ts", "typescript")]
+    [InlineData("src/orders/orderIds.js", "javascript")]
+    [InlineData("src/orders/order_ids.py", "python")]
+    public void ANestedLambda_KeepsItsOwnCyclomaticValue(string path, string language)
+    {
+        using var service = new ReviewHost.Skills.AstMetrics.AstMetricsService();
+        var functions = service.ParseFile(path, LambdaFunction(path, 2, ternary: true), language);
+
+        Assert.Equal(3, functions.Count);
+        Assert.False(functions[0].IsNestedLambda);
+        Assert.Equal((1, 1), (functions[0].CyclomaticComplexity, functions[0].CyclomaticInPrTotal));
+        Assert.All(functions.Skip(1), f => Assert.True(f.IsNestedLambda));
+        Assert.All(functions.Skip(1), f => Assert.Equal((2, 1), (f.CyclomaticComplexity, f.CyclomaticInPrTotal)));
+    }
+
+    /// <summary>
+    /// A named nested function (a TypeScript nested function declaration, a C# local function, a Python nested <c>def</c>) keeps its base of 1 in the
+    /// PR total, as a top-level function does, and so does a lambda that is not inside another function, such as a module-level arrow function.
+    /// </summary>
+    [Fact]
+    public void NamedNestedFunctionsAndTopLevelLambdas_KeepTheirBaseInThePrTotal()
+    {
+        const string ts = "src/orders/orderIds.ts";
+        const string cs = "src/orders/OrderIds.cs";
+        const string py = "src/orders/order_ids.py";
+        var root = WriteRepo(
+            (ts, "export function outer(): number {\n  function inner(): number { return 1; }\n  return inner();\n}\nexport const topLevel = (x: number) => x + 1;\n"),
+            (cs, "public class OrderIds {\n  public int Outer() {\n    int Inner() { return 1; }\n    return Inner();\n  }\n}\n"),
+            (py, "def outer():\n    def inner():\n        return 1\n    return inner()\n"));
+
+        var (skill, _) = Run(root, ts, cs, py);
+
+        // TypeScript: outer, inner and topLevel; C#: Outer and Inner; Python: outer and inner. Each adds its base of 1.
+        Assert.StartsWith("Cyclomatic complexity: PR total 7 in source files", Dimension(skill, "CyclomaticComplexity").Summary);
+    }
+
     private (PrRiskSkill Skill, IReadOnlyList<Finding> Findings) Run(string root, params string[] changedFiles)
     {
         var policy = Path.Combine(Path.GetTempPath(), $"eip-prrisk-totals-{Guid.NewGuid():N}.yml");
@@ -133,6 +210,33 @@ public class PrRiskComplexityTotalsTests : IDisposable
             File.WriteAllText(full, code);
         }
         return root;
+    }
+
+    /// <summary>
+    /// One function in the language of <paramref name="path"/> holding <paramref name="lambdas"/> nested callbacks, each a trivial <c>x =&gt; x.Id</c>,
+    /// or with <paramref name="ternary"/> a callback with one ternary.
+    /// </summary>
+    private static string LambdaFunction(string path, int lambdas, bool ternary)
+    {
+        var code = new StringBuilder();
+        switch (Path.GetExtension(path))
+        {
+            case ".cs":
+                code.Append("public class OrderIds {\n  public void Collect(List<Order> orders) {\n");
+                for (var i = 1; i <= lambdas; i++)
+                    code.Append(ternary ? $"    var ids{i} = orders.Select(x => x.Id > {i} ? x.Id : 0);\n" : $"    var ids{i} = orders.Select(x => x.Id);\n");
+                return code.Append("  }\n}\n").ToString();
+            case ".py":
+                code.Append("def collect(orders):\n");
+                for (var i = 1; i <= lambdas; i++)
+                    code.Append(ternary ? $"    ids{i} = map(lambda x: x.id if x.id > {i} else 0, orders)\n" : $"    ids{i} = map(lambda x: x.id, orders)\n");
+                return code.Append("    return None\n").ToString();
+            default:
+                code.Append("export function collect(orders) {\n");
+                for (var i = 1; i <= lambdas; i++)
+                    code.Append(ternary ? $"  orders.map(x => x.id > {i} ? x.id : 0);\n" : $"  orders.map(x => x.id);\n");
+                return code.Append("}\n").ToString();
+        }
     }
 
     /// <summary>A function with <paramref name="ifs"/> flat ifs that each return, then a last return.</summary>

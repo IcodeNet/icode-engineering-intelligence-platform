@@ -70,8 +70,11 @@ internal static class AstMetricsCache
     /// </summary>
     public static string TestsLeftOutNote => TestFunctionsLeftOut is var n && n > 0 ? $"{n} test function(s) left out" : "no test functions changed";
 
-    /// <summary>Total cyclomatic complexity across the touched functions in source files (tests left out).</summary>
-    public static int TotalCyclomaticComplexity => SourceMetrics.Sum(f => f.CyclomaticComplexity);
+    /// <summary>
+    /// Total cyclomatic complexity across the touched functions in source files (tests left out). A nested lambda or callback adds only its
+    /// decisions, not its base of 1 (<see cref="FunctionMetrics.CyclomaticInPrTotal"/>), so many trivial callbacks such as <c>x =&gt; x.Id</c> add nothing.
+    /// </summary>
+    public static int TotalCyclomaticComplexity => SourceMetrics.Sum(f => f.CyclomaticInPrTotal);
 
     /// <summary>Total cognitive complexity across the touched functions in source files (tests left out).</summary>
     public static int TotalCognitiveComplexity => SourceMetrics.Sum(f => f.CognitiveComplexity);

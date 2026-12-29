@@ -19,7 +19,7 @@ internal sealed class ComplexityVisitor
     public IReadOnlyList<FunctionMetrics> Visit(Node root)
     {
         _results.Clear();
-        WalkForFunctions(root);
+        WalkForFunctions(root, insideFunction: false);
         return _results;
     }
 
@@ -27,17 +27,20 @@ internal sealed class ComplexityVisitor
     /// Adds the metrics of every function under <paramref name="node"/>, in source order, the enclosing function before the functions nested in it.
     /// The walk goes on into a function's body, so a nested function (a local function, a lambda, an arrow function or callback, a nested <c>def</c>)
     /// gets metrics of its own. Its decisions count there only: <see cref="WalkChildren"/> leaves it out of the enclosing function's counts.
+    /// A function with no name of its own (<see cref="LanguageMap.AnonymousFunctionNodeTypes"/>) inside another function is marked
+    /// <see cref="FunctionMetrics.IsNestedLambda"/>, so the PR total counts its decisions but not its base of 1.
     /// </summary>
-    private void WalkForFunctions(Node node)
+    private void WalkForFunctions(Node node, bool insideFunction)
     {
-        if (LanguageMap.FunctionNodeTypes.Contains(node.Type))
-            _results.Add(AnalyzeFunction(node));
+        var isFunction = LanguageMap.FunctionNodeTypes.Contains(node.Type);
+        if (isFunction)
+            _results.Add(AnalyzeFunction(node, isNestedLambda: insideFunction && LanguageMap.AnonymousFunctionNodeTypes.Contains(node.Type)));
 
         foreach (var child in node.NamedChildren)
-            WalkForFunctions(child);
+            WalkForFunctions(child, insideFunction || isFunction);
     }
 
-    private FunctionMetrics AnalyzeFunction(Node funcNode)
+    private FunctionMetrics AnalyzeFunction(Node funcNode, bool isNestedLambda)
     {
         var name = ResolveFunctionName(funcNode);
         var startLine = (int)funcNode.StartPosition.Row + 1;
@@ -62,6 +65,7 @@ internal sealed class ComplexityVisitor
             MaxNestingDepth = maxNesting,
             ConditionalCount = conditionals,
             BranchingCount = branching,
+            IsNestedLambda = isNestedLambda,
         };
     }
 
