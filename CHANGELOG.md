@@ -20,6 +20,7 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ### Fixed
 
+- **A test pins the zero-width joiner at the walkthrough line cut.** The walkthrough reads each line of a document up to 1,000 characters. When the kept part of a line ends in a zero-width joiner (U+200D, an invisible character that joins emoji) and a full stop and a space follow just past the cut, the name before the joiner is read, as the same words on a short line are: `Rules.cs`, U+200D, `.` names `Rules.cs` either way. The [walkthrough](docs/wiki/Policy-cookbook.md#walkthrough) says so. Only tests and documentation change; no review result changes.
 - **The rule-category scan sees a call through a type alias or with type arguments.** The test that checks every rule in the Review Host source has a category entry also counts and reads a call to `PrHygieneSkill.Make` made through a type alias (a second name for the type, such as `using PH = ReviewHost.Skills.PrHygieneSkill;` then `PH.Make(...)`, in the file that declares it, or in every file for a `global using`) and a call with type arguments (`Make<T>(...)`). Before, the scan saw neither, so a rule named that way could have had no category entry without failing the test. The scan still does not see type arguments that hold their own brackets (`Make<List<int>>(...)`), bare `Make(...)` calls that rely on a `global using static` in another file, or a `<Using>` item for the helper in a project file; none of these is used today. Only the test changes; no finding, report or artefact changes.
 
 ## [1.11.0]
