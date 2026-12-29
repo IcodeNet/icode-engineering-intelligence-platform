@@ -262,9 +262,9 @@ public class PolicyLoaderLastSplitSnapshotTests : IDisposable
             overrides);
         Assert.Equal(
             """
-            prHygiene.overrides.checks[3]: 'nope' is not a pre-merge check id (title, description, linked-work-item, linked-issue, scope); ignored
-            prHygiene.overrides.checks[4]: '' is not a pre-merge check id (title, description, linked-work-item, linked-issue, scope); ignored
-            prHygiene.overrides.checks[5]: '' is not a pre-merge check id (title, description, linked-work-item, linked-issue, scope); ignored
+            prHygiene.overrides.checks[3]: 'nope' is not a pre-merge check id (title, description, linked-work-item, linked-issue, scope, docstrings); ignored
+            prHygiene.overrides.checks[4]: '' is not a pre-merge check id (title, description, linked-work-item, linked-issue, scope, docstrings); ignored
+            prHygiene.overrides.checks[5]: '' is not a pre-merge check id (title, description, linked-work-item, linked-issue, scope, docstrings); ignored
             prHygiene.overrides.allowedUsers[19]: 'bad user' is not a GitHub login; ignored
             prHygiene.overrides.allowedUsers: more than 20 logins; the later entries are ignored
             """.Replace("\r\n", "\n"),

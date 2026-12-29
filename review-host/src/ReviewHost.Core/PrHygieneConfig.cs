@@ -228,7 +228,7 @@ public sealed record PrOverridesRule
     /// <summary><c>prHygiene.overrides.enabled</c>: allow <c>/eip override</c> for this repository. Default false.</summary>
     public bool Enabled { get; init; }
     /// <summary>
-    /// <c>prHygiene.overrides.checks</c>: the check ids (<see cref="PreMergeCheckCodes"/>) that can be overridden, in canonical form. An empty list allows none. Only the five
+    /// <c>prHygiene.overrides.checks</c>: the check ids (<see cref="PreMergeCheckCodes"/>) that can be overridden, in canonical form. An empty list allows none. Only the six
     /// pre-merge check ids can appear: no other check, and no secret, Blocker or policy lock finding, has an id that can be listed.
     /// </summary>
     public IReadOnlyList<string> Checks { get; init; } = Array.Empty<string>();

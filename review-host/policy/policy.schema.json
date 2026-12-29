@@ -488,7 +488,7 @@
           "type": "object",
           "properties": {
             "enabled": {"type": ["boolean", "integer", "string"], "description": "true: allow /eip override for this repository. Default false."},
-            "checks": {"type": "array", "items": {"type": "string"}, "description": "The check ids that can be overridden: title, description, linked-work-item, linked-issue and scope (letter case, hyphens and invisible characters are ignored; an entry that is none of the five is ignored with a note). An empty list, the default, allows none."},
+            "checks": {"type": "array", "items": {"type": "string"}, "description": "The check ids that can be overridden: title, description, linked-work-item, linked-issue, scope and docstrings (letter case, hyphens and invisible characters are ignored; an entry that is none of the six is ignored with a note). An empty list, the default, allows none."},
             "allowedUsers": {"type": "array", "items": {"type": "string"}, "description": "GitHub logins that may override besides approvers and code owners, at most 20. Each must also have write access."}
           },
           "additionalProperties": false

@@ -49,7 +49,6 @@ public sealed class PrHygieneSkill : IReviewSkill
     /// <summary>
     /// The check id (<see cref="PreMergeCheckCodes"/>) of a finding that the PrHygiene check wrote, or null for every other finding: a finding of another plugin, a
     /// secret, an <c>EIP-Policy-Lock</c> finding or a configuration note belongs to no pre-merge check, so a one-pull-request override never touches it.
-    /// The docstring finding is null too: the docstrings check cannot be overridden (<see cref="PrOverrides.CheckIds"/>).
     /// </summary>
     public static string? CheckIdOfFinding(Finding finding) =>
         finding.SourcePlugin != null && finding.SourcePlugin != PluginName
@@ -61,6 +60,7 @@ public sealed class PrHygieneSkill : IReviewSkill
                 WorkItemRule => PreMergeCheckCodes.LinkedWorkItemId,
                 LinkedIssueRule => PreMergeCheckCodes.LinkedIssueId,
                 ScopeRule => PreMergeCheckCodes.ScopeId,
+                DocstringsRule => PreMergeCheckCodes.DocstringsId,
                 _ => null
             };
 

@@ -178,7 +178,7 @@ public class PolicyLoaderWarningSnapshotTests : IDisposable
         "prHygiene.docstrings.minCoverage: '101' is not a whole number from 0 to 100; using 80",
         "prHygiene.docstrings.excludePaths: expected a list of globs; using the default",
         "prHygiene.docstrings.severity: 'Odd' is not Info, Minor, Major or Blocker; using Minor",
-        "prHygiene.overrides.checks[0]: 'NotACheck' is not a pre-merge check id (title, description, linked-work-item, linked-issue, scope); ignored",
+        "prHygiene.overrides.checks[0]: 'NotACheck' is not a pre-merge check id (title, description, linked-work-item, linked-issue, scope, docstrings); ignored",
         "prHygiene.overrides.allowedUsers[0]: 'not a login!' is not a GitHub login; ignored",
     ];
 }

@@ -67,6 +67,7 @@ CHECKS = {
     "linked-work-item": ("Linked work item", "Checks that the pull request refers to an issue or work item."),
     "linked-issue": ("Linked issue state", "Checks that each issue the pull request closes exists, is open and meets the policy."),
     "scope": ("Changes in scope", "Checks that every changed file is inside the areas that the pull request declares."),
+    "docstrings": ("Docstring coverage", "Checks that enough of the functions the pull request changes have a doc comment (a docstring), against the minimum share in the policy."),
 }
 
 # The mode of a check, in plain English.

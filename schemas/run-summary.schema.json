@@ -986,7 +986,7 @@
       "type": "object",
       "properties": {
         "Check": {
-          "description": "The check id the comment names: title, description, linked-work-item, linked-issue or scope; unknown when the comment names none of them (for example a secret check, which has no id and cannot be overridden). Read a value you do not know as unknown.",
+          "description": "The check id the comment names: title, description, linked-work-item, linked-issue, scope or docstrings; unknown when the comment names none of them (for example a secret check, which has no id and cannot be overridden). Read a value you do not know as unknown.",
           "type": "string",
           "pattern": "^[a-z][a-z-]*$"
         },

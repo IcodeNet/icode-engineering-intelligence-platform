@@ -223,7 +223,7 @@ public class DocstringCoverageTests : IDisposable
     }
 
     [Fact]
-    public void TheArtefactSchemasPage_SaysThatNoCheckRunIsMadeForDocstrings_AndTheCheckRunsScriptHasNone()
+    public void TheArtefactSchemasPage_NamesTheDocstringCheckRun_AndTheCheckRunsScriptHasIt()
     {
         var root = AppContext.BaseDirectory;
         while (!File.Exists(Path.Combine(root, "docs", "artefact-schemas.md")))
@@ -232,8 +232,8 @@ public class DocstringCoverageTests : IDisposable
         var script = File.ReadAllText(Path.Combine(root, ".github", "scripts", "eip-check-runs.py"));
 
         var row = Assert.Single(page, l => l.StartsWith("| `CheckRunsEnabled` |", StringComparison.Ordinal));
-        Assert.Contains("It makes **no check run for `docstrings`**", row);
-        Assert.DoesNotContain("\"docstrings\":", script);
+        Assert.Contains("**EIP pre-merge: Docstring coverage**", row);
+        Assert.Contains("\"docstrings\": (\"Docstring coverage\",", script);
     }
 
     [Fact]
@@ -477,7 +477,7 @@ public class DocstringCoverageTests : IDisposable
         Assert.Equal(DocstringCoverageCheck.CoverageId, finding.Id);
         Assert.Contains("Doc comments on 0 of 1 changed function (0%)", finding.Message);
         Assert.Equal("prHygiene.docstrings", PrHygieneSkill.PolicyKeyOfRule(finding.Rule));
-        Assert.Null(PrHygieneSkill.CheckIdOfFinding(finding));
+        Assert.Equal(PreMergeCheckCodes.DocstringsId, PrHygieneSkill.CheckIdOfFinding(finding));
     }
 
     [Fact]
