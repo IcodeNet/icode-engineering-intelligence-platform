@@ -195,7 +195,7 @@ The owner asked on 27 December 2026 that EIP be at least as useful as CodeRabbit
 
 ### 13. One comment and a short top (S)
 
-- **What it is.** One EIP comment per pull request, opening with the risk badge and a two-line reason, then folded sections with a count in each summary line (findings, walkthrough, pre-merge checks, since last review). The full report appears once.
+- **What it is.** One EIP comment per pull request, opening with one risk headline, the merge risk line, and its short reason, then folded sections with a count in each summary line (findings, walkthrough, pre-merge checks, since last review). The full report appears once.
 - **Who has it.** CodeRabbit's comment opens with merge risk and folds the rest [R6].
 - **How it fits.** A change to the report layout and golden tests; this repository's self-test stops posting its own comment.
 
@@ -209,6 +209,7 @@ The owner asked on 27 December 2026 that EIP be at least as useful as CodeRabbit
 
 - **What it is.** A label such as "Bug fix · severity of the issue fixed: Low", from the title, the linked issue and the files changed, with "not sure" when the signals disagree.
 - **How it fits.** Deterministic rules first (conventional-commit prefixes, issue labels, test-only or docs-only changes); an AI reading only when AI is on.
+- **Delivered:** the folded change type line from the deterministic rules. In `report.md` it follows the merge risk line and the security surface block (which is on by default); in the pull request comment it is lifted to just after the merge risk line, and the security surface block stays further down with the rest of `report.md`. The AI reading is not built yet: the line always says "AI reading: not checked", with AI review off or on. See [Change type](wiki/Policy-cookbook.md#change-type).
 
 ### 16. Related pull requests and issues (M)
 
@@ -285,7 +286,7 @@ On 27 December 2026 the owner compared one CodeRabbit review with EIP's comment 
 
 ### 28. Merge risk as "level N of 5", with one risk headline (S)
 
-- **Partly delivered.** The merge risk line names its place on the scale, for example "Merge risk: Moderate (level 3 of 5)", and `report.md` already has it as its one risk headline, with the PR risk tier in the Dimensions block; see [Merge risk](wiki/Policy-cookbook.md#merge-risk). Still to do: the first line of the pull request comment shows the PR risk tier badge ("Risk: Low") before the merge risk line; that line is built by `.github/scripts/build-pr-comment.sh`, a change for the owner ([issue #425](https://github.com/IcodeNet/icode-engineering-intelligence-platform/issues/425)).
+- **Delivered:** the merge risk line names its place on the scale, for example "Merge risk: Moderate (level 3 of 5)", and it is the one risk headline of `report.md` and of the pull request comment: the comment's first line has no PR risk tier badge, and the badge shows in the collapsed Dimensions block as one input to the merge risk; see [Merge risk](wiki/Policy-cookbook.md#merge-risk).
 - **What it is.** The merge risk line names its place on the scale, for example "Merge risk: Moderate (level 3 of 5)", so a reader knows how far it is from the top without reading the legend. The top of the comment shows one risk, the merge risk, instead of the PR risk tier badge ("Risk: Low") beside a merge risk with another name ("Minimal").
 - **Who has it.** CodeRabbit's comment opens with one merge risk level and a short paragraph of why [R6, R8].
 - **How it fits.** EIP's merge risk already has five levels, Minimal to Critical, so this is a change to the text of the line and to golden tests. The PR risk tier stays in the Dimensions block, where it is one input to the merge risk.
