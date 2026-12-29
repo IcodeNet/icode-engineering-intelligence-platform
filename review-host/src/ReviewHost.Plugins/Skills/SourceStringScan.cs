@@ -25,8 +25,8 @@ namespace ReviewHost.Skills;
 /// <para>
 /// <see cref="StringMask"/> reads a line on its own, so it cannot see a string that opens on an earlier line. It therefore never masks a line that
 /// uses a string form that can run over several lines, and gives a mask only for a line that ends back in code with every string and block comment
-/// closed; any other line gets none, so every read on it counts. <see cref="FileState"/> reads a whole file once and carries the open strings, holes
-/// and block comments from one line to the next, so a line that starts inside a string is masked too.
+/// closed; any other line gets none, so every read on it counts. <see cref="FileState"/> reads a Python, C#, Java or Go file once and carries the
+/// open strings, holes and block comments from one line to the next, so a line that starts inside a string is masked too.
 /// </para>
 /// </summary>
 internal sealed class SourceStringScan
@@ -44,15 +44,9 @@ internal sealed class SourceStringScan
         public bool IsString => Closer != null;
     }
 
-    // The open strings and holes at the start of a line, bottom first, and whether a block comment is open there.
-    private sealed record LineStart(Frame[] Frames, bool InComment)
-    {
-        public static readonly LineStart Code = new([], false);
-    }
-
     private readonly Language _language;
     private readonly bool _stopAtSpan;
-    private Stack<Frame> _stack = new();
+    private readonly Stack<Frame> _stack = new();
     private string _code = "";
     private bool[] _mask = [];
     private bool _inComment;
@@ -104,15 +98,18 @@ internal sealed class SourceStringScan
         return _mask;
     }
 
-    // True when the state at the end of the line can be carried to the next line: every open string can run over several lines, except that the
-    // innermost may be a quoted string continued with a backslash at the end of the line in JavaScript, TypeScript or Python. Holes and block
-    // comments carry. Any other open string is not valid code, or a form the scan does not know, so the state of the lines below is unknown.
+    // True when the state at the end of the line can be carried to the next line: at most FileState.MaxCarriedFrames strings and holes are open, and
+    // every open string can run over several lines, except that the innermost may be a Python quoted string continued with a backslash at the end of
+    // the line. Holes and block comments carry. Any other open string is not valid code, or a form the scan does not know, so the state of the lines
+    // below is unknown.
     private bool Carries()
     {
+        if (_stack.Count > FileState.MaxCarriedFrames)
+            return false;
         var innermost = true;
         foreach (var frame in _stack)
         {
-            var continued = innermost && _continued && _language is Language.Script or Language.Python;
+            var continued = innermost && _continued && _language == Language.Python;
             if (frame.IsString && !frame.Spans && !continued)
                 return false;
             innermost = false;
@@ -120,70 +117,64 @@ internal sealed class SourceStringScan
         return true;
     }
 
-    private LineStart Snapshot() =>
-        _stack.Count == 0 && !_inComment ? LineStart.Code : new LineStart(_stack.Reverse().Select(f => f with { }).ToArray(), _inComment);
-
-    private void Restore(LineStart start)
-    {
-        _stack = new Stack<Frame>(start.Frames.Select(f => f with { }));
-        _inComment = start.InComment;
-    }
-
     /// <summary>
-    /// The string state of a whole file, read once from its first line: for each line, the strings, holes and block comments open where it starts.
-    /// The state is known up to the first line that is longer than <see cref="SafeFileReader.MaxLineLength"/> or that ends inside a string that cannot
-    /// run over several lines; that line and every line below it are unknown. Ruby is not read this way, because its heredocs and percent literals
-    /// are string forms the scan does not know.
+    /// The string state of a file at head, read with one cursor that moves forward only, from the first line down to each line that is asked for, so a
+    /// file costs one pass and the state of one line at a time. Only Python, C#, Java and Go are read this way. JavaScript and TypeScript (regular
+    /// expression literals and JSX text), Rust (nested block comments) and Ruby (heredocs and percent literals) have forms the scan does not know, which
+    /// could open a string that hides the lines below, so their lines are read on their own. The state is known up to the first line that is longer than
+    /// <see cref="SafeFileReader.MaxLineLength"/>, that ends inside a string that cannot run over several lines, or that leaves more than
+    /// <see cref="MaxCarriedFrames"/> strings and holes open; that line and every line below it are unknown.
     /// </summary>
     public sealed class FileState
     {
+        /// <summary>The most strings and holes open at the end of a line that the state carries to the next line.</summary>
+        public const int MaxCarriedFrames = 16;
+
         private readonly string[] _lines;
-        private readonly Language _language;
-        private readonly LineStart?[] _starts;
+        private readonly SourceStringScan _scan;
+        private int _next;
+        private bool _unknown;
 
         private FileState(string[] lines, Language language)
         {
             _lines = lines;
-            _language = language;
-            _starts = new LineStart?[lines.Length];
+            _scan = new SourceStringScan(language, stopAtSpan: false);
         }
 
-        /// <summary>The state of the file at head, or null for a language the whole-file scan does not read.</summary>
-        public static FileState? Of(string[] lines, string file)
-        {
-            var language = LanguageOf(file);
-            if (language is Language.Other or Language.Ruby)
-                return null;
-            var state = new FileState(lines, language);
-            state.Read();
-            return state;
-        }
-
-        // One pass over the file; it stops at the first line whose end state cannot be carried, so the lines from there on stay unknown.
-        private void Read()
-        {
-            var scan = new SourceStringScan(_language, stopAtSpan: false);
-            for (var i = 0; i < _lines.Length && _lines[i].Length <= SafeFileReader.MaxLineLength; i++)
-            {
-                var start = scan.Snapshot();
-                scan.ScanLine(_lines[i]);
-                if (!scan.Carries())
-                    return;
-                _starts[i] = start;
-            }
-        }
+        /// <summary>A cursor at the first line of the file at head, or null for a language whose lines are read on their own.</summary>
+        public static FileState? Of(string[] lines, string file) =>
+            LanguageOf(file) is var language && language is Language.Python or Language.CSharp or Language.Java or Language.Go
+                ? new FileState(lines, language)
+                : null;
 
         /// <summary>
-        /// The mask of the line at the 0-based <paramref name="index"/>, scanned from the state it starts in; null when that state is unknown, or when
-        /// <paramref name="code"/> is not the text of that line of the file (the line numbers of the diff do not match the file).
+        /// The mask of the line at the 0-based <paramref name="index"/>, scanned from the state it starts in, after which the cursor is past it; null
+        /// when that state is unknown, when the cursor is already past the line, or when <paramref name="code"/> is not the text of that line of the
+        /// file (the line numbers of the diff do not match the file).
         /// </summary>
         public bool[]? MaskAt(int index, string code)
         {
-            if (index < 0 || index >= _starts.Length || _starts[index] is not { } start || !string.Equals(_lines[index], code, StringComparison.Ordinal))
+            if (index < _next || index >= _lines.Length)
                 return null;
-            var scan = new SourceStringScan(_language, stopAtSpan: false);
-            scan.Restore(start);
-            return scan.ScanLine(code);
+            while (!_unknown && _next < index)
+                Step();
+            var mask = _unknown ? null : Step();
+            return mask != null && string.Equals(_lines[index], code, StringComparison.Ordinal) ? mask : null;
+        }
+
+        // Scans the line at the cursor and moves past it; null, and the state unknown from here on, when the line is too long or its end state cannot
+        // be carried.
+        private bool[]? Step()
+        {
+            var line = _lines[_next++];
+            if (line.Length > SafeFileReader.MaxLineLength)
+            {
+                _unknown = true;
+                return null;
+            }
+            var mask = _scan.ScanLine(line);
+            _unknown = !_scan.Carries();
+            return _unknown ? null : mask;
         }
     }
 
@@ -250,24 +241,29 @@ internal sealed class SourceStringScan
     }
 
     // A bracket inside a hole: { goes one deeper, and } closes the hole at depth 0. In Python, ( and [ count too, and a : at depth 0 starts the
-    // format specification. True when the character was such a bracket or colon.
+    // format specification, which can run over several lines in a triple-quoted f-string. True when the character was such a bracket or colon.
     private bool StepHoleBrace(Frame hole)
     {
         var c = _code[_i];
-        var python = _language == Language.Python;
         if (c == '}' && hole.Depth == 0)
             _stack.Pop();
-        else if (c == '{' || (python && c is '(' or '['))
+        else if (OpensBracket(c))
             hole.Depth++;
-        else if (c == '}' || (python && c is ')' or ']'))
+        else if (ClosesBracket(c))
             hole.Depth--;
-        else if (python && c == ':' && hole.Depth == 0)
-            _stack.Push(new Frame("}", Escapes: false, Hole: "{", Spec: true));
+        else if (StartsSpec(c, hole))
+            _stack.Push(new Frame("}", Escapes: false, Hole: "{", Spans: true, Spec: true));
         else
             return false;
         _i++;
         return true;
     }
+
+    private bool OpensBracket(char c) => c == '{' || (_language == Language.Python && c is '(' or '[');
+
+    private bool ClosesBracket(char c) => c == '}' || (_language == Language.Python && c is ')' or ']');
+
+    private bool StartsSpec(char c, Frame hole) => _language == Language.Python && c == ':' && hole.Depth == 0;
 
     // A block comment is skipped (one that does not close leaves the line open); a line comment ends the scan. True when a comment starts here.
     private bool SkipComment()
@@ -337,7 +333,8 @@ internal sealed class SourceStringScan
         if (quotes == 0)
             return CSharpNoString(ref length, j, dollars == 0 && !verbatim);
         var hole = dollars == 0 ? null : new string('{', dollars);
-        if (quotes >= 3)
+        // Three or more quotes start a raw string, but not after @: @"""" is a verbatim string that holds one quote mark.
+        if (quotes >= 3 && !verbatim)
             return Opened(ref length, j - _i, new Frame(new string('"', quotes), Escapes: false, Hole: hole, Spans: true));
         // Two quotes are an empty string; open on the first and let the second close it.
         length = j - _i - quotes + 1;

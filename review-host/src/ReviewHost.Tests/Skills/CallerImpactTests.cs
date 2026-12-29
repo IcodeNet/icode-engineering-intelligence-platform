@@ -531,60 +531,107 @@ public class CallerImpactTests : IDisposable
     [Fact]
     public void TemplateOverThreeLines_RealReadAfterItCounts_AndAReadInsideItIsText()
     {
-        // A template opened on line 1 and closed on line 2 before a real read: the read counts with and without the file at head.
+        // A template opened on line 1 and closed on line 2 before a real read: the read counts. JavaScript and TypeScript are read line by line, so a
+        // read inside the template counts too (one too many).
         Assert.Equal((1, 1), CountBoth("src/a.ts", "const help = `start", "end`; const k = process.env.ACME_TOKEN;", "const z = 1;"));
-        // A read inside the template on line 2 is text once the string state of the file at head is known.
-        Assert.Equal((1, 0), CountBoth("src/b.ts", "const help = `start", "process.env.ACME_TOKEN is read`; const z = 1;", "const y = 2;"));
+        Assert.Equal((1, 1), CountBoth("src/b.ts", "const help = `start", "process.env.ACME_TOKEN is read`; const z = 1;", "const y = 2;"));
+        // A Go raw string carries its state: the read after it counts, and a read inside it is text once the file at head is read.
+        Assert.Equal((1, 1), CountBoth("src/a.go", "help := `start", "end`; v := os.Getenv(\"ACME_TOKEN\")", "z := 1"));
+        Assert.Equal((1, 0), CountBoth("src/b.go", "help := `start", "os.Getenv(\"ACME_TOKEN\") is read`; z := 1", "y := 2"));
     }
 
     [Fact]
     public void StringOverSeveralLines_IsMaskedFromTheFileAtHead()
     {
-        // A C# verbatim string, a Python triple-quoted string and a Rust string that run over two lines, then a real read.
+        // A C# verbatim string and a Python triple-quoted string that run over two lines, then a real read.
         Assert.Equal((2, 1), CountBoth("src/A.cs", "var help = @\"first line", "set process.env.ACME_TOKEN first\";", "var real = Environment.GetEnvironmentVariable(\"ACME_REAL\");"));
         Assert.Equal((2, 1), CountBoth("src/a.py", "help = \"\"\"first", "call os.getenv('ACME_TOKEN') first\"\"\"", "region = os.getenv('ACME_REAL')"));
-        Assert.Equal((2, 1), CountBoth("src/a.rs", "let help = \"first", "call env::var(\"ACME_TOKEN\") first\";", "let v = env::var(\"ACME_REAL\");"));
         // A block comment over several lines leaves the string state as it was: the quote in it opens nothing.
-        Assert.Equal((1, 1), CountBoth("src/c.ts", "const a = 1; /* it's", "still a comment */ const k = process.env.ACME_TOKEN;"));
+        Assert.Equal((1, 1), CountBoth("src/C.cs", "var a = 1; /* it's", "still a comment */ var k = Environment.GetEnvironmentVariable(\"ACME_TOKEN\");"));
+        // A format specification in a triple-quoted f-string runs over two lines: its text is text, and the read below it counts.
+        Assert.Equal((2, 1), CountBoth("src/b.py", "help = f\"\"\"{value:>", "{width} os.getenv('ACME_TOKEN') is text}\"\"\"", "region = os.getenv('ACME_REAL')"));
     }
 
     [Fact]
     public void QuotedStringContinuedWithABackslash_KeepsTheRealReadBetweenTwoStrings()
     {
         // Read on its own, line 2 closes a string and opens another, so it ends balanced and the real read looks like text.
-        Assert.Equal((0, 1), CountBoth("src/a.ts", "const a = 'start\\", "end'; const k = process.env.ACME_TOKEN; const t = 'x\\", "y';"));
+        Assert.Equal((0, 1), CountBoth("src/a.py", "a = 'start\\", "end'; k = os.getenv('ACME_TOKEN'); t = 'x\\", "y'"));
+    }
+
+    // Forms the scan does not know, in languages that are read line by line: each read counts, with and without the file at head.
+    [Theory]
+    [InlineData("src/a.ts", "const r = /`/;", "const k = process.env.ACME_TOKEN;")]
+    [InlineData("src/b.ts", "const r = /\"/; const s = \"`\";", "const k = process.env.ACME_TOKEN;")]
+    [InlineData("src/c.ts", "const r = /[/*]/;", "const k = process.env.ACME_TOKEN;")]
+    [InlineData("src/d.tsx", "const p = <p>Use ` here</p>;", "const k = process.env.ACME_TOKEN;")]
+    [InlineData("src/e.rs", "/* outer /* inner */ \" */", "let v = env::var(\"ACME_TOKEN\");")]
+    [InlineData("src/Q.cs", "var q = @\"\"\"\";", "var x = Environment.GetEnvironmentVariable(\"ACME_TOKEN\");")]
+    public void UnknownStringForm_DoesNotHideTheReadBelow(string file, string first, string second)
+    {
+        Assert.Equal((1, 1), CountBoth(file, first, second));
+    }
+
+    [Fact]
+    public void VerbatimStringOfOneQuote_IsNoRawString()
+    {
+        // @"""" closes on its line, so the next line of the file starts in code.
+        string[] head = ["var q = @\"\"\"\";", "var t = 1;"];
+        Assert.False(SourceStringScan.FileState.Of(head, "src/Q.cs")!.MaskAt(1, head[1])![0]);
+        Assert.Equal(1, Count(Build(Diff("src/Q.cs", 1, "+var q = @\"\"\"\"; var x = Environment.GetEnvironmentVariable(\"ACME_TOKEN\");")), CallerImpactCodes.NewEnvironmentVariable));
     }
 
     [Fact]
     public void FileAtHeadThatDoesNotFit_FallsBackToTheLineOnItsOwn()
     {
-        var lines = new[] { "+const help = `start", "+process.env.ACME_TOKEN is read`;" };
+        var lines = new[] { "+help = \"\"\"start", "+os.getenv('ACME_TOKEN') is read\"\"\"" };
         // The file at head has one more line at the top, so line 2 of the hunk is not line 2 of the file: the line is read on its own and its read counts.
-        WriteHead("src/a.ts", "const pad = 1;\nconst help = `start\nprocess.env.ACME_TOKEN is read`;\n");
-        Assert.Equal(1, Count(Build(Diff("src/a.ts", 1, lines), repoRoot: _dir), CallerImpactCodes.NewEnvironmentVariable));
+        WriteHead("src/a.py", "pad = 1\nhelp = \"\"\"start\nos.getenv('ACME_TOKEN') is read\"\"\"\n");
+        Assert.Equal(1, Count(Build(Diff("src/a.py", 1, lines), repoRoot: _dir), CallerImpactCodes.NewEnvironmentVariable));
         // A line above the hunk is over the length limit, so the state below it is unknown.
-        WriteHead("src/b.ts", "const s = '" + new string('x', SafeFileReader.MaxLineLength) + "';\nconst help = `start\nprocess.env.ACME_TOKEN is read`;\n");
-        Assert.Equal(1, Count(Build(Diff("src/b.ts", 2, lines), repoRoot: _dir), CallerImpactCodes.NewEnvironmentVariable));
+        WriteHead("src/b.py", "s = '" + new string('x', SafeFileReader.MaxLineLength) + "'\nhelp = \"\"\"start\nos.getenv('ACME_TOKEN') is read\"\"\"\n");
+        Assert.Equal(1, Count(Build(Diff("src/b.py", 2, lines), repoRoot: _dir), CallerImpactCodes.NewEnvironmentVariable));
         // A line that ends inside a plain string with no backslash leaves the state unknown from there on.
-        WriteHead("src/c.ts", "const r = /\"/;\nconst help = `start\nprocess.env.ACME_TOKEN is read`;\n");
-        Assert.Equal(1, Count(Build(Diff("src/c.ts", 2, lines), repoRoot: _dir), CallerImpactCodes.NewEnvironmentVariable));
+        WriteHead("src/c.py", "s = \"unclosed\nhelp = \"\"\"start\nos.getenv('ACME_TOKEN') is read\"\"\"\n");
+        Assert.Equal(1, Count(Build(Diff("src/c.py", 2, lines), repoRoot: _dir), CallerImpactCodes.NewEnvironmentVariable));
         // A removed line is not in the file at head, so it is read on its own.
-        WriteHead("src/d.ts", "const help = `start\nend`;\n");
-        var removed = Diff("src/d.ts", 1, "const help = `start", "-process.env.ACME_OLD is text", "end`;");
+        WriteHead("src/d.py", "help = \"\"\"start\nend\"\"\"\n");
+        var removed = Diff("src/d.py", 1, "help = \"\"\"start", "-os.getenv('ACME_OLD') is text", "end\"\"\"");
         Assert.Equal(1, Count(Build(removed, repoRoot: _dir), CallerImpactCodes.RemovedEnvironmentVariable));
     }
 
     [Fact]
     public void WholeFileState_OfALargeFile_StaysFast()
     {
-        // About 100,000 characters: one template over 2,000 lines, each holding a read in its text, and a line of 100,000 characters at the end.
-        var lines = Enumerable.Range(0, 2_000).Select(i => $"process.env.ACME_{i % 50} is text in the template {i,6}").Prepend("const help = `start").Append("`;").ToList();
-        WriteHead("src/big.ts", string.Join("\n", lines) + "\n" + new string('`', 100_000) + "\n");
-        var diff = Diff("src/big.ts", 1, lines.Select(l => "+" + l).ToArray());
+        // About 100,000 characters: one triple-quoted string over 2,000 lines, each holding a read in its text, and a line of 100,000 characters at the end.
+        var lines = Enumerable.Range(0, 2_000).Select(i => $"os.getenv('ACME_{i % 50}') is text in the string {i,6}").Prepend("help = \"\"\"start").Append("\"\"\"").ToList();
+        WriteHead("src/big.py", string.Join("\n", lines) + "\n" + new string('"', 100_000) + "\n");
+        var diff = Diff("src/big.py", 1, lines.Select(l => "+" + l).ToArray());
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var impact = Build(diff, repoRoot: _dir);
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), watch.Elapsed.ToString());
         Assert.DoesNotContain(impact.Changes, c => c.Code == CallerImpactCodes.NewEnvironmentVariable);
+    }
+
+    // Lines that each open more strings and holes: past the most open frames that the state carries, the lines below are read on their own, so the
+    // scan stays fast, its memory stays bounded, and the read at the end counts.
+    [Theory]
+    [InlineData("src/deep.py", "f\"\"\"{", 8_000, "region = os.getenv('ACME_TOKEN')")]
+    [InlineData("src/Deep.cs", "$\"\"\"{", 8_000, "var x = Environment.GetEnvironmentVariable(\"ACME_TOKEN\");")]
+    [InlineData("src/holes.py", "f\"\"\"{", 64, "region = os.getenv('ACME_TOKEN')")]
+    public void ManyNestedHoles_StayFastAndBounded(string file, string opener, int count, string read)
+    {
+        var lines = Enumerable.Repeat(opener, count).Append(read).ToArray();
+        WriteHead(file, string.Join("\n", lines) + "\n");
+        var diff = Diff(file, 1, lines.Select(l => "+" + l).ToArray());
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var impact = Build(diff, repoRoot: _dir);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), watch.Elapsed.ToString());
+        Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 50_000_000, (GC.GetAllocatedBytesForCurrentThread() - before).ToString());
+        Assert.Equal(1, Count(impact, CallerImpactCodes.NewEnvironmentVariable));
+        // The same opener nested 64 times on one line.
+        Assert.Equal((1, 1), CountBoth(file, string.Concat(Enumerable.Repeat(opener, 64)), read));
     }
 
     [Fact]
