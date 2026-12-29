@@ -6,6 +6,10 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ## [Unreleased]
 
+### Fixed
+
+- **The rule-category scan sees every way of calling the finding helper.** The test that checks every rule in the Review Host source has a category entry also counts and reads a call to `PrHygieneSkill.Make` made through a type alias (a second name for the type, such as `using PH = ReviewHost.Skills.PrHygieneSkill;` then `PH.Make(...)`, in the file that declares it, or in every file for a `global using`) and a call with type arguments (`Make<T>(...)`). Before, the scan saw neither, so a rule named that way could have had no category entry without failing the test. Only the test changes; no finding, report or artefact changes.
+
 ## [1.11.0]
 
 ### Added

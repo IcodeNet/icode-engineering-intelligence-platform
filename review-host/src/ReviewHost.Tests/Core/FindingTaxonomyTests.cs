@@ -43,17 +43,23 @@ public class FindingTaxonomyTests : IDisposable
     //   type name before Make (MakeDeclaration); a keyword before it, such as return, or a query keyword, such as select or where, is not a type name. Spaces around the full
     //   stop and before the bracket are allowed. A call inside a comment or a string is not code and is left out. Each file's calls are also counted
     //   (MakeCallCandidate); when the regex read fewer of them, for example because the first argument holds brackets, the scan fails and names the file.
-    //   Two forms are neither counted nor read: a call through a type alias (using PH = ...PrHygieneSkill; then PH.Make(...)) and a call with type
-    //   arguments (Make<T>(...)). No source file uses either; write the call as PrHygieneSkill.Make(...) so the scan sees it;
+    //   A call through a type alias (an alias is a second name for a type: "using PH = ...PrHygieneSkill;" then PH.Make(...)) is counted and read like
+    //   PrHygieneSkill.Make(...) in the file that declares the alias, and in every file when the alias is a "global using" (PrHygieneSkillAlias). A call
+    //   with type arguments (Make<T>(...)) is counted and read too;
     // - a constant whose name holds Rule;
     // - a literal finding id of a rule that is looked up by finding id (PrRisk-..., DependencyReview-...); an interpolated one ($"PrRisk-{...}") fails the scan.
     // A string constant is a bare name of the same file or TypeName.Const, where TypeName is the type that declares it. A member of an instance, such as
     // x.Rule, is never resolved as a constant, even when one constant of that name exists.
     private static readonly Regex RuleAssignment = new(@"\bRule\s*=(?!=)\s*(?<rhs>[^,;\r\n}]+?)\s*(?=[,;\r\n}])", RegexOptions.CultureInvariant);
-    private static readonly Regex RuleHelperCall = new(@"(?<!\w)(?<!\.\s*)(?<!\bFinding\s+)(?<qualifier>(?:\w+\s*\.\s*)*PrHygieneSkill\s*\.\s*)?Make\s*\(\s*[^,()]+,\s*(?<arg>[^,]+?)\s*,", RegexOptions.CultureInvariant);
-    private static readonly Regex MakeCallCandidate = new(@"(?<!\w)(?<!\.\s*)(?<!\bFinding\s+)(?<qualifier>(?:\w+\s*\.\s*)*PrHygieneSkill\s*\.\s*)?Make\s*\(", RegexOptions.CultureInvariant);
-    private static readonly Regex MakeDeclaration = new(@"\b(?!(?:return|await|new|throw|else|yield|in|is|as|case|when|and|or|not|from|where|select|group|orderby|let|on|equals|into|join|by|ascending|descending)\b)\w+(?:<[^<>()]*>)?\??(?:\[\])?\s+Make\s*\(", RegexOptions.CultureInvariant);
-    private static readonly Regex UsingStaticPrHygieneSkill = new(@"\busing\s+static\s+(?:\w+\.)*PrHygieneSkill\s*;", RegexOptions.CultureInvariant);
+    // The qualifier is any type name with its namespace (type is its last part), so a call through an alias is matched too; IsPrHygieneSkillCall keeps the
+    // calls whose type is PrHygieneSkill or one of its aliases. TypeArguments is the optional <...> after Make.
+    private const string MakeQualifier = @"(?<!\w)(?<!\.\s*)(?<!\bFinding\s+)(?<qualifier>(?:\w+\s*\.\s*)*(?<type>\w+)\s*\.\s*)?Make";
+    private const string TypeArguments = @"(?:\s*<[^<>()]*>)?";
+    private static readonly Regex RuleHelperCall = new(MakeQualifier + TypeArguments + @"\s*\(\s*[^,()]+,\s*(?<arg>[^,]+?)\s*,", RegexOptions.CultureInvariant);
+    private static readonly Regex MakeCallCandidate = new(MakeQualifier + TypeArguments + @"\s*\(", RegexOptions.CultureInvariant);
+    private static readonly Regex MakeDeclaration = new(@"\b(?!(?:return|await|new|throw|else|yield|in|is|as|case|when|and|or|not|from|where|select|group|orderby|let|on|equals|into|join|by|ascending|descending)\b)\w+(?:<[^<>()]*>)?\??(?:\[\])?\s+Make" + TypeArguments + @"\s*\(", RegexOptions.CultureInvariant);
+    private static readonly Regex UsingStaticPrHygieneSkill = new(@"\busing\s+static\s+(?:global::)?(?:\w+\.)*PrHygieneSkill\s*;", RegexOptions.CultureInvariant);
+    private static readonly Regex PrHygieneSkillAlias = new(@"(?<global>\bglobal\s+)?\busing\s+(?<alias>\w+)\s*=\s*(?:global::)?(?:\w+\s*\.\s*)*PrHygieneSkill\s*;", RegexOptions.CultureInvariant);
     private static readonly Regex RuleConstant = new(@"const\s+string\s+\w*Rule\w*\s*=\s*""(?<id>[^""]+)""", RegexOptions.CultureInvariant);
     private static readonly Regex StringConstant = new(@"const\s+string\s+(?<name>\w+)\s*=\s*(?<rhs>[^;]+?)\s*;", RegexOptions.CultureInvariant);
     private static readonly Regex TypeDeclaration = new(@"\b(?:class|struct|record|interface)\s+(?<type>[A-Z]\w*)", RegexOptions.CultureInvariant);
@@ -190,23 +196,34 @@ public class FindingTaxonomyTests : IDisposable
     {
         var sources = ProductionSources();
         var constants = new ConstantTable(sources.SelectMany(s => ConstantsOf(s.File, s.Text)).ToList());
+        var globalAliases = sources.SelectMany(s => AliasesOf(s.Text).Where(a => a.Global).Select(a => a.Name)).ToHashSet(StringComparer.Ordinal);
         var result = new ScanResult();
         foreach (var (file, text) in sources)
-            ScanFile(file, text, constants, result);
+            ScanFile(file, text, constants, result, globalAliases);
         return result;
     }
 
-    /// <summary>Adds what one source file writes to <paramref name="result"/>: its ids, the places it cannot resolve and the allow-list entries it uses.</summary>
-    internal static void ScanFile(string file, string text, ConstantTable constants, ScanResult result)
+    /// <summary>The <c>using X = ...PrHygieneSkill;</c> aliases of one file, in code only, each with whether it is a <c>global using</c>.</summary>
+    internal static IEnumerable<(string Name, bool Global)> AliasesOf(string text) =>
+        InCode(PrHygieneSkillAlias, text, CSharpCodeMask.Of(text)).Select(m => (m.Groups["alias"].Value, m.Groups["global"].Success)).ToList();
+
+    /// <summary>
+    /// Adds what one source file writes to <paramref name="result"/>: its ids, the places it cannot resolve and the allow-list entries it uses.
+    /// <paramref name="globalAliases"/> are the <c>global using</c> aliases of <c>PrHygieneSkill</c> from every file, which name it in this file too.
+    /// </summary>
+    internal static void ScanFile(string file, string text, ConstantTable constants, ScanResult result, IReadOnlySet<string>? globalAliases = null)
     {
         foreach (Match m in RuleAssignment.Matches(text))
             Check(file, m.Groups["rhs"].Value, "Rule = ", allowList: true, constants, result);
         var code = CSharpCodeMask.Of(text);
         var bareCalls = file == PrHygieneSkillFile || (UsingStaticPrHygieneSkill.IsMatch(text) && !InCode(MakeDeclaration, text, code).Any());
-        var calls = InCode(RuleHelperCall, text, code).Where(m => bareCalls || m.Groups["qualifier"].Success).ToList();
+        var typeNames = new HashSet<string>(globalAliases ?? new HashSet<string>(), StringComparer.Ordinal) { "PrHygieneSkill" };
+        typeNames.UnionWith(AliasesOf(text).Select(a => a.Name));
+        var calls = InCode(RuleHelperCall, text, code).Where(m => IsPrHygieneSkillCall(m, bareCalls, typeNames)).ToList();
         foreach (var m in calls)
             Check(file, m.Groups["arg"].Value, "PrHygieneSkill.Make(id, ", allowList: false, constants, result);
-        CountMakeCalls(file, InCode(MakeCallCandidate, text, code), bareCalls, calls.Count, result);
+        var found = InCode(MakeCallCandidate, text, code).Count(m => IsPrHygieneSkillCall(m, bareCalls, typeNames));
+        CountMakeCalls(file, found, calls.Count, result);
         foreach (Match m in RuleConstant.Matches(text).Concat(FindingIdLiteral.Matches(text)))
             result.Ids.Add(m.Groups["id"].Value);
         result.Unresolved.AddRange(FindingIdInterpolated.Matches(text).Select(m => $"{file}: {m.Value}"));
@@ -216,12 +233,18 @@ public class FindingTaxonomyTests : IDisposable
     /// Records <paramref name="file"/> in <see cref="ScanResult.UnreadCalls"/> when it holds more <c>PrHygieneSkill.Make(</c> calls (the declaration left out)
     /// than the call regex read, such as a call whose first argument holds brackets, so a call the regex misses cannot hide a rule.
     /// </summary>
-    private static void CountMakeCalls(string file, IEnumerable<Match> candidates, bool bareCalls, int read, ScanResult result)
+    private static void CountMakeCalls(string file, int found, int read, ScanResult result)
     {
-        var found = candidates.Count(m => bareCalls || m.Groups["qualifier"].Success);
         if (found > read)
             result.UnreadCalls.Add($"{file}: the scan found {found} PrHygieneSkill.Make call(s) but could read only {read}");
     }
+
+    /// <summary>
+    /// Whether a match of <see cref="RuleHelperCall"/> or <see cref="MakeCallCandidate"/> calls <c>PrHygieneSkill.Make</c>: a call whose type is
+    /// <c>PrHygieneSkill</c> or one of its aliases (<paramref name="typeNames"/>), or a call with no type name in a file where that names the helper.
+    /// </summary>
+    private static bool IsPrHygieneSkillCall(Match m, bool bareCalls, IReadOnlySet<string> typeNames) =>
+        m.Groups["qualifier"].Success ? typeNames.Contains(m.Groups["type"].Value) : bareCalls;
 
     /// <summary>The matches of <paramref name="pattern"/> that start in code, not inside a comment or a string (<see cref="CSharpCodeMask"/>).</summary>
     private static IEnumerable<Match> InCode(Regex pattern, string text, bool[] code) => pattern.Matches(text).Where(m => code[m.Index]);
@@ -335,6 +358,59 @@ public class FindingTaxonomyTests : IDisposable
 
         Assert.Equal(["NewRule"], result.Ids.ToArray());
         Assert.Equal(["ReviewHost.Plugins/Skills/NewCheck.cs: the scan found 2 PrHygieneSkill.Make call(s) but could read only 1"], result.UnreadCalls.ToArray());
+    }
+
+    [Theory]
+    // An alias is a second name for the type, so a call through it is counted and read like PrHygieneSkill.Make, also with global:: or a spaced full stop.
+    [InlineData("using PH = ReviewHost.Skills.PrHygieneSkill;", "PH.Make(id, \"NewRule\", s, m, a, b)")]
+    [InlineData("using PH = global::ReviewHost.Skills.PrHygieneSkill;", "PH . Make(id, \"NewRule\", s, m, a, b)")]
+    [InlineData("global using Hygiene = ReviewHost.Skills.PrHygieneSkill;", "Hygiene.Make(id, \"NewRule\", s, m, a, b)")]
+    // Type arguments after Make do not hide the call.
+    [InlineData("", "PrHygieneSkill.Make<Finding>(id, \"NewRule\", s, m, a, b)")]
+    [InlineData("using PH = ReviewHost.Skills.PrHygieneSkill;", "PH.Make<Finding> (id, \"NewRule\", s, m, a, b)")]
+    [InlineData("using static ReviewHost.Skills.PrHygieneSkill;", "Make<Finding>(id, \"NewRule\", s, m, a, b)")]
+    public void AMakeCallThroughAnAlias_OrWithTypeArguments_IsCountedAndRead(string usingLine, string call)
+    {
+        var result = ScanOne("ReviewHost.Plugins/Skills/NewCheck.cs", $"{usingLine}\nclass NewCheck {{ void Run() {{ findings.Add({call}); }} }}");
+
+        Assert.Equal(["NewRule"], result.Ids.ToArray());
+        Assert.Empty(result.Unresolved);
+        Assert.Empty(result.UnreadCalls);
+    }
+
+    [Theory]
+    [InlineData("PH.Make(Id(x), \"PrHygiene-Bogus\", s, m, a, b)")]
+    [InlineData("PH.Make<Finding>(Id(x), \"PrHygiene-Bogus\", s, m, a, b)")]
+    public void AnAliasCallTheRegexCannotRead_FailsTheScan(string call)
+    {
+        var result = ScanOne("ReviewHost.Plugins/Skills/NewCheck.cs", $"using PH = ReviewHost.Skills.PrHygieneSkill;\nfindings.Add({call});");
+
+        Assert.Equal(["ReviewHost.Plugins/Skills/NewCheck.cs: the scan found 1 PrHygieneSkill.Make call(s) but could read only 0"], result.UnreadCalls.ToArray());
+    }
+
+    [Fact]
+    public void AnAliasOfAnotherType_OrInAComment_IsNotPrHygieneSkill()
+    {
+        const string Text = "using PH = ReviewHost.Skills.OtherSkill;\n// using Q = ReviewHost.Skills.PrHygieneSkill;\nclass NewCheck { void Run() { PH.Make(Id(x), 2); Q.Make(Id(x), 2); } }";
+
+        var result = ScanOne("ReviewHost.Plugins/Skills/NewCheck.cs", Text);
+
+        Assert.Empty(result.Ids);
+        Assert.Empty(result.Unresolved);
+        Assert.Empty(result.UnreadCalls);
+    }
+
+    [Fact]
+    public void AGlobalUsingAlias_InOneFile_NamesTheHelperInAnother()
+    {
+        var aliases = AliasesOf("global using PH = ReviewHost.Skills.PrHygieneSkill;\nusing Local = ReviewHost.Skills.PrHygieneSkill;").ToList();
+        var result = new ScanResult();
+
+        ScanFile("ReviewHost.Plugins/Skills/NewCheck.cs", "findings.Add(PH.Make(id, \"NewRule\", s, m, a, b));", new ConstantTable([]), result,
+            aliases.Where(a => a.Global).Select(a => a.Name).ToHashSet(StringComparer.Ordinal));
+
+        Assert.Equal([("PH", true), ("Local", false)], aliases);
+        Assert.Equal(["NewRule"], result.Ids.ToArray());
     }
 
     [Theory]
