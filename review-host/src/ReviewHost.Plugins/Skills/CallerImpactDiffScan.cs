@@ -56,7 +56,7 @@ internal readonly record struct YamlKeyLine(string[] Parents, string Key, string
 /// <summary>
 /// Follows the keys of a YAML file line by line by their indentation, so a line of a hunk can be placed in its section (for example
 /// <c>on.workflow_call.inputs</c>). It reads key lines only, so a list item or a block of text does not move it; the lines inside a quoted value that runs
-/// over several lines are no keys. A mapping that carries only an anchor (<c>gate: &amp;settings</c>) is a parent like any other. A flow mapping on one line
+/// over several lines, and those inside a block scalar (also after an anchor or a tag), are no keys. A mapping that carries only an anchor (<c>gate: &amp;settings</c>) is a parent like any other. A flow mapping on one line
 /// (<c>{id: a, mode: error}</c>, as a value or as a list entry) gives the key paths of its keys through <see cref="ReadPaths"/>. Bounded: a regex with a match
 /// timeout per line.
 /// </summary>
@@ -122,9 +122,12 @@ internal sealed class YamlKeyTracker
             return null;
         }
         var parents = ParentsAt(match.Groups["lead"].Length);
+        // A line inside a block scalar is text that only looks like a key: it opens no quote and gives no key path.
+        if (InBlock(int.MaxValue))
+            return null;
         var key = match.Groups["key"].Value;
         var raw = match.Groups["value"].Value.Trim();
-        _quote = InBlock(int.MaxValue) ? '\0' : StartQuote(raw);
+        _quote = StartQuote(raw);
         var value = Value(raw);
         if (Match(AnchorOnly, value) != null)
             value = "";
