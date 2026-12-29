@@ -5,7 +5,10 @@
 # collapsed "Why" paragraph and its signal bullets match their snapshots for each tier, no signal, hostile paths and
 # older run summaries; the walkthrough section of report.md moves to after the findings table, and only a whole-line pair
 # of markers moves anything; the "Since last review" block moves to before the findings table with its markers, after the hidden
-# marker of the last reviewed commit; the merge risk line moves to right after the header line, without its markers; the comment key names the review in the marker, and an invalid key fails.
+# marker of the last reviewed commit; the merge risk line moves to right after the header line, without its markers, and is then
+# the one risk headline: the PR risk tier badge leaves the header line for the Dimensions block (without a merge risk line the
+# badge starts the header line, as the snapshot shows); the change type section moves to right after the merge risk line,
+# without its markers; the comment key names the review in the marker, and an invalid key fails.
 set -uo pipefail
 
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -631,7 +634,7 @@ merge_risk_case() {
   echo '{"findings":[]}' > "${dir}/findings.json"
   (cd "${dir}" && GITHUB_RUN_ID=4242 GITHUB_RUN_URL=https://github.com/acme-co/acme-orders-web/actions/runs/4242 bash "${script}" >/dev/null 2>&1)
   local c="${dir}/pr-comment.md" header risk run
-  header="$(grep -n '^\*\*Risk:\*\*' "$c" | cut -d: -f1)"
+  header="$(grep -n '^\*\*Findings:\*\*' "$c" | cut -d: -f1)"
   risk="$(grep -nF -- "${line}" "$c" | cut -d: -f1)"
   run="$(grep -n '^\*\*Run:\*\*' "$c" | cut -d: -f1)"
   [[ -n "$header" && -n "$risk" && -n "$run" && "$header" -lt "$risk" && "$risk" -lt "$run" ]]
@@ -648,6 +651,65 @@ merge_risk_case() {
   walk_check merge-risk-needs-markers "$?" "risk=${risk} run=${run}"
 }
 merge_risk_case
+
+# One risk headline: with a merge risk line, the header line has no PR risk tier badge, the merge risk line follows it, the
+# change type section follows the merge risk line (without its markers, once), and the Dimensions block shows the badge and
+# the tier as one input to the merge risk. A "Risk tier" line that names another tier than the badge stays as it is.
+headline_report() { # headline_report <dir> <tier in the Dimensions block>
+  {
+    printf '# EIP Review Report\n\n'
+    printf '<!-- eip-merge-risk:start -->\n%s\n<!-- eip-merge-risk:end -->\n\n' '**Merge risk: Moderate (level 3 of 5)** (a normal review is needed). Why: 1. PR risk tier is Medium (score 64 of 100).'
+    printf '<!-- eip-change-type:start -->\n<details>\n<summary><strong>Change type: Bug fix</strong> · severity of the issue fixed: High</summary>\n\n- Signal.\n\n</details>\n<!-- eip-change-type:end -->\n\n'
+    printf '<details>\n<summary><strong>Dimensions</strong></summary>\n\n**Risk tier:** %s\n**Risk score:** 64/100\n\n</details>\n\n' "$2"
+    printf 'No findings.'
+  } > "$1/report.md"
+}
+headline_case() {
+  local dir="${root}/headline"
+  mkdir -p "${dir}"
+  headline_report "${dir}" Medium
+  echo '{"GatePassed":true,"PrRiskMetrics":{"RiskTier":"Medium","RiskScore":64,"TriggeredSignals":[]},"Eip":{"Version":"1.11.0"}}' > "${dir}/run-summary.json"
+  echo '{"findings":[]}' > "${dir}/findings.json"
+  (cd "${dir}" && GITHUB_RUN_ID=4242 GITHUB_RUN_URL=https://github.com/acme-co/acme-orders-web/actions/runs/4242 bash "${script}" >/dev/null 2>&1)
+  local c="${dir}/pr-comment.md" badge='![eip-risk-medium](https://img.shields.io/badge/eip--risk-medium-fb8c00?style=flat-square)'
+  local expected
+  expected="$(printf '%s\n' '<!-- REVIEW_HOST_REPORT -->' '# iCode Engineering Intelligence Platform (EIP) Report' '' \
+    '**Findings:** none · **Gate:** passed · EIP 1.11.0' '' \
+    '**Merge risk: Moderate (level 3 of 5)** (a normal review is needed). Why: 1. PR risk tier is Medium (score 64 of 100).' '' \
+    '<details>' '<summary><strong>Change type: Bug fix</strong> · severity of the issue fixed: High</summary>' '' '- Signal.' '' '</details>' '' \
+    '**Run:** [`4242`](https://github.com/acme-co/acme-orders-web/actions/runs/4242) (artifacts: `findings.json`, `report.md`)')"
+  [[ "$(sed -n '1,15p' "$c")" == "${expected}" ]]
+  walk_check headline-top-snapshot "$?" "$(diff <(printf '%s\n' "${expected}") <(sed -n '1,15p' "$c"))"
+  [[ "$(sed -n 4p "$c")" != *'Risk:'* && "$(sed -n 4p "$c")" != *'eip-risk'* ]]
+  walk_check headline-first-line-has-no-tier-badge "$?" "$(sed -n 4p "$c")"
+  [[ "$(grep -cF -- "${badge}" "$c")" == 1 ]] && grep -qxF -- "**PR risk tier:** ${badge} Medium, one input to the merge risk above" "$c" \
+    && [[ "$(sed -n '/^<summary><strong>Dimensions<\/strong><\/summary>$/,/^<\/details>$/p' "$c" | grep -cF -- "${badge}")" == 1 ]] \
+    && ! grep -qF -- '**Risk tier:**' "$c"
+  walk_check headline-tier-in-dimensions "$?" "$(grep -n 'eip-risk\|Risk tier' "$c")"
+  [[ "$(grep -c 'eip-change-type' "$c")" == 0 && "$(grep -c 'Change type: Bug fix' "$c")" == 1 && "$(grep -c 'eip-merge-risk' "$c")" == 0 ]]
+  walk_check headline-change-type-once-without-markers "$?" "$(grep -n 'Change type\|eip-change-type' "$c")"
+  [[ "$(awk '/^<summary>What is EIP\?<\/summary>$/{f=1} f' "$c" | sed '1,/^<\/details>$/d' | sed '1{/^$/d}' | head -3)" == "$(printf '# EIP Review Report\n\n<details>')" ]]
+  walk_check headline-rest-of-report "$?" "$(cat "$c")"
+  # A Dimensions block that names another tier than the badge keeps its line, and the badge shows nowhere.
+  headline_report "${dir}" High
+  (cd "${dir}" && bash "${script}" >/dev/null 2>&1)
+  grep -qxF -- '**Risk tier:** High' "$c" && ! grep -qF -- 'eip-risk' "$c"
+  walk_check headline-other-tier-untouched "$?" "$(grep -n 'eip-risk\|Risk tier' "$c")"
+  # Without a merge risk line the badge starts the header line, the Dimensions block keeps its line, and the change type still moves up.
+  {
+    printf '# EIP Review Report\n\n'
+    printf '<!-- eip-change-type:start -->\n<details>\n<summary><strong>Change type: Feature</strong></summary>\n\n</details>\n<!-- eip-change-type:end -->\n\n'
+    printf '<details>\n<summary><strong>Dimensions</strong></summary>\n\n**Risk tier:** Medium\n\n</details>\n\nNo findings.'
+  } > "${dir}/report.md"
+  (cd "${dir}" && GITHUB_RUN_ID=4242 GITHUB_RUN_URL=https://github.com/acme-co/acme-orders-web/actions/runs/4242 bash "${script}" >/dev/null 2>&1)
+  local change run
+  change="$(grep -n 'Change type: Feature' "$c" | cut -d: -f1)"
+  run="$(grep -n '^\*\*Run:\*\*' "$c" | cut -d: -f1)"
+  [[ "$(sed -n 4p "$c")" == "**Risk:** ${badge} Medium · **Findings:** none · **Gate:** passed · EIP 1.11.0" ]] \
+    && grep -qxF -- '**Risk tier:** Medium' "$c" && [[ -n "$change" && -n "$run" && "$change" -lt "$run" && "$(grep -c 'eip-change-type' "$c")" == 0 ]]
+  walk_check headline-no-merge-risk-keeps-badge "$?" "$(sed -n '1,12p' "$c")"
+}
+headline_case
 
 # The embedded Python runs isolated (python -I): a reviewed repository that ships json.py, re.py or unicodedata.py at its
 # root cannot shadow a standard-library import and run code in the job. The planted modules write a marker file.
