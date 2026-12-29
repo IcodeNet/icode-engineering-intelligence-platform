@@ -1,6 +1,6 @@
 # Upgrade to 1.11
 
-1.11.0 adds the dependency review, a check of the licences of packages that a pull request adds or changes. It is off by default, so upgrading does not change any existing run. This page covers one behaviour to know before you turn it on: its licence check treats npm's `UNLICENSED` as not allowed. For every other change in 1.11.0, read the [1.11.0 changelog entry](../CHANGELOG.md#1110).
+1.11.0 adds the dependency review, a check of the licences of packages that a pull request adds or changes. It is off by default, so it changes no run until you turn it on. This page covers one behaviour to know before you do: its licence check treats npm's `UNLICENSED` as not allowed. Other 1.11.0 changes do change existing runs, such as eight more secret patterns in the secret scan and the new wording of the merge risk line; read the [1.11.0 changelog entry](../CHANGELOG.md#1110) for all of them.
 
 [Changelog](../CHANGELOG.md) | [Upgrade to 1.10](upgrade-to-1.10.md) | [Wiki home](wiki/Home.md) | [Cross-repo consumption](cross-repo-consumption.md)
 
@@ -23,7 +23,7 @@ The dependency review reads the lockfiles that a pull request changes and checks
     allowedLicences: [MIT, Apache-2.0, BSD-3-Clause, ISC, UNLICENSED]
   ```
 
-- **Suppress it for one lockfile.** Add a policy suppression with `rule: DependencyReview`, a `file` pattern that matches the lockfile (a glob, such as `**/package-lock.json`), a `reason` and a short `expires` date. While it is active, it hides every dependency review finding in that lockfile, denied packages included, so keep it short. See [Suppressions with expiry](wiki/Policy-cookbook.md#suppressions-with-expiry).
+- **Suppress it for one lockfile.** Add a policy suppression with `rule: DependencyReview`, a `file` pattern that matches the lockfile (a glob: a path pattern in which `*` matches any characters within one folder name and `**` matches any number of folders, such as `**/package-lock.json`), a `reason` and a short `expires` date. While it is active, it hides every dependency review finding in that lockfile, denied packages included, so keep it short. See [Suppressions with expiry](wiki/Policy-cookbook.md#suppressions-with-expiry).
 
 [Dependency review](wiki/Policy-cookbook.md#dependency-review) in the policy cookbook explains every key of the check.
 
@@ -34,4 +34,4 @@ Move every caller to the commit of the tag `v1.11.0`: `uses:` and `eip-ref`, and
 ## Check the upgrade
 
 - The next pull request review runs and posts its comment.
-- If your repository has private packages marked `UNLICENSED` and the dependency review on, a pull request that changes one of them shows no `DependencyReview-LicenceNotAllowed` finding for it, or shows one only where you meant to block it.
+- If your repository has private packages marked `UNLICENSED` and the dependency review on, a pull request that changes one of them shows no `DependencyReview-LicenceNotAllowed` finding for it. If you chose to block such packages, it shows `DependencyReview-DeniedLicence` instead.
