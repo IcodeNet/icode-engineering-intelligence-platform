@@ -172,7 +172,7 @@ public static class TemplateDrift
         var unread = summary.Files.Count(f => f.Reason == TemplateDriftReasons.BaseUnavailable);
         if (unread > 0)
             limits.Record(LimitArea, AnalysisLimitKinds.Skip,
-                $"templates: {unread} managed file(s) not compared with the policy ({TemplateDriftReasons.BaseUnavailable}): the base commit is not in the checkout, so the template drift check could not read them and Templates says Unknown. Fetch the base commit, for example with fetch-depth: 0 in the checkout step.",
+                $"templates: {unread} managed file(s) not compared with the policy ({TemplateDriftReasons.BaseUnavailable}): the base commit is not in the checkout, or git did not answer within its time limit, so the template drift check could not read them and Templates says Unknown. Fetch the base commit, for example with fetch-depth: 0 in the checkout step.",
                 unread);
     }
 

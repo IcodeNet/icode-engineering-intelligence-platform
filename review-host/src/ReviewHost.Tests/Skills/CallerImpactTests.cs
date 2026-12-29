@@ -58,8 +58,10 @@ public class CallerImpactTests : IDisposable
         foreach (var a in new[] { "-c", "user.name=EIP Test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false" }.Concat(args))
             psi.ArgumentList.Add(a);
         using var p = System.Diagnostics.Process.Start(psi)!;
+        // Both streams are read at the same time, so a long error message cannot fill its pipe while the output is read.
+        var errorRead = p.StandardError.ReadToEndAsync();
         var output = p.StandardOutput.ReadToEnd();
-        var error = p.StandardError.ReadToEnd();
+        var error = errorRead.GetAwaiter().GetResult();
         p.WaitForExit();
         Assert.True(p.ExitCode == 0, $"git {string.Join(' ', args)}: {error}");
         return output.Trim();

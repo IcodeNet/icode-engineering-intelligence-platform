@@ -4,7 +4,7 @@ using ReviewHost.Core;
 namespace ReviewHost.Tests.Core;
 
 /// <summary>
-/// <c>source: repo-file</c>: the repository's own pull request template, read at the base commit with <c>git show</c> in a real git repository, and the parser
+/// <c>source: repo-file</c>: the repository's own pull request template, read at the base commit with <c>git cat-file blob</c> in a real git repository, and the parser
 /// that turns it into sections.
 /// </summary>
 public class TemplatesBaseCommitTests : IDisposable
@@ -24,8 +24,10 @@ public class TemplatesBaseCommitTests : IDisposable
         foreach (var a in new[] { "-c", "user.name=EIP Test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false" }.Concat(args))
             psi.ArgumentList.Add(a);
         using var p = Process.Start(psi)!;
+        // Both streams are read at the same time, so a long error message cannot fill its pipe while the output is read.
+        var errorRead = p.StandardError.ReadToEndAsync();
         var output = p.StandardOutput.ReadToEnd();
-        var error = p.StandardError.ReadToEnd();
+        var error = errorRead.GetAwaiter().GetResult();
         p.WaitForExit();
         Assert.True(p.ExitCode == 0, $"git {string.Join(' ', args)}: {error}");
         return output.Trim();
@@ -150,6 +152,111 @@ public class TemplatesBaseCommitTests : IDisposable
 
         Assert.Equal(EffectiveTemplateStatus.FileTooLarge, template.Status);
         Assert.NotNull(TemplateNotes.ForRepoFile(template));
+    }
+
+    [Fact]
+    public void FileAtExactlyTheCap_IsRead_AndOneByteMoreIsTooLarge()
+    {
+        Git("init", "-q");
+        Write("a.txt", new string('a', 64));
+        Write("b.txt", new string('b', 65));
+        Git("add", "-A");
+        Git("commit", "-q", "-m", "base");
+        var reader = new GitBaseCommitReader(_root, Git("rev-parse", "HEAD"), maxFileBytes: 64);
+
+        Assert.Equal(new string('a', 64), reader.Read("a.txt").Content);
+        Assert.Equal(BaseFileStatus.TooLarge, reader.Read("b.txt").Status);
+    }
+
+    [Fact]
+    public void OneReader_ReadsManyFiles_AndTellsAMissingFileFromAMissingCommit()
+    {
+        Git("init", "-q");
+        for (var i = 0; i < 5; i++)
+            Write($"docs/f{i}.md", $"file {i}\n");
+        Git("add", "-A");
+        Git("commit", "-q", "-m", "base");
+        var reader = new GitBaseCommitReader(_root, Git("rev-parse", "HEAD"));
+
+        for (var i = 0; i < 5; i++)
+            Assert.Equal($"file {i}\n", reader.Read($"docs/f{i}.md").Content);
+        Assert.Equal(BaseFileStatus.NotFound, reader.Read("docs/missing.md").Status);
+        Assert.Equal(BaseFileStatus.NotFound, reader.Read("docs").Status);
+        Assert.Equal(BaseFileStatus.BaseUnavailable, new GitBaseCommitReader(_root, new string('0', 40)).Read("docs/f0.md").Status);
+    }
+
+    [Fact]
+    public void BoundedProcess_StopsAProgramThatRunsPastItsTimeLimit()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        var marker = Path.Combine(_root, "child-ran-on");
+        var clock = Stopwatch.StartNew();
+
+        // The child in the background would write the marker after one second, so a marker means the child was not stopped with its parent.
+        var result = BoundedProcess.Run("sh", _root, ["-c", $"(sleep 1; touch '{marker}') & sleep 30"], 1024, TimeSpan.FromMilliseconds(300));
+
+        Assert.Null(result);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"took {clock.Elapsed}");
+        Thread.Sleep(TimeSpan.FromSeconds(1.5));
+        Assert.False(File.Exists(marker), "the child process was not stopped");
+    }
+
+    // A program that stands in for git: it answers the commit check as the real git would, and sleeps for anything else (or for everything).
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    private string FakeGit(bool commitCheckAnswers)
+    {
+        var script = Path.Combine(_root, "fake-git");
+        var body = commitCheckAnswers ? "case \"$3\" in -e) exit 0;; esac\nsleep 30\n" : "sleep 30\n";
+        File.WriteAllText(script, "#!/bin/sh\n" + body);
+        File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return script;
+    }
+
+    [Theory]
+    [InlineData(false)] // the commit check hangs
+    [InlineData(true)]  // the commit check answers, the file read hangs
+    public void Reader_GitPastItsTimeLimit_IsBaseUnavailable(bool commitCheckAnswers)
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        var reader = new GitBaseCommitReader(_root, new string('a', 40), 1024, FakeGit(commitCheckAnswers), TimeSpan.FromMilliseconds(300));
+        var clock = Stopwatch.StartNew();
+
+        Assert.Equal(BaseFileStatus.BaseUnavailable, reader.Read("docs/a.md").Status);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"took {clock.Elapsed}");
+    }
+
+    [Fact]
+    public void BoundedProcess_ReadsALongErrorStream_WithoutBlocking()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        var result = BoundedProcess.Run("sh", _root, ["-c", "head -c 300000 /dev/zero >&2; printf done"], 1024, TimeSpan.FromSeconds(20));
+
+        Assert.NotNull(result);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("done", result.Text);
+    }
+
+    [Fact]
+    public void BoundedProcess_StopsOutputPastItsCap()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        var result = BoundedProcess.Run("sh", _root, ["-c", "head -c 300000 /dev/zero; sleep 30"], 1024, TimeSpan.FromSeconds(20));
+
+        Assert.NotNull(result);
+        Assert.True(result.OverLimit);
+        Assert.Equal("", result.Text);
+    }
+
+    [Fact]
+    public void BoundedProcess_GivesNull_WhenTheProgramCannotStart()
+    {
+        Assert.Null(BoundedProcess.Run("eip-no-such-program", _root, [], 1024, TimeSpan.FromSeconds(5)));
     }
 
     [Theory]

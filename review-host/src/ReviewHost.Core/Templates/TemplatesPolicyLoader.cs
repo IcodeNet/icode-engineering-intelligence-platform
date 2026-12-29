@@ -349,7 +349,7 @@ public static class TemplatesPolicyLoader
 }
 
 /// <summary>
-/// Checks the paths that the <c>templates</c> policy section names before a file is written there or the path is passed to <c>git show</c>. The policy can
+/// Checks the paths that the <c>templates</c> policy section names before a file is written there or the path is passed to <c>git cat-file blob</c>. The policy can
 /// come from a pull request, so only the places where GitHub reads these files are accepted, and a path that git could read as an option, that could
 /// leave the repository, that reaches into <c>.git</c> or <c>.github/workflows</c>, or that is absolute is refused.
 /// </summary>

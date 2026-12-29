@@ -189,7 +189,7 @@ if ((linkedIssueRule.Enabled || hygieneConfig.Scope is { Enabled: true, UseLinke
 // Optional config warnings (no step failure; report still generated).
 configWarnings.AddRange(PolicyDiagnostics.FeatureWarnings(effectivePolicyPath));
 
-// templates.pullRequest.source: repo-file makes the repository's own PR template the definition. It is read at the base commit with git show, never from the
+// templates.pullRequest.source: repo-file makes the repository's own PR template the definition. It is read at the base commit with git cat-file blob, never from the
 // pull request, so a pull request is judged by the template it started from. A missing or oversized file is a note. The template is worked out once here: the
 // description check (PrHygiene) and the Pre-merge checks row both use this value, so they always agree and the base commit is read once.
 var templatesConfig = PolicyLoader.LoadTemplates(effectivePolicyPath);
@@ -351,7 +351,7 @@ if (hygieneConfig.Overrides.Enabled)
 
     if (overridePullRequest > 0)
     {
-        // CODEOWNERS is read at the base commit with git show, never from the checkout, so the pull request cannot change who owns a file.
+        // CODEOWNERS is read at the base commit with git cat-file blob, never from the checkout, so the pull request cannot change who owns a file.
         string? codeownersText = null;
         var codeownersReader = new GitBaseCommitReader(repoRoot, baseSha);
         foreach (var codeownersPath in new[] { ".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS" })
@@ -364,7 +364,7 @@ if (hygieneConfig.Overrides.Enabled)
             }
             if (read.Status == BaseFileStatus.BaseUnavailable)
             {
-                analysisLimits.Record(PrOverrides.LimitArea, AnalysisLimitKinds.Skip, "base-unavailable: the base commit is not in the checkout, so code owners are not read and only approvers and listed users can override.");
+                analysisLimits.Record(PrOverrides.LimitArea, AnalysisLimitKinds.Skip, "base-unavailable: the base commit is not in the checkout, or git did not answer within its time limit, so code owners are not read and only approvers and listed users can override.");
                 break;
             }
         }
