@@ -45,7 +45,9 @@ public class FindingTaxonomyTests : IDisposable
     //   (MakeCallCandidate); when the regex read fewer of them, for example because the first argument holds brackets, the scan fails and names the file.
     //   A call through a type alias (an alias is a second name for a type: "using PH = ...PrHygieneSkill;" then PH.Make(...)) is counted and read like
     //   PrHygieneSkill.Make(...) in the file that declares the alias, and in every file when the alias is a "global using" (PrHygieneSkillAlias). A call
-    //   with type arguments (Make<T>(...)) is counted and read too;
+    //   with type arguments (Make<T>(...)) is counted and read too. Not seen: type arguments that hold their own brackets (Make<List<int>>(...) or a
+    //   tuple), bare Make(...) calls that rely on a "global using static" in another file, and a <Using> item in a project file; write the call as
+    //   PrHygieneSkill.Make(...) to be sure it is seen. A member path such as obj.PH.Make(...) is read as an alias call, which errs the safe way;
     // - a constant whose name holds Rule;
     // - a literal finding id of a rule that is looked up by finding id (PrRisk-..., DependencyReview-...); an interpolated one ($"PrRisk-{...}") fails the scan.
     // A string constant is a bare name of the same file or TypeName.Const, where TypeName is the type that declares it. A member of an instance, such as
