@@ -108,7 +108,7 @@ A repository can still set the rule's other keys, such as `prHygiene.title.minLe
 The [`templates`](Policy-cookbook.md#templates) section describes the pull request template, the three issue forms (bug, feature and chore) and the areas of the code. An organisation sets them once for every repository, and `ReviewHost --render-templates <dir>` writes the files from the effective policy, so a person can merge them through a pull request. Each repository can override them in two ways:
 
 - **Through its policy.** The repository sets keys of `templates`, merged key by key over the organisation and base layers. `templates.areas` is a map, so a repository can add an area or change one area's globs; `templates.pullRequest.sections` is a list, so the repository's list replaces the organisation's.
-- **With its own file.** `templates.pullRequest.source: repo-file` makes the repository's file at `templates.pullRequest.path` the definition. EIP never writes that file and reads it at the base commit of each pull request (`git show "$EIP_BASE_SHA:<path>"`), so a pull request cannot change the template it is judged by.
+- **With its own file.** `templates.pullRequest.source: repo-file` makes the repository's file at `templates.pullRequest.path` the definition. EIP never writes that file and reads it at the base commit of each pull request (`git cat-file blob "$EIP_BASE_SHA:<path>"`), so a pull request cannot change the template it is judged by.
 
 Lock the keys a repository must not change:
 

@@ -43,8 +43,9 @@ internal sealed class CallerImpactFileRules(string? repoRoot, string? repository
     }
 
     /// <summary>
-    /// The lines of the file at the head commit, read with <c>git show</c> (<see cref="GitBaseCommitReader"/>, given the head commit), or null when there is
-    /// no checkout or head commit, the commit id is not a full one or is not in the checkout, the file is not in it, or the read cap is spent.
+    /// The lines of the file at the head commit, read with <c>git cat-file blob</c> (<see cref="GitBaseCommitReader"/>, given the head commit), or null when
+    /// there is no checkout or head commit, the commit id is not a full one or is not in the checkout, the file is not in it, git ran past its time limit, or
+    /// the read cap is spent.
     /// </summary>
     public string[]? HeadCommitLines(string file)
     {

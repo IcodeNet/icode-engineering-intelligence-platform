@@ -21,7 +21,7 @@ namespace ReviewHost.Skills;
 /// <param name="RepositoryPolicyPath">The repository-relative path of the repository policy file, or null.</param>
 /// <param name="Limits">The analysis limits of the run, or null: the matches that ran past their time limit are recorded there in one entry (area <see cref="CallerImpactBuilder.LimitArea"/>).</param>
 /// <param name="HeadSha">The head commit of the pull request (<c>EIP_HEAD_SHA</c>), or null. The string state of a source file is carried from line to line only for
-/// the file as it is at this commit, read with <c>git show</c> in the checkout, because the checkout itself can be a test merge with the target branch.</param>
+/// the file as it is at this commit, read with <c>git cat-file blob</c> in the checkout, because the checkout itself can be a test merge with the target branch.</param>
 public sealed record CallerImpactInput(
     IReadOnlyList<string> ChangedFiles,
     string? UnifiedDiff,
