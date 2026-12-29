@@ -213,7 +213,8 @@ public static class WalkthroughCodeGroups
     /// The text of a diff line after its <c>+</c> or space, up to <see cref="MaxLineLength"/> characters. When the cut falls inside a name, that name is
     /// dropped, so a part of a longer name such as <c>PriceRules.cs</c> of <c>PriceRules.csx</c> is not read as a file name. A cut that would split a
     /// character written as two UTF-16 code units (a surrogate pair, such as <c>𝒜</c>) moves back before it. Full stops just past the cut that are
-    /// followed by the end of the line or by a character that is not part of a name end a sentence, so the whole name before them is kept.
+    /// followed by the end of the line or by a character that is not part of a name end a sentence, so the whole name before them is kept; a zero-width
+    /// joiner just past the cut that comes before such full stops is passed over with them.
     /// </summary>
     internal static string ReadPart(string line)
     {
@@ -226,15 +227,20 @@ public static class WalkthroughCodeGroups
         return NameGoesOn(line, cut) ? WithoutLastName(text) : text;
     }
 
-    // Whether the name characters from the cut go on into more of a name: a run of full stops that ends the line or comes before a character that is not
-    // part of a name does not. The character before the cut is taken as part of a name: when it is not, the text has no name at its end to drop.
+    // Whether the name characters from the cut go on into more of a name: a run of full stops, with any zero-width joiner in it that comes before a full
+    // stop, that ends the line or comes before a character that is not part of a name does not, the same as the trailing-name trim on a short line. A
+    // joiner before a name character still goes on. The character before the cut is taken as part of a name: when it is not, the text has no name at its
+    // end to drop.
     private static bool NameGoesOn(string line, int cut)
     {
         var i = cut;
-        while (i < line.Length && line[i] == '.')
+        while (i < line.Length && (line[i] == '.' || JoinerBeforeFullStop(line, i)))
             i++;
         return i < line.Length && IsNameAt(line.AsSpan(i), afterName: true, out _);
     }
+
+    // Whether the character at index i of line is a zero-width joiner with a full stop right after it.
+    private static bool JoinerBeforeFullStop(string line, int i) => line[i] == (char)ZeroWidthJoiner && i + 1 < line.Length && line[i + 1] == '.';
 
     // The text without the run of name characters at its end, which goes on past the cut. A zero-width joiner in that run is part of it when the character
     // before it is a name character, because the character after it is.
