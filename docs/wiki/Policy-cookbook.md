@@ -1464,7 +1464,7 @@ The override applies only when the run itself checks the comment again: its auth
 | Refusal code | Meaning |
 |--------------|---------|
 | `not-approver`, `no-write-access`, `is-author`, `team-unresolved` | The person may not override. |
-| `not-overridable`, `check-off` | The check is not in `checks`, is not one of the five, has a Blocker or secret finding, or is off. |
+| `not-overridable`, `check-off` | The check is not in `checks`, is not one of the six, has a Blocker or secret finding, or is off. |
 | `comments-capped` | The pull request has over 1,000 comments, so no override is applied. |
 | `bad-commit`, `stale-head` | The commit is not 12 to 40 hexadecimal characters, or is not the head any more. |
 | `edited`, `no-confirmation`, `fork`, `cleared` | The comment was edited, was not confirmed, comes from a fork, or was cleared. |
