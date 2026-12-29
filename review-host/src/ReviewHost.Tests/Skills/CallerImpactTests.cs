@@ -266,6 +266,20 @@ public class CallerImpactTests : IDisposable
         Assert.Equal(1, Count(Build(tagged, repoRoot: _dir), CallerImpactCodes.PolicyKey));
     }
 
+    [Theory]
+    [InlineData("msg: |")]
+    [InlineData("msg: &m |")]
+    [InlineData("msg: !!str >-")]
+    public void ValueOnlyEditInsideABlockScalar_RemovesNoKey(string opening)
+    {
+        // The lines of the block scalar are text that only looks like keys, so changing one of them removes no key.
+        var diff = Diff("config/acme-policy.yml", 1, opening, "-  legacy: old", "+  replacement: new", "legacy: true");
+        Assert.Equal(0, Count(Build(diff), CallerImpactCodes.PolicyKey));
+
+        WriteHead("config/acme-policy.yml", $"{opening}\n  replacement: new\nlegacy: true\n");
+        Assert.Equal(0, Count(Build(diff, repoRoot: _dir), CallerImpactCodes.PolicyKey));
+    }
+
     [Fact]
     public void HunkBelowAQuoteThatNeverCloses_IsPlacedFromTheHunk()
     {
