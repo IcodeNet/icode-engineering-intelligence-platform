@@ -44,11 +44,13 @@ public sealed class GitBaseCommitReader : IBaseCommitReader
 
     /// <summary>A full commit id as the workflow passes it: 40 lower-case hexadecimal characters (SHA-1) or 64 (SHA-256). A short or upper-case id is not accepted.</summary>
     private static readonly Regex ObjectName = new("^([0-9a-f]{40}|[0-9a-f]{64})$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
-    private static readonly TimeSpan GitTimeLimit = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan DefaultGitTimeLimit = TimeSpan.FromSeconds(30);
 
     private readonly string _repoRoot;
     private readonly string? _baseSha;
     private readonly long _maxFileBytes;
+    private readonly string _gitProgram;
+    private readonly TimeSpan _gitTimeLimit;
     private bool? _commitAvailable;
 
     /// <summary>The most output kept from the commit check, which writes nothing when it succeeds.</summary>
@@ -59,10 +61,18 @@ public sealed class GitBaseCommitReader : IBaseCommitReader
     /// <paramref name="maxFileBytes"/> (by default <see cref="TemplatesLimits.MaxBaseFileBytes"/>) is not read and gives <see cref="BaseFileStatus.TooLarge"/>.
     /// </summary>
     public GitBaseCommitReader(string repoRoot, string? baseSha, long maxFileBytes = TemplatesLimits.MaxBaseFileBytes)
+        : this(repoRoot, baseSha, maxFileBytes, "git", DefaultGitTimeLimit)
+    {
+    }
+
+    /// <summary>A reader that runs <paramref name="gitProgram"/> in place of git, with the time limit <paramref name="gitTimeLimit"/> (tests).</summary>
+    internal GitBaseCommitReader(string repoRoot, string? baseSha, long maxFileBytes, string gitProgram, TimeSpan gitTimeLimit)
     {
         _repoRoot = repoRoot;
         _baseSha = baseSha?.Trim();
         _maxFileBytes = maxFileBytes;
+        _gitProgram = gitProgram;
+        _gitTimeLimit = gitTimeLimit;
     }
 
     /// <inheritdoc />
@@ -76,7 +86,7 @@ public sealed class GitBaseCommitReader : IBaseCommitReader
 
         // One git process per file: "git cat-file blob" fails for a missing path, a folder (a tree) or a submodule (a commit), and the output is read only up
         // to the size cap, so a larger file is stopped there and never held in memory.
-        var shown = BoundedProcess.Run("git", _repoRoot, ["--no-pager", "cat-file", "blob", $"{_baseSha}:{cleaned}"], _maxFileBytes, GitTimeLimit);
+        var shown = BoundedProcess.Run(_gitProgram, _repoRoot, ["--no-pager", "cat-file", "blob", $"{_baseSha}:{cleaned}"], _maxFileBytes, _gitTimeLimit);
         return shown switch
         {
             null => new BaseFileResult(BaseFileStatus.BaseUnavailable),
@@ -95,7 +105,7 @@ public sealed class GitBaseCommitReader : IBaseCommitReader
         if (_commitAvailable is { } known)
             return known;
         var available = !string.IsNullOrEmpty(_baseSha) && ObjectName.IsMatch(_baseSha) && Directory.Exists(_repoRoot)
-            && BoundedProcess.Run("git", _repoRoot, ["--no-pager", "cat-file", "-e", $"{_baseSha}^{{commit}}"], CommitCheckOutputBytes, GitTimeLimit) is { ExitCode: 0, OverLimit: false };
+            && BoundedProcess.Run(_gitProgram, _repoRoot, ["--no-pager", "cat-file", "-e", $"{_baseSha}^{{commit}}"], CommitCheckOutputBytes, _gitTimeLimit) is { ExitCode: 0, OverLimit: false };
         _commitAvailable = available;
         return available;
     }

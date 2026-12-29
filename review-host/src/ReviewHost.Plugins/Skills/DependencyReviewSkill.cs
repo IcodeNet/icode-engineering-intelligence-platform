@@ -262,7 +262,7 @@ public sealed class DependencyReviewSkill : IReviewSkill
                 Note(run.Context, AnalysisLimitKinds.Skip, $"The base version of '{file.Shown}' is over the {MaxLockfileBytes / (1024 * 1024)} MiB size cap, so the changes could not be listed; every package in the pull request's version was checked against the lists.");
                 return new BaseVersion(false, null);
             default:
-                Note(run.Context, AnalysisLimitKinds.Skip, $"The base version of '{file.Shown}' could not be read ({GitBaseCommitReader.BaseUnavailableReason}: the base commit is not in the checkout), so the changes could not be listed; every package in the pull request's version was checked against the lists. Fetch the base commit, for example with fetch-depth: 0 in the checkout step.");
+                Note(run.Context, AnalysisLimitKinds.Skip, $"The base version of '{file.Shown}' could not be read ({GitBaseCommitReader.BaseUnavailableReason}: the base commit is not in the checkout, or git did not answer within its time limit), so the changes could not be listed; every package in the pull request's version was checked against the lists. Fetch the base commit, for example with fetch-depth: 0 in the checkout step.");
                 return new BaseVersion(false, null);
         }
     }

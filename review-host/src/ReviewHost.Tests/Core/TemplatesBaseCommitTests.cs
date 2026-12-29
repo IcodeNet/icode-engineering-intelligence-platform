@@ -190,11 +190,40 @@ public class TemplatesBaseCommitTests : IDisposable
     {
         if (OperatingSystem.IsWindows())
             return;
+        var marker = Path.Combine(_root, "child-ran-on");
         var clock = Stopwatch.StartNew();
 
-        var result = BoundedProcess.Run("sh", _root, ["-c", "sleep 30 & sleep 30"], 1024, TimeSpan.FromMilliseconds(300));
+        // The child in the background would write the marker after one second, so a marker means the child was not stopped with its parent.
+        var result = BoundedProcess.Run("sh", _root, ["-c", $"(sleep 1; touch '{marker}') & sleep 30"], 1024, TimeSpan.FromMilliseconds(300));
 
         Assert.Null(result);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"took {clock.Elapsed}");
+        Thread.Sleep(TimeSpan.FromSeconds(1.5));
+        Assert.False(File.Exists(marker), "the child process was not stopped");
+    }
+
+    // A program that stands in for git: it answers the commit check as the real git would, and sleeps for anything else (or for everything).
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    private string FakeGit(bool commitCheckAnswers)
+    {
+        var script = Path.Combine(_root, "fake-git");
+        var body = commitCheckAnswers ? "case \"$3\" in -e) exit 0;; esac\nsleep 30\n" : "sleep 30\n";
+        File.WriteAllText(script, "#!/bin/sh\n" + body);
+        File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return script;
+    }
+
+    [Theory]
+    [InlineData(false)] // the commit check hangs
+    [InlineData(true)]  // the commit check answers, the file read hangs
+    public void Reader_GitPastItsTimeLimit_IsBaseUnavailable(bool commitCheckAnswers)
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        var reader = new GitBaseCommitReader(_root, new string('a', 40), 1024, FakeGit(commitCheckAnswers), TimeSpan.FromMilliseconds(300));
+        var clock = Stopwatch.StartNew();
+
+        Assert.Equal(BaseFileStatus.BaseUnavailable, reader.Read("docs/a.md").Status);
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"took {clock.Elapsed}");
     }
 

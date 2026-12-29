@@ -275,7 +275,7 @@ public sealed class PrHygieneSkill : IReviewSkill
         }
         if (template.Status == EffectiveTemplateStatus.BaseUnavailable)
             context.Limits.Record(DescriptionTemplateLimitArea, AnalysisLimitKinds.Skip,
-                $"description-template: the repository's pull request template was not read ({GitBaseCommitReader.BaseUnavailableReason}): the base commit is not in the checkout, so the description was not checked against the template's sections. Fetch the base commit, for example with fetch-depth: 0 in the checkout step.");
+                $"description-template: the repository's pull request template was not read ({GitBaseCommitReader.BaseUnavailableReason}): the base commit is not in the checkout, or git did not answer within its time limit, so the description was not checked against the template's sections. Fetch the base commit, for example with fetch-depth: 0 in the checkout step.");
         return template.Status == EffectiveTemplateStatus.Ready
             ? template.Sections.Where(section => section.Required).ToList()
             : Array.Empty<TemplateSection>();

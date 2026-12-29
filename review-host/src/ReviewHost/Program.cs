@@ -364,7 +364,7 @@ if (hygieneConfig.Overrides.Enabled)
             }
             if (read.Status == BaseFileStatus.BaseUnavailable)
             {
-                analysisLimits.Record(PrOverrides.LimitArea, AnalysisLimitKinds.Skip, "base-unavailable: the base commit is not in the checkout, so code owners are not read and only approvers and listed users can override.");
+                analysisLimits.Record(PrOverrides.LimitArea, AnalysisLimitKinds.Skip, "base-unavailable: the base commit is not in the checkout, or git did not answer within its time limit, so code owners are not read and only approvers and listed users can override.");
                 break;
             }
         }

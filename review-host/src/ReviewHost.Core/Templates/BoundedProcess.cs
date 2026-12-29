@@ -40,14 +40,28 @@ internal static class BoundedProcess
             using var process = Process.Start(psi);
             return process == null ? null : Collect(process, maxOutputBytes, timeLimit);
         }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or AggregateException)
         {
+            // A failed read of either stream surfaces from Wait as an AggregateException: the output is then not available.
             return null;
         }
     }
 
     // Reads both streams at once and waits for the program within the time limit; stops it when the limit passes or the output runs past its cap.
     private static BoundedProcessResult? Collect(Process process, long maxOutputBytes, TimeSpan timeLimit)
+    {
+        try
+        {
+            return Wait(process, maxOutputBytes, timeLimit);
+        }
+        catch (AggregateException)
+        {
+            // A read of either stream failed: the output is not available, and the process is stopped.
+            return Stop(process, null);
+        }
+    }
+
+    private static BoundedProcessResult? Wait(Process process, long maxOutputBytes, TimeSpan timeLimit)
     {
         var clock = Stopwatch.StartNew();
         var errors = process.StandardError.BaseStream.CopyToAsync(Stream.Null);
