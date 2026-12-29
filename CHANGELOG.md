@@ -6,9 +6,13 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ## [Unreleased]
 
+### Added
+
+- **Upgrade to 1.11 page.** [Upgrade to 1.11](docs/upgrade-to-1.11.md) explains that the dependency review, new and off by default in 1.11.0, reports private npm packages marked `UNLICENSED` as `DependencyReview-LicenceNotAllowed` when it is turned on with only `deniedLicences` set, and the two ways to allow them. The README, the wiki home, the 1.10 upgrade page and the guide to installing for another company link to it.
+
 ### Fixed
 
-- **The rule-category scan sees a call through a type alias or with type arguments.** The test that checks every rule in the Review Host source has a category entry also counts and reads a call to `PrHygieneSkill.Make` made through a type alias (a second name for the type, such as `using PH = ReviewHost.Skills.PrHygieneSkill;` then `PH.Make(...)`, in the file that declares it, or in every file for a `global using`) and a call with type arguments (`Make<T>(...)`). Before, the scan saw neither, so a rule named that way could have had no category entry without failing the test. The scan still does not see type arguments that hold their own brackets (`Make<List<int>>(...)`), bare `Make(...)` calls that rely on a `global using static` in another file, or a `<Using>` item in a project file; none is used today. Only the test changes; no finding, report or artefact changes.
+- **The rule-category scan sees a call through a type alias or with type arguments.** The test that checks every rule in the Review Host source has a category entry also counts and reads a call to `PrHygieneSkill.Make` made through a type alias (a second name for the type, such as `using PH = ReviewHost.Skills.PrHygieneSkill;` then `PH.Make(...)`, in the file that declares it, or in every file for a `global using`) and a call with type arguments (`Make<T>(...)`). Before, the scan saw neither, so a rule named that way could have had no category entry without failing the test. The scan still does not see type arguments that hold their own brackets (`Make<List<int>>(...)`), bare `Make(...)` calls that rely on a `global using static` in another file, or a `<Using>` item for the helper in a project file; none of these is used today. Only the test changes; no finding, report or artefact changes.
 
 ## [1.11.0]
 
