@@ -119,6 +119,7 @@ public class PrRiskComplexityTotalsTests : IDisposable
     [InlineData("src/orders/orderIds.ts")]
     [InlineData("src/orders/orderIds.js")]
     [InlineData("src/orders/order_ids.py")]
+    [InlineData("src/orders/OrderIds.java")]
     public void ThirtyTrivialNestedLambdas_AddNothingToThePrCyclomaticTotal(string path)
     {
         var root = WriteRepo((path, LambdaFunction(path, 30, ternary: false)));
@@ -138,6 +139,7 @@ public class PrRiskComplexityTotalsTests : IDisposable
     [InlineData("src/orders/orderIds.ts")]
     [InlineData("src/orders/orderIds.js")]
     [InlineData("src/orders/order_ids.py")]
+    [InlineData("src/orders/OrderIds.java")]
     public void ANestedLambdaWithATernary_AddsOneToThePrCyclomaticTotal(string path)
     {
         var root = WriteRepo((path, LambdaFunction(path, 1, ternary: true)));
@@ -153,6 +155,7 @@ public class PrRiskComplexityTotalsTests : IDisposable
     [InlineData("src/orders/orderIds.ts", "typescript")]
     [InlineData("src/orders/orderIds.js", "javascript")]
     [InlineData("src/orders/order_ids.py", "python")]
+    [InlineData("src/orders/OrderIds.java", "java")]
     public void ANestedLambda_KeepsItsOwnCyclomaticValue(string path, string language)
     {
         using var service = new ReviewHost.Skills.AstMetrics.AstMetricsService();
@@ -184,6 +187,60 @@ public class PrRiskComplexityTotalsTests : IDisposable
 
         // TypeScript: outer, inner and topLevel; C#: Outer and Inner; Python: outer and inner. Each adds its base of 1.
         Assert.StartsWith("Cyclomatic complexity: PR total 7 in source files", Dimension(skill, "CyclomaticComplexity").Summary);
+    }
+
+    /// <summary>
+    /// A named function expression (<c>const f = function inner() {}</c>) has a name of its own, so inside another function it keeps its base of 1
+    /// in the PR total, like a nested function declaration, and so does a named generator expression (<c>function* gen() {}</c>). An unnamed one
+    /// (<c>function () {}</c>, <c>function* () {}</c>) adds only its decisions, here 0.
+    /// </summary>
+    [Theory]
+    [InlineData("src/orders/orderIds.ts", "function inner() { return 1; }", 2)]
+    [InlineData("src/orders/orderIds.js", "function inner() { return 1; }", 2)]
+    [InlineData("src/orders/orderIds.ts", "function () { return 1; }", 1)]
+    [InlineData("src/orders/orderIds.js", "function () { return 1; }", 1)]
+    [InlineData("src/orders/orderIds.ts", "function* gen() { yield 1; }", 2)]
+    [InlineData("src/orders/orderIds.js", "function* () { yield 1; }", 1)]
+    public void ANestedFunctionExpression_KeepsItsBaseOnlyWhenNamed(string path, string expression, int prTotal)
+    {
+        var root = WriteRepo((path, $"export function outer() {{\n  const f = {expression};\n  return f();\n}}\n"));
+
+        var (skill, _) = Run(root, path);
+
+        Assert.StartsWith($"Cyclomatic complexity: PR total {prTotal} in source files", Dimension(skill, "CyclomaticComplexity").Summary);
+    }
+
+    /// <summary>
+    /// A C# property or accessor is not a function, so a lambda in a property initialiser (<c>{ get; } = x =&gt; ...</c>) and one returned from a
+    /// <c>get { ... }</c> body are not inside a function: each keeps its base of 1 in the PR total, which is 2 with no other function.
+    /// </summary>
+    [Fact]
+    public void LambdasInACSharpPropertyInitialiserAndGetBody_KeepTheirBaseInThePrTotal()
+    {
+        const string path = "src/orders/OrderRules.cs";
+        var root = WriteRepo((path, "public class OrderRules {\n  public Func<int, bool> IsLarge { get; } = x => x > 10;\n  public Func<int, bool> IsSmall { get { return x => x < 10; } }\n}\n"));
+
+        var (skill, _) = Run(root, path);
+
+        Assert.StartsWith("Cyclomatic complexity: PR total 2 in source files", Dimension(skill, "CyclomaticComplexity").Summary);
+    }
+
+    /// <summary>
+    /// A nested lambda with cyclomatic 16 (its base of 1 plus 15 ternaries) is over the per-function limit of 15, which reads its own value, so it
+    /// gets its <c>PrRisk-FunctionComplexity</c> finding; in the PR total it adds only its 15 decisions, so the total is 16 with the enclosing function.
+    /// </summary>
+    [Fact]
+    public void ANestedLambdaOverTheLimit_GetsItsFindingAndAddsOnlyItsDecisionsToThePrTotal()
+    {
+        const string path = "src/orders/orderIds.ts";
+        var ternaries = string.Join(" + ", Enumerable.Range(1, 15).Select(i => $"(x > {i} ? 1 : 0)"));
+        var root = WriteRepo((path, $"export function collect(orders: number[]) {{\n  return orders.map(x => {ternaries});\n}}\n"));
+
+        var (skill, findings) = Run(root, path);
+
+        var finding = Assert.Single(findings, f => f.Id == "PrRisk-FunctionComplexity");
+        Assert.Contains("cyclomatic complexity 16 (limit 15)", finding.Message);
+        Assert.StartsWith("Cyclomatic complexity: PR total 16 in source files", Dimension(skill, "CyclomaticComplexity").Summary);
     }
 
     private (PrRiskSkill Skill, IReadOnlyList<Finding> Findings) Run(string root, params string[] changedFiles)
@@ -218,26 +275,37 @@ public class PrRiskComplexityTotalsTests : IDisposable
     /// </summary>
     private static string LambdaFunction(string path, int lambdas, bool ternary)
     {
-        var code = new StringBuilder();
-        switch (Path.GetExtension(path))
-        {
-            case ".cs":
-                code.Append("public class OrderIds {\n  public void Collect(List<Order> orders) {\n");
-                for (var i = 1; i <= lambdas; i++)
-                    code.Append(ternary ? $"    var ids{i} = orders.Select(x => x.Id > {i} ? x.Id : 0);\n" : $"    var ids{i} = orders.Select(x => x.Id);\n");
-                return code.Append("  }\n}\n").ToString();
-            case ".py":
-                code.Append("def collect(orders):\n");
-                for (var i = 1; i <= lambdas; i++)
-                    code.Append(ternary ? $"    ids{i} = map(lambda x: x.id if x.id > {i} else 0, orders)\n" : $"    ids{i} = map(lambda x: x.id, orders)\n");
-                return code.Append("    return None\n").ToString();
-            default:
-                code.Append("export function collect(orders) {\n");
-                for (var i = 1; i <= lambdas; i++)
-                    code.Append(ternary ? $"  orders.map(x => x.id > {i} ? x.id : 0);\n" : $"  orders.map(x => x.id);\n");
-                return code.Append("}\n").ToString();
-        }
+        var shape = LambdaShapes.GetValueOrDefault(Path.GetExtension(path), ScriptLambdaShape);
+        return shape.Header + string.Concat(Enumerable.Range(1, lambdas).Select(i => shape.Line(i, ternary))) + shape.Footer;
     }
+
+    /// <summary>
+    /// How <see cref="LambdaFunction"/> writes its function in each language, by file extension: the text before the callbacks, one line per
+    /// callback (given its number and whether it holds a ternary), and the text after them.
+    /// </summary>
+    private sealed record LambdaShape(string Header, Func<int, bool, string> Line, string Footer);
+
+    /// <summary>The TypeScript and JavaScript shape, used for any extension not in <see cref="LambdaShapes"/>.</summary>
+    private static readonly LambdaShape ScriptLambdaShape = new(
+        "export function collect(orders) {\n",
+        (i, ternary) => ternary ? $"  orders.map(x => x.id > {i} ? x.id : 0);\n" : "  orders.map(x => x.id);\n",
+        "}\n");
+
+    private static readonly Dictionary<string, LambdaShape> LambdaShapes = new(StringComparer.Ordinal)
+    {
+        [".cs"] = new(
+            "public class OrderIds {\n  public void Collect(List<Order> orders) {\n",
+            (i, ternary) => ternary ? $"    var ids{i} = orders.Select(x => x.Id > {i} ? x.Id : 0);\n" : $"    var ids{i} = orders.Select(x => x.Id);\n",
+            "  }\n}\n"),
+        [".java"] = new(
+            "public class OrderIds {\n  public void collect(List<Order> orders) {\n",
+            (i, ternary) => ternary ? $"    var ids{i} = orders.stream().map(x -> x.id > {i} ? x.id : 0);\n" : $"    var ids{i} = orders.stream().map(x -> x.id);\n",
+            "  }\n}\n"),
+        [".py"] = new(
+            "def collect(orders):\n",
+            (i, ternary) => ternary ? $"    ids{i} = map(lambda x: x.id if x.id > {i} else 0, orders)\n" : $"    ids{i} = map(lambda x: x.id, orders)\n",
+            "    return None\n"),
+    };
 
     /// <summary>A function with <paramref name="ifs"/> flat ifs that each return, then a last return.</summary>
     private static string SourceFunction(int ifs, string name = "classifyOrder")

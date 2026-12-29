@@ -28,13 +28,14 @@ internal sealed class ComplexityVisitor
     /// The walk goes on into a function's body, so a nested function (a local function, a lambda, an arrow function or callback, a nested <c>def</c>)
     /// gets metrics of its own. Its decisions count there only: <see cref="WalkChildren"/> leaves it out of the enclosing function's counts.
     /// A function with no name of its own (<see cref="LanguageMap.AnonymousFunctionNodeTypes"/>) inside another function is marked
-    /// <see cref="FunctionMetrics.IsNestedLambda"/>, so the PR total counts its decisions but not its base of 1.
+    /// <see cref="FunctionMetrics.IsNestedLambda"/>, so the PR total counts its decisions but not its base of 1. A named function expression
+    /// (<c>const f = function inner() {}</c>) has a name of its own, so it keeps its base, like a nested function declaration.
     /// </summary>
     private void WalkForFunctions(Node node, bool insideFunction)
     {
         var isFunction = LanguageMap.FunctionNodeTypes.Contains(node.Type);
         if (isFunction)
-            _results.Add(AnalyzeFunction(node, isNestedLambda: insideFunction && LanguageMap.AnonymousFunctionNodeTypes.Contains(node.Type)));
+            _results.Add(AnalyzeFunction(node, isNestedLambda: insideFunction && HasNoNameOfItsOwn(node)));
 
         foreach (var child in node.NamedChildren)
             WalkForFunctions(child, insideFunction || isFunction);
@@ -219,6 +220,13 @@ internal sealed class ComplexityVisitor
         var holder = TryGetField(parent, "name") ?? TryGetField(parent, "key") ?? TryGetField(parent, "left") ?? TryGetField(parent, "property");
         return string.IsNullOrEmpty(holder?.Text) ? null : holder.Text;
     }
+
+    /// <summary>
+    /// True for a function node with no name of its own: one of <see cref="LanguageMap.AnonymousFunctionNodeTypes"/> with no <c>name</c> field.
+    /// A JavaScript or TypeScript function expression can carry a name (<c>function inner() {}</c>); then it is not nameless.
+    /// </summary>
+    private static bool HasNoNameOfItsOwn(Node funcNode) =>
+        LanguageMap.AnonymousFunctionNodeTypes.Contains(funcNode.Type) && TryGetField(funcNode, "name") == null;
 
     private static Node? TryGetField(Node node, string fieldName)
     {

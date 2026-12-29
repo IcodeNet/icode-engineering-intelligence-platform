@@ -335,4 +335,26 @@ public class NestedFunctionMetricsTests : IDisposable
         Assert.Contains("`<anonymous>@L2:C20`", finding.Message);
         Assert.DoesNotContain("`filter`", finding.Message);
     }
+
+    /// <summary>
+    /// A named function expression inside another function has a name of its own, so it is named by it and is not a nested lambda; an unnamed one
+    /// is named by the variable it is assigned to and is a nested lambda.
+    /// </summary>
+    [Theory]
+    [InlineData("src/orders.ts", "typescript")]
+    [InlineData("src/orders.js", "javascript")]
+    public void ANamedFunctionExpression_IsNotANestedLambda(string path, string language)
+    {
+        var results = Parse(path, language, """
+            function outer() {
+              const named = function inner() { return 1; };
+              const unnamed = function () { return 2; };
+              return named() + unnamed();
+            }
+            """);
+
+        Assert.Equal(new[] { "outer", "inner", "unnamed" }, results.Select(f => f.FunctionName));
+        Assert.Equal((false, 1), (Named(results, "inner").IsNestedLambda, Named(results, "inner").CyclomaticInPrTotal));
+        Assert.Equal((true, 0), (Named(results, "unnamed").IsNestedLambda, Named(results, "unnamed").CyclomaticInPrTotal));
+    }
 }

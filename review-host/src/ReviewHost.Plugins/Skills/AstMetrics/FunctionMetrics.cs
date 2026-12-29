@@ -17,7 +17,8 @@ public sealed record FunctionMetrics
 
     /// <summary>
     /// True for a function with no name of its own (a lambda, an anonymous method, an arrow function or function expression, often a callback)
-    /// that sits inside another function. A named nested function, such as a C# local function or a Python nested <c>def</c>, is not one.
+    /// that sits inside another function. A named nested function, such as a C# local function, a Python nested <c>def</c> or a named
+    /// JavaScript or TypeScript function expression (<c>function inner() {}</c>), is not one.
     /// </summary>
     public bool IsNestedLambda { get; init; }
 
