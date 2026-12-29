@@ -169,7 +169,7 @@ gh workflow run eip-fix-self-test.yml --ref master -f eip-version=v1.11.0
 
 If the check that the fix for `greeting.js` was accepted fails, read the reason in the summary table first: the AI model's answer can vary from run to run, so one failure can be model variance rather than a bug. Run it again before you look for a fault.
 
-A run pays for two AI runs: the advisory AI review of the fixture pull request (which can add a repair call when the model's reply is not valid JSON) and the fix call. `ai.maxCostPerRun` stops each run before a call whose estimated cost would take it over 0.25 USD. The estimate uses planning rates, not the provider's bill, so set a spending limit with the provider for a hard cap.
+A run pays for the fix call, plus the advisory AI review of the fixture pull request when `ai.enabled` is true in `.github/eip/policy.yml` (that review can add a repair call when the model's reply is not valid JSON). `ai.maxCostPerRun` stops each run before a call whose estimated cost would take it over 0.25 USD. The estimate uses planning rates, not the provider's bill, so set a spending limit with the provider for a hard cap.
 
 ## Not covered yet
 
