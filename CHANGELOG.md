@@ -8,7 +8,7 @@ Each release is published at <https://github.com/IcodeNet/icode-engineering-inte
 
 ### Added
 
-- **Upgrade to 1.11 page.** [Upgrade to 1.11](docs/upgrade-to-1.11.md) explains, for a policy with `dependencyReview.enabled: true` that sets only `deniedLicences`, why private npm packages marked `UNLICENSED` get `DependencyReview-LicenceNotAllowed` findings in 1.11.0, and the two ways to allow them. The README, the wiki home and the 1.10 upgrade page link to it.
+- **Upgrade to 1.11 page.** [Upgrade to 1.11](docs/upgrade-to-1.11.md) explains that the dependency review, new and off by default in 1.11.0, reports private npm packages marked `UNLICENSED` as `DependencyReview-LicenceNotAllowed` when it is turned on with only `deniedLicences` set, and the two ways to allow them. The README, the wiki home and the 1.10 upgrade page link to it.
 
 ## [1.11.0]
 

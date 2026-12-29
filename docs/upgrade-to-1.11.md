@@ -1,6 +1,6 @@
 # Upgrade to 1.11
 
-This page covers the one change in 1.11.0 that can make a gate fail where it passed before: the licence check of the dependency review treats npm's `UNLICENSED` as not allowed. For every other change in 1.11.0, read the [1.11.0 changelog entry](../CHANGELOG.md#1110).
+1.11.0 adds the dependency review, a check of the licences of packages that a pull request adds or changes. It is off by default, so upgrading does not change any existing run. This page covers one behaviour to know before you turn it on: its licence check treats npm's `UNLICENSED` as not allowed. For every other change in 1.11.0, read the [1.11.0 changelog entry](../CHANGELOG.md#1110).
 
 [Changelog](../CHANGELOG.md) | [Upgrade to 1.10](upgrade-to-1.10.md) | [Wiki home](wiki/Home.md) | [Cross-repo consumption](cross-repo-consumption.md)
 
@@ -8,13 +8,13 @@ This page covers the one change in 1.11.0 that can make a gate fail where it pas
 
 The dependency review reads the lockfiles that a pull request changes and checks the licence of each added or changed package against the lists in your policy. In an npm lockfile, `UNLICENSED` means the owner grants no licence at all. Teams often mark their own private packages this way.
 
-**Who is affected:** a repository whose policy has `dependencyReview.enabled: true` and sets `deniedLicences` (a list of licences to block) but not `allowedLicences` (a list of the only licences to accept). Any repository with the dependency review off is not affected.
+**Who it affects:** a repository that turns the dependency review on (`dependencyReview.enabled: true`) and sets `deniedLicences` (a list of licences to block) but not `allowedLicences` (a list of the only licences to accept). A repository that leaves the dependency review off sees no change.
 
-**What changes:** in 1.11.0, a package marked `UNLICENSED` is not allowed whenever the policy has a licence list, unless `allowedLicences` names it. Such a package gets a `DependencyReview-LicenceNotAllowed` finding (the finding the review gives for a licence that the policy does not accept), at the dependency review's `severity`, which is Major by default. So a pull request that adds or changes one of your private packages can fail a gate that passed on 1.10.
+**What happens:** a package marked `UNLICENSED` is not allowed whenever the policy has a licence list, unless `allowedLicences` names it. This differs from every other licence, which a list of denied licences blocks only when it names it. Such a package gets a `DependencyReview-LicenceNotAllowed` finding (the finding the review gives for a licence that the policy does not accept), at the dependency review's `severity`, which is Major by default. So with a list of denied licences alone, a pull request that adds or changes one of your private packages can fail the gate. If you do want to block such packages, put `UNLICENSED` in `deniedLicences`: they then get `DependencyReview-DeniedLicence` instead.
 
-**What to do:** choose one of these before you move the pin.
+**What to do:** if your private packages should pass, choose one of these when you turn the dependency review on.
 
-- **Name it in an allowed list.** Add `UNLICENSED` to `allowedLicences`, together with every other licence you approve. An allowed list accepts only the licences it names, so `allowedLicences: [UNLICENSED]` on its own would make every other licence, such as MIT, not allowed.
+- **Name it in an allowed list.** Add `UNLICENSED` to `allowedLicences`, together with every other licence you approve. An allowed list accepts only the licences it names, so `allowedLicences: [UNLICENSED]` on its own would make every other licence, such as MIT, not allowed. Setting any allowed list also lists, in one finding per lockfile, the packages whose licence could not be checked, as `DependencyReview-UnknownLicence` at `unknownLicenceSeverity` (Info by default).
 
   ```yaml
   dependencyReview:
@@ -23,7 +23,7 @@ The dependency review reads the lockfiles that a pull request changes and checks
     allowedLicences: [MIT, Apache-2.0, BSD-3-Clause, ISC, UNLICENSED]
   ```
 
-- **Suppress it for one lockfile.** Add a policy suppression with `rule: DependencyReview`, a `file` glob that matches the lockfile, a `reason` and a short `expires` date. While it is active, it hides every dependency review finding in that lockfile, denied packages included, so keep it short. See [Suppressions with expiry](wiki/Policy-cookbook.md#suppressions-with-expiry).
+- **Suppress it for one lockfile.** Add a policy suppression with `rule: DependencyReview`, a `file` pattern that matches the lockfile (a glob, such as `**/package-lock.json`), a `reason` and a short `expires` date. While it is active, it hides every dependency review finding in that lockfile, denied packages included, so keep it short. See [Suppressions with expiry](wiki/Policy-cookbook.md#suppressions-with-expiry).
 
 [Dependency review](wiki/Policy-cookbook.md#dependency-review) in the policy cookbook explains every key of the check.
 
