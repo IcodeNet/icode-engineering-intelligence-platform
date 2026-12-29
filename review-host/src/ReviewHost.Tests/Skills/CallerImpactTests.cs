@@ -498,6 +498,8 @@ public class CallerImpactTests : IDisposable
     [InlineData("src/a.py", "+\"\"\" + os.environ[\"HOME\"]")]
     [InlineData("src/a.ts", "+const t = \"#{\" + process.env.HOME;")]
     [InlineData("src/a.ts", "+const v = /* it's */ process.env.HOME;")]
+    [InlineData("src/A.kt", "+val s = \"${System.getenv(\"HOME\")}\"")]
+    [InlineData("src/a.groovy", "+def s = \"${System.getenv(\"HOME\")}\"")]
     public void RealRead_StillCounts_NextToStrings(string file, string line)
     {
         Assert.Equal(1, Count(Build(Diff(file, 1, line)), CallerImpactCodes.NewEnvironmentVariable));

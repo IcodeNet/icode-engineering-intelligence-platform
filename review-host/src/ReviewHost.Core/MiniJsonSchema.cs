@@ -182,38 +182,51 @@ internal sealed class MiniJsonSchema
             return;
         }
         CheckValue(schema, value, path, errors);
-
         if (value.ValueKind == JsonValueKind.Object)
-        {
-            if (schema.TryGetProperty("required", out var required))
-                foreach (var name in required.EnumerateArray())
-                    if (!value.TryGetProperty(name.GetString()!, out _))
-                        errors.Add($"{path}: required property '{name.GetString()}' is missing");
-
-            var hasProperties = schema.TryGetProperty("properties", out var props) && props.ValueKind == JsonValueKind.Object;
-            var hasAdditional = schema.TryGetProperty("additionalProperties", out var additional);
-            foreach (var member in value.EnumerateObject())
-            {
-                var child = path + "." + member.Name;
-                if (hasProperties && props.TryGetProperty(member.Name, out var described))
-                    Check(described, member.Value, child, errors, rejectUndescribed);
-                else if (hasAdditional && additional.ValueKind == JsonValueKind.Object)
-                    Check(additional, member.Value, child, errors, rejectUndescribed);
-                else if (hasAdditional && additional.ValueKind == JsonValueKind.False)
-                    errors.Add(child + ": property is not allowed");
-                else if (rejectUndescribed && hasProperties)
-                    errors.Add(child + ": property is not described by the schema");
-            }
-        }
-
+            CheckObject(schema, value, path, errors, rejectUndescribed);
         if (value.ValueKind == JsonValueKind.Array && schema.TryGetProperty("items", out var items))
+            CheckArray(items, value, path, errors, rejectUndescribed);
+    }
+
+    // An object: its required properties, then each member against its property schema, additionalProperties, or the undescribed check.
+    private void CheckObject(JsonElement schema, JsonElement value, string path, List<string> errors, bool rejectUndescribed)
+    {
+        CheckRequired(schema, value, path, errors);
+        var hasProperties = schema.TryGetProperty("properties", out var props) && props.ValueKind == JsonValueKind.Object;
+        var hasAdditional = schema.TryGetProperty("additionalProperties", out var additional);
+        foreach (var member in value.EnumerateObject())
         {
-            var index = 0;
-            foreach (var item in value.EnumerateArray())
-            {
-                Check(items, item, $"{path}[{index}]", errors, rejectUndescribed);
-                index++;
-            }
+            var child = path + "." + member.Name;
+            if (hasProperties && props.TryGetProperty(member.Name, out var described))
+                Check(described, member.Value, child, errors, rejectUndescribed);
+            else if (hasAdditional && additional.ValueKind == JsonValueKind.Object)
+                Check(additional, member.Value, child, errors, rejectUndescribed);
+            else if (hasAdditional && additional.ValueKind == JsonValueKind.False)
+                errors.Add(child + ": property is not allowed");
+            else if (rejectUndescribed && hasProperties)
+                errors.Add(child + ": property is not described by the schema");
+        }
+    }
+
+    private static void CheckRequired(JsonElement schema, JsonElement value, string path, List<string> errors)
+    {
+        if (!schema.TryGetProperty("required", out var required))
+            return;
+        foreach (var name in required.EnumerateArray())
+        {
+            if (!value.TryGetProperty(name.GetString()!, out _))
+                errors.Add($"{path}: required property '{name.GetString()}' is missing");
+        }
+    }
+
+    // An array: each item against the items schema, with its index in the path.
+    private void CheckArray(JsonElement items, JsonElement value, string path, List<string> errors, bool rejectUndescribed)
+    {
+        var index = 0;
+        foreach (var item in value.EnumerateArray())
+        {
+            Check(items, item, $"{path}[{index}]", errors, rejectUndescribed);
+            index++;
         }
     }
 }

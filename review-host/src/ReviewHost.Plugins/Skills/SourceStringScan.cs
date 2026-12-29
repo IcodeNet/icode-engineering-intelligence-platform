@@ -18,7 +18,7 @@ namespace ReviewHost.Skills;
 /// <item>Rust: raw strings (<c>r"…"</c>, <c>r#"…"#</c>), and a single quote only as a character literal (<c>'"'</c>, <c>'\n'</c>), because it also
 /// starts a lifetime such as <c>'a</c>. Ruby: <c>#{…}</c> holes in double quotes and backticks. Java: text blocks (<c>"""</c>).</item>
 /// </list>
-/// Block comments (<c>/* … */</c>) are skipped, and a line comment (<c>//</c>, or <c>#</c> in Python and Ruby) ends the scan. The holes of an
+/// A file of any other language, such as Kotlin or Groovy, gets no mask. Block comments (<c>/* … */</c>) are skipped, and a line comment (<c>//</c>, or <c>#</c> in Python and Ruby) ends the scan. The holes of an
 /// interpolated string are code. A line is read on its own, so the scan cannot see a string that opens on an earlier line.
 /// <see cref="StringMask"/> therefore gives a mask only for a line that ends back in code with every string and block comment closed; any other line,
 /// such as the closing line of a string over several lines, gets none.
@@ -51,9 +51,11 @@ internal sealed class SourceStringScan
 
     /// <summary>
     /// For each character of <paramref name="code"/>, true when it sits inside a string literal of the language of <paramref name="file"/>; null when
-    /// the line does not end back in code with every string and block comment closed, so its strings cannot be told apart from its code.
+    /// the scan does not know the language, or the line does not end back in code with every string and block comment closed, so its strings cannot be
+    /// told apart from its code.
     /// </summary>
-    public static bool[]? StringMask(string code, string file) => new SourceStringScan(code, LanguageOf(file)).Run();
+    public static bool[]? StringMask(string code, string file) =>
+        LanguageOf(file) is var language && language != Language.Other ? new SourceStringScan(code, language).Run() : null;
 
     private bool[]? Run()
     {
@@ -184,7 +186,7 @@ internal sealed class SourceStringScan
             return Opened(ref length, 1, new Frame("\"", Hole: ruby ? "#{" : null));
         if (c == '\'')
             return Opened(ref length, 1, new Frame("'"));
-        if (c != '`' || _language is Language.Other or Language.Java)
+        if (c != '`' || _language == Language.Java)
             return null;
         if (_language == Language.Go)
             return Opened(ref length, 1, new Frame("`", Escapes: false));
