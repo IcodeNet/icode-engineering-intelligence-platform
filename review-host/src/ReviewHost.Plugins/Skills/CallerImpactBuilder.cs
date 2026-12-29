@@ -20,13 +20,16 @@ namespace ReviewHost.Skills;
 /// <param name="RepoRoot">The checkout, or null: an action, workflow, policy or source file is read from it at head (at most <see cref="CallerImpactBuilder.MaxFilesRead"/> files) to place a hunk in its YAML section and to see whether a file still reads an environment variable.</param>
 /// <param name="RepositoryPolicyPath">The repository-relative path of the repository policy file, or null.</param>
 /// <param name="Limits">The analysis limits of the run, or null: the matches that ran past their time limit are recorded there in one entry (area <see cref="CallerImpactBuilder.LimitArea"/>).</param>
+/// <param name="HeadSha">The head commit of the pull request (<c>EIP_HEAD_SHA</c>), or null. The string state of a source file is carried from line to line only for
+/// the file as it is at this commit, read with <c>git show</c> in the checkout, because the checkout itself can be a test merge with the target branch.</param>
 public sealed record CallerImpactInput(
     IReadOnlyList<string> ChangedFiles,
     string? UnifiedDiff,
     bool AiOn,
     string? RepoRoot = null,
     string? RepositoryPolicyPath = null,
-    AnalysisLimits? Limits = null);
+    AnalysisLimits? Limits = null,
+    string? HeadSha = null);
 
 /// <summary>
 /// Matches the patterns of one callers and operators run. A pattern that runs past its time limit counts as no match and is counted in
@@ -123,7 +126,7 @@ public static class CallerImpactBuilder
     public static CallerImpactSummary Build(CallerImpactInput input)
     {
         var files = input.ChangedFiles.Select(Normalise).Distinct(StringComparer.Ordinal).Where(f => !IsExcluded(f)).ToList();
-        var rules = new CallerImpactFileRules(input.RepoRoot, input.RepositoryPolicyPath);
+        var rules = new CallerImpactFileRules(input.RepoRoot, input.RepositoryPolicyPath, input.HeadSha);
         var scan = CallerImpactDiffScan.Run(input.UnifiedDiff, rules);
         var timeouts = rules.Timeouts;
         var changes = new List<CallerImpactChange>();

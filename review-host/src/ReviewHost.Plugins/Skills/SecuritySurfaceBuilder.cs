@@ -22,6 +22,7 @@ namespace ReviewHost.Skills;
 /// <param name="AiOn">True when AI review is on, for the AI reading of the callers and operators line.</param>
 /// <param name="RepoRoot">The checkout, or null, for the callers and operators line (<see cref="CallerImpactInput.RepoRoot"/>).</param>
 /// <param name="Limits">The analysis limits of the run, or null, for the callers and operators line (<see cref="CallerImpactInput.Limits"/>).</param>
+/// <param name="HeadSha">The head commit of the pull request, or null, for the callers and operators line (<see cref="CallerImpactInput.HeadSha"/>).</param>
 public sealed record SecuritySurfaceInput(
     IReadOnlyList<string> ChangedFiles,
     string? UnifiedDiff,
@@ -30,7 +31,8 @@ public sealed record SecuritySurfaceInput(
     string? RepositoryPolicyPath = null,
     bool AiOn = false,
     string? RepoRoot = null,
-    AnalysisLimits? Limits = null);
+    AnalysisLimits? Limits = null,
+    string? HeadSha = null);
 
 /// <summary>
 /// Works out the security surface of a change from fixed path and line rules and from the findings EIP already computes. Each signal gives a level on its own:
@@ -131,7 +133,7 @@ public static class SecuritySurfaceBuilder
         {
             Level = Rate(signals).ToString(),
             Signals = signals.OrderByDescending(s => s.Level == nameof(SecuritySurfaceLevel.High)).ToList(),
-            CallerImpact = CallerImpactBuilder.Build(new CallerImpactInput(input.ChangedFiles, input.UnifiedDiff, input.AiOn, input.RepoRoot, input.RepositoryPolicyPath, input.Limits))
+            CallerImpact = CallerImpactBuilder.Build(new CallerImpactInput(input.ChangedFiles, input.UnifiedDiff, input.AiOn, input.RepoRoot, input.RepositoryPolicyPath, input.Limits, input.HeadSha))
         };
     }
 
