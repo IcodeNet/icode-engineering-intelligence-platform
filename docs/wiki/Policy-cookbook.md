@@ -1471,7 +1471,7 @@ The override applies only when the run itself checks the comment again: its auth
 
 ## Change type
 
-The change type names the kind of change in a word or two, and for a bug fix how serious the issue was. `report.md` carries it as a folded line near the top, right after the merge risk line, and the pull request comment shows it right after its merge risk line too, above the run link and the findings table. For example:
+The change type names the kind of change in a word or two, and for a bug fix how serious the issue was. `report.md` carries it as a folded line near the top, after the merge risk line and the [security surface](#security-surface) block (on by default). The pull request comment lifts it to just after its merge risk line, above the run link and the findings table; the security surface block stays further down with the rest of `report.md`. For example:
 
 > **Change type: Bug fix** · severity of the issue fixed: High
 
@@ -1528,7 +1528,7 @@ The merge risk answers "how careful should the merge be?" in one word, for one c
 
 "Level 3 of 5" is the place of the level on the scale of five in the table below, from level 1 (Minimal) to level 5 (Critical), so a reader can see how far it is from the top without the table. A level the line does not know shows as "unknown", with no place on the scale.
 
-`report.md` and the comment have one risk headline, this line. The [PR risk tier](#risk-thresholds-and-critical-paths) (the rating from the size and complexity signals of the change) is one input to the merge risk, so it is in the collapsed Dimensions block. In the comment that block shows the tier with its badge, for example "**PR risk tier:** ![eip-risk-medium](https://img.shields.io/badge/eip--risk-medium-fb8c00?style=flat-square) Medium, one input to the merge risk above". The top of the comment then reads:
+`report.md` and the comment have one risk headline, this line. The [PR risk tier](#risk-thresholds-and-critical-paths) (the rating from the size and complexity signals of the change) is one input to the merge risk, so it is in the collapsed Dimensions block. In the comment that block shows the tier with its badge, for example "**PR risk tier:** ![eip-risk-medium](https://img.shields.io/badge/eip--risk-medium-fb8c00?style=flat-square) Medium, one input to the merge risk above.", on a line of its own. The badge shows once in the comment, or not at all when `report.md` has no Dimensions block (PR risk did not run) or its "**Risk tier:**" line names another tier than the badge, which is then left as it is. The top of the comment then reads:
 
 ```text
 **Effort:** 2/5 (~15 min) · **Findings:** 2 Major · **Gate:** passed · EIP <version> (<short commit>)

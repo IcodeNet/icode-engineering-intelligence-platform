@@ -682,7 +682,8 @@ headline_case() {
   walk_check headline-top-snapshot "$?" "$(diff <(printf '%s\n' "${expected}") <(sed -n '1,15p' "$c"))"
   [[ "$(sed -n 4p "$c")" != *'Risk:'* && "$(sed -n 4p "$c")" != *'eip-risk'* ]]
   walk_check headline-first-line-has-no-tier-badge "$?" "$(sed -n 4p "$c")"
-  [[ "$(grep -cF -- "${badge}" "$c")" == 1 ]] && grep -qxF -- "**PR risk tier:** ${badge} Medium, one input to the merge risk above" "$c" \
+  [[ "$(grep -cF -- "${badge}" "$c")" == 1 ]] && grep -qxF -- "**PR risk tier:** ${badge} Medium, one input to the merge risk above." "$c" \
+    && [[ "$(grep -A2 -F -- '**PR risk tier:**' "$c" | sed -n '2,3p')" == "$(printf '\n**Risk score:** 64/100')" ]] \
     && [[ "$(sed -n '/^<summary><strong>Dimensions<\/strong><\/summary>$/,/^<\/details>$/p' "$c" | grep -cF -- "${badge}")" == 1 ]] \
     && ! grep -qF -- '**Risk tier:**' "$c"
   walk_check headline-tier-in-dimensions "$?" "$(grep -n 'eip-risk\|Risk tier' "$c")"

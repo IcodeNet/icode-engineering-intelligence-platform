@@ -209,7 +209,7 @@ The owner asked on 27 December 2026 that EIP be at least as useful as CodeRabbit
 
 - **What it is.** A label such as "Bug fix · severity of the issue fixed: Low", from the title, the linked issue and the files changed, with "not sure" when the signals disagree.
 - **How it fits.** Deterministic rules first (conventional-commit prefixes, issue labels, test-only or docs-only changes); an AI reading only when AI is on.
-- **Delivered:** the folded change type line, right after the merge risk line in `report.md` and in the pull request comment; see [Change type](wiki/Policy-cookbook.md#change-type).
+- **Delivered:** the folded change type line from the deterministic rules. In `report.md` it follows the merge risk line and the security surface block (which is on by default); in the pull request comment it is lifted to just after the merge risk line, and the security surface block stays further down with the rest of `report.md`. The AI reading is not built yet: the line always says "AI reading: not checked", with AI review off or on. See [Change type](wiki/Policy-cookbook.md#change-type).
 
 ### 16. Related pull requests and issues (M)
 

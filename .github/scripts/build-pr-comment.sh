@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Build pr-comment.md from report.md: marker, title, one-line header (review effort, active findings by severity, gate
 # result, EIP version and short commit), the merge risk line that report.md carries between its markers (the one risk
-# headline of the comment), the change type section that report.md carries between its markers, run link, the hidden marker of the last reviewed commit (from EIP_HEAD_SHA and GITHUB_RUN_ID), the "Since last review"
-# block that report.md carries between its markers, findings table (at most MAX_TABLE_ROWS rows), the walkthrough
+# headline of the comment), the change type section that report.md carries between its markers, run link, the hidden
+# marker of the last reviewed commit (from EIP_HEAD_SHA and GITHUB_RUN_ID), the "Since last review" block that report.md
+# carries between its markers, findings table (at most MAX_TABLE_ROWS rows), the walkthrough
 # table that report.md carries between its markers, the collapsed risk rationale (a plain-English paragraph and the triggered
 # signals) and "What is EIP?", then the rest of report.md. The PR risk tier badge (the rating from size and complexity
 # signals) shows in the collapsed Dimensions block of report.md, as one input to the merge risk; when report.md has no merge
-# risk line (report.mergeRisk.enabled false), the badge stays at the start of the header line instead. A comment over the size budget has its Findings list cut (eip_comment_budget.py).
+# risk line (report.mergeRisk.enabled false), the badge stays at the start of the header line instead. A comment over the
+# size budget has its Findings list cut (eip_comment_budget.py).
 # Requires report.md to exist. Reads GITHUB_RUN_URL and GITHUB_RUN_ID from env. When EIP_CALLER_BANNER_PATH names a
 # regular file (written by caller-workflow-change.py outside the workspace), its text follows the marker.
 # EIP_COMMENT_KEY (optional) names the review in the marker, so two reviews of one pull request keep a sticky comment each:
@@ -596,15 +598,18 @@ PY
   if [[ -n "${merge_shown}" ]]; then
     rest_md="$(printf '%s\n' "${rest_md}" | report_part rest "${merge_start}" "${merge_end}")"
     # The PR risk tier is one input to the merge risk: the "**Risk tier:**" line of the first Dimensions block, when it names the same
-    # tier as the badge, becomes the badge and the tier with that note. Any other line, and a report without the block, stays as it is.
-    rest_md="$(printf '%s\n' "${rest_md}" | EIP_TIER_LINE="**PR risk tier:** ${risk_badge} ${risk_tier}, one input to the merge risk above" \
+    # tier as the badge, becomes the badge and the tier with that note, ending in a full stop. A blank line follows it when the next
+    # line has text (the "**Risk score:**" line), so the two do not run into one line. Any other line, and a report without the
+    # block, stays as it is.
+    rest_md="$(printf '%s\n' "${rest_md}" | EIP_TIER_LINE="**PR risk tier:** ${risk_badge} ${risk_tier}, one input to the merge risk above." \
       EIP_TIER="${risk_tier}" awk '
       BEGIN { want = "**Risk tier:** " ENVIRON["EIP_TIER"] }
       {
         key = $0; sub(/\r$/, "", key)
+        if (gap) { if (key != "") print ""; gap = 0 }
         if (!done && key == "<summary><strong>Dimensions</strong></summary>") inside = 1
         else if (inside && key == "</details>") { inside = 0; done = 1 }
-        else if (inside && !done && tolower(key) == tolower(want)) { print ENVIRON["EIP_TIER_LINE"]; inside = 0; done = 1; next }
+        else if (inside && !done && tolower(key) == tolower(want)) { print ENVIRON["EIP_TIER_LINE"]; inside = 0; done = 1; gap = 1; next }
         print
       }')"
   fi
