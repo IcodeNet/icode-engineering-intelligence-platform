@@ -192,20 +192,32 @@ internal sealed class MiniJsonSchema
     private void CheckObject(JsonElement schema, JsonElement value, string path, List<string> errors, bool rejectUndescribed)
     {
         CheckRequired(schema, value, path, errors);
-        var hasProperties = schema.TryGetProperty("properties", out var props) && props.ValueKind == JsonValueKind.Object;
-        var hasAdditional = schema.TryGetProperty("additionalProperties", out var additional);
+        JsonElement? props = schema.TryGetProperty("properties", out var p) && p.ValueKind == JsonValueKind.Object ? p : null;
+        JsonElement? additional = schema.TryGetProperty("additionalProperties", out var a) ? a : null;
         foreach (var member in value.EnumerateObject())
+            CheckMember(props, additional, member, path + "." + member.Name, errors, rejectUndescribed);
+    }
+
+    // One member of an object: its property schema first, then an additionalProperties schema, then additionalProperties false, then the undescribed check.
+    private void CheckMember(JsonElement? props, JsonElement? additional, JsonProperty member, string child, List<string> errors, bool rejectUndescribed)
+    {
+        if (props is { } described && described.TryGetProperty(member.Name, out var schema))
         {
-            var child = path + "." + member.Name;
-            if (hasProperties && props.TryGetProperty(member.Name, out var described))
-                Check(described, member.Value, child, errors, rejectUndescribed);
-            else if (hasAdditional && additional.ValueKind == JsonValueKind.Object)
-                Check(additional, member.Value, child, errors, rejectUndescribed);
-            else if (hasAdditional && additional.ValueKind == JsonValueKind.False)
-                errors.Add(child + ": property is not allowed");
-            else if (rejectUndescribed && hasProperties)
-                errors.Add(child + ": property is not described by the schema");
+            Check(schema, member.Value, child, errors, rejectUndescribed);
+            return;
         }
+        if (additional is { ValueKind: JsonValueKind.Object } extra)
+        {
+            Check(extra, member.Value, child, errors, rejectUndescribed);
+            return;
+        }
+        if (additional is { ValueKind: JsonValueKind.False })
+        {
+            errors.Add(child + ": property is not allowed");
+            return;
+        }
+        if (rejectUndescribed && props != null)
+            errors.Add(child + ": property is not described by the schema");
     }
 
     private static void CheckRequired(JsonElement schema, JsonElement value, string path, List<string> errors)

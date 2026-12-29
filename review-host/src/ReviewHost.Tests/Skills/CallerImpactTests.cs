@@ -466,13 +466,10 @@ public class CallerImpactTests : IDisposable
     [Theory]
     [InlineData("src/a.ts", "+console.log(\"set process.env.ACME_TOKEN first\");")]
     [InlineData("src/a.ts", "+const help = 'read process.env[\"ACME_TOKEN\"] at start';")]
-    [InlineData("src/a.ts", "+const help = `set process.env.ACME_TOKEN first`;")]
     [InlineData("src/a.py", "+print(\"call os.getenv('ACME_TOKEN') first\")")]
     [InlineData("src/a.py", "+print(f\"{{os.environ['ACME_TOKEN']}}\")")]
     [InlineData("src/A.cs", "+var help = \"set Environment.GetEnvironmentVariable(\\\"ACME_TOKEN\\\") first\";")]
     [InlineData("src/A.cs", "+var help = $\"value: {{Environment.GetEnvironmentVariable(\\\"X\\\")}}\".Replace(\"process.env.ACME_TOKEN\", \"\");")]
-    [InlineData("src/a.go", "+fmt.Println(`run os.Getenv(\"ACME_TOKEN\") first`)")]
-    [InlineData("src/a.rs", "+let help = r#\"call env::var(\"ACME_TOKEN\") first\"#;")]
     public void VariableNameInsideAString_IsNoRead(string file, string line)
     {
         Assert.Empty(Build(Diff(file, 1, line)).Changes);
@@ -503,6 +500,35 @@ public class CallerImpactTests : IDisposable
     public void RealRead_StillCounts_NextToStrings(string file, string line)
     {
         Assert.Equal(1, Count(Build(Diff(file, 1, line)), CallerImpactCodes.NewEnvironmentVariable));
+    }
+
+    // A line that uses a string form that can run over several lines may start or end inside a string of another line, so it is never masked: every
+    // read on it counts, also one that is really text.
+    [Theory]
+    [InlineData("src/a.ts", "+end`; const key = process.env.ACME_TOKEN; const tail = `more")]
+    [InlineData("src/a.ts", "+const help = `set process.env.ACME_TOKEN first`;")]
+    [InlineData("src/a.go", "+fmt.Println(`run os.Getenv(\"ACME_TOKEN\") first`)")]
+    [InlineData("src/a.rs", "+let help = r#\"call env::var(\"ACME_TOKEN\") first\"#;")]
+    [InlineData("src/a.py", "+help = \"\"\"call os.getenv('ACME_TOKEN') first\"\"\"")]
+    [InlineData("src/A.cs", "+var help = @\"set process.env.ACME_TOKEN first\";")]
+    [InlineData("src/a.rb", "+puts \"call ENV['ACME_TOKEN'] first\"")]
+    public void StringFormThatCanSpanLines_IsNeverMasked(string file, string line)
+    {
+        Assert.Equal(1, Count(Build(Diff(file, 1, line)), CallerImpactCodes.NewEnvironmentVariable));
+    }
+
+    [Fact]
+    public void LongRunOfDollarSigns_StaysFast_AndTheReadCounts()
+    {
+        var shortLine = "+var s = " + new string('$', 1_500) + "; var x = Environment.GetEnvironmentVariable(\"ACME_TOKEN\");";
+        var longLine = "+var s = " + new string('$', 100_000) + "; var x = Environment.GetEnvironmentVariable(\"ACME_TOKEN\");";
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Equal(1, Count(Build(Diff("src/A.cs", 1, shortLine)), CallerImpactCodes.NewEnvironmentVariable));
+        Assert.Equal(1, Count(Build(Diff("src/A.cs", 1, longLine)), CallerImpactCodes.NewEnvironmentVariable));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), watch.Elapsed.ToString());
+        Assert.Null(SourceStringScan.StringMask(longLine, "src/A.cs"));
+        // A short run that opens no string is passed over at once, so the strings after it are still masked.
+        Assert.NotNull(SourceStringScan.StringMask("var s = " + new string('$', 1_500) + "; var t = \"text\";", "src/A.cs"));
     }
 
     [Fact]

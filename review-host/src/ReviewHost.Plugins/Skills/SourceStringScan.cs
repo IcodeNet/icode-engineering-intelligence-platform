@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using ReviewHost.Core;
 
 namespace ReviewHost.Skills;
 
@@ -20,16 +21,17 @@ namespace ReviewHost.Skills;
 /// </list>
 /// A file of any other language, such as Kotlin or Groovy, gets no mask. Block comments (<c>/* … */</c>) are skipped, and a line comment (<c>//</c>, or <c>#</c> in Python and Ruby) ends the scan. The holes of an
 /// interpolated string are code. A line is read on its own, so the scan cannot see a string that opens on an earlier line.
-/// <see cref="StringMask"/> therefore gives a mask only for a line that ends back in code with every string and block comment closed; any other line,
-/// such as the closing line of a string over several lines, gets none.
+/// <see cref="StringMask"/> therefore never masks a line that uses a string form that can run over several lines, and gives a mask only for a line
+/// that ends back in code with every string and block comment closed; any other line gets none, so every read on it counts.
 /// </summary>
 internal sealed class SourceStringScan
 {
     private enum Language { Other, CSharp, Python, Script, Go, Rust, Ruby, Java }
 
-    // An open string, with the text that closes it, whether a backslash escapes, whether a doubled closing quote is a quote (C# verbatim), and the text
-    // that opens a hole (or null), with whether a doubled hole opener is plain text; or a hole, with its brace depth (Closer null).
-    private sealed record Frame(string? Closer, bool Escapes = true, bool DoubledQuote = false, string? Hole = null, bool DoubledHole = false)
+    // An open string, with the text that closes it, whether a backslash escapes, whether a doubled closing quote is a quote (C# verbatim), the text
+    // that opens a hole (or null), with whether a doubled hole opener is plain text, and whether the string form can run over several lines; or a hole,
+    // with its brace depth (Closer null).
+    private sealed record Frame(string? Closer, bool Escapes = true, bool DoubledQuote = false, string? Hole = null, bool DoubledHole = false, bool Spans = false)
     {
         public int Depth { get; set; }
         public bool IsString => Closer != null;
@@ -40,6 +42,7 @@ internal sealed class SourceStringScan
     private readonly bool[] _mask;
     private readonly Stack<Frame> _stack = new();
     private bool _open;
+    private bool _spans;
     private int _i;
 
     private SourceStringScan(string code, Language language)
@@ -51,11 +54,15 @@ internal sealed class SourceStringScan
 
     /// <summary>
     /// For each character of <paramref name="code"/>, true when it sits inside a string literal of the language of <paramref name="file"/>; null when
-    /// the scan does not know the language, or the line does not end back in code with every string and block comment closed, so its strings cannot be
-    /// told apart from its code.
+    /// the scan does not know the language, the line is longer than <see cref="SafeFileReader.MaxLineLength"/>, the line opens or closes a string form
+    /// that can run over several lines (a JavaScript or TypeScript template, a Go raw string, a Python triple-quoted string, a C# verbatim or raw
+    /// string, a Java text block, and any Rust or Ruby string), or the line does not end back in code with every string and block comment closed. On
+    /// such a line a string may have opened on an earlier line, so its strings cannot be told apart from its code.
     /// </summary>
     public static bool[]? StringMask(string code, string file) =>
-        LanguageOf(file) is var language && language != Language.Other ? new SourceStringScan(code, language).Run() : null;
+        LanguageOf(file) is var language && language != Language.Other && code.Length <= SafeFileReader.MaxLineLength
+            ? new SourceStringScan(code, language).Run()
+            : null;
 
     private bool[]? Run()
     {
@@ -66,7 +73,7 @@ internal sealed class SourceStringScan
             else
                 StepInCode(top);
         }
-        return _open || _stack.Count > 0 ? null : _mask;
+        return _open || _spans || _stack.Count > 0 ? null : _mask;
     }
 
     // One step inside a string: an escape, the closing text, a hole that opens, or one plain character.
@@ -119,10 +126,10 @@ internal sealed class SourceStringScan
         if (frame != null)
         {
             _stack.Push(frame);
-            _i += length;
-            return;
+            _spans |= frame.Spans;
         }
-        _i++;
+        // A run of characters that opens no string (such as $$$ in C#) is passed over at once.
+        _i += Math.Max(1, length);
     }
 
     // A brace inside a hole: { goes one deeper, and } closes the hole at depth 0. True when the character was such a brace.
@@ -173,7 +180,7 @@ internal sealed class SourceStringScan
         Language.CSharp => CSharpString(ref length),
         Language.Python => PythonString(ref length),
         Language.Rust => RustString(ref length),
-        Language.Java when At("\"\"\"") => Opened(ref length, 3, new Frame("\"\"\"")),
+        Language.Java when At("\"\"\"") => Opened(ref length, 3, new Frame("\"\"\"", Spans: true)),
         _ => QuoteString(ref length)
     };
 
@@ -183,14 +190,14 @@ internal sealed class SourceStringScan
         var c = _code[_i];
         var ruby = _language == Language.Ruby;
         if (c == '"')
-            return Opened(ref length, 1, new Frame("\"", Hole: ruby ? "#{" : null));
+            return Opened(ref length, 1, new Frame("\"", Hole: ruby ? "#{" : null, Spans: ruby));
         if (c == '\'')
-            return Opened(ref length, 1, new Frame("'"));
+            return Opened(ref length, 1, new Frame("'", Spans: ruby));
         if (c != '`' || _language == Language.Java)
             return null;
         if (_language == Language.Go)
-            return Opened(ref length, 1, new Frame("`", Escapes: false));
-        return Opened(ref length, 1, new Frame("`", Hole: ruby ? "#{" : "${"));
+            return Opened(ref length, 1, new Frame("`", Escapes: false, Spans: true));
+        return Opened(ref length, 1, new Frame("`", Hole: ruby ? "#{" : "${", Spans: true));
     }
 
     // C#: $ and @ before a quote, a raw string of three or more quotes, a verbatim string, or a character literal.
@@ -206,13 +213,22 @@ internal sealed class SourceStringScan
         }
         var quotes = Count(ref j, '"');
         if (quotes == 0)
-            return dollars == 0 && !verbatim && _code[_i] == '\'' ? Opened(ref length, 1, new Frame("'")) : null;
+            return CSharpNoString(ref length, j, dollars == 0 && !verbatim);
         var hole = dollars == 0 ? null : new string('{', dollars);
         if (quotes >= 3)
-            return Opened(ref length, j - _i, new Frame(new string('"', quotes), Escapes: false, Hole: hole));
+            return Opened(ref length, j - _i, new Frame(new string('"', quotes), Escapes: false, Hole: hole, Spans: true));
         // Two quotes are an empty string; open on the first and let the second close it.
         length = j - _i - quotes + 1;
-        return new Frame("\"", Escapes: !verbatim, DoubledQuote: verbatim, Hole: hole, DoubledHole: dollars == 1);
+        return new Frame("\"", Escapes: !verbatim, DoubledQuote: verbatim, Hole: hole, DoubledHole: dollars == 1, Spans: verbatim);
+    }
+
+    // No C# string opens here: a character literal, or a run of $ and @ that opens nothing, which is passed over whole so a long run costs one pass.
+    private Frame? CSharpNoString(ref int length, int end, bool plain)
+    {
+        if (plain && _code[_i] == '\'')
+            return Opened(ref length, 1, new Frame("'"));
+        length = end - _i;
+        return null;
     }
 
     // Python: up to two prefix letters (r, b, u, f) before a quote, and triple quotes; an f prefix gives { holes, {{ being a plain brace.
@@ -229,7 +245,7 @@ internal sealed class SourceStringScan
         var quote = _code[j].ToString();
         var closer = _code.AsSpan(j).StartsWith(quote + quote + quote) ? quote + quote + quote : quote;
         var f = _code[_i..j].Contains('f', StringComparison.OrdinalIgnoreCase);
-        return Opened(ref length, j - _i + closer.Length, new Frame(closer, Hole: f ? "{" : null, DoubledHole: f));
+        return Opened(ref length, j - _i + closer.Length, new Frame(closer, Hole: f ? "{" : null, DoubledHole: f, Spans: closer.Length == 3));
     }
 
     // Rust: a raw string (r"…", r#"…"#, also after b), a byte or plain string, or a character literal; any other single quote starts a lifetime.
@@ -243,10 +259,10 @@ internal sealed class SourceStringScan
             j++;
             var hashes = Count(ref j, '#');
             if (j < _code.Length && _code[j] == '"')
-                return Opened(ref length, j - _i + 1, new Frame("\"" + new string('#', hashes), Escapes: false));
+                return Opened(ref length, j - _i + 1, new Frame("\"" + new string('#', hashes), Escapes: false, Spans: true));
         }
         if (_code[_i] == '"')
-            return Opened(ref length, 1, new Frame("\""));
+            return Opened(ref length, 1, new Frame("\"", Spans: true));
         var charLiteral = _code[_i] == '\'' && (At("'\\") || (_i + 2 < _code.Length && _code[_i + 2] == '\''));
         return charLiteral ? Opened(ref length, 1, new Frame("'")) : null;
     }
