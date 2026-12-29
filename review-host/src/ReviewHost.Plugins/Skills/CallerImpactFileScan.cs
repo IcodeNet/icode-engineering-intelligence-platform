@@ -52,6 +52,10 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
     private bool? _headEndsInQuote;
     private bool _oldStarted;
     private int _newLine;
+    // A source file: the new-file number of the next added or context line, and the string state of the file at head, read once when first needed.
+    private int _sourceLine;
+    private SourceStringScan.FileState? _headState;
+    private bool _headStateRead;
     private readonly HashSet<string> _addedInterface = new(StringComparer.Ordinal);
     private readonly HashSet<string> _removedInterface = new(StringComparer.Ordinal);
     private readonly HashSet<string> _requiredAdded = new(StringComparer.Ordinal);
@@ -76,6 +80,7 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
     /// </summary>
     public void StartHunk(int newStart, string header)
     {
+        _sourceLine = newStart;
         if (!IsYaml)
             return;
         if (rules.HeadLines(file) is { } lines && !EndsInQuote(lines))
@@ -214,7 +219,9 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
 
     private void ReadEnvironment(string? added, string? removed, string? context)
     {
-        foreach (var name in Names(added ?? removed ?? context))
+        // An added or a context line is a line of the file at head; a removed line is not.
+        int? line = added != null || context != null ? _sourceLine++ : null;
+        foreach (var name in Names(added ?? removed ?? context, line))
         {
             if (added != null)
             {
@@ -226,8 +233,9 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
         }
     }
 
-    // The environment variable names that one line reads (a source file) or sets (an example environment file); a comment line has none.
-    private IEnumerable<string> Names(string? code)
+    // The environment variable names that one line reads (a source file) or sets (an example environment file); a comment line has none. The line
+    // number is the 1-based number of the line in the file at head, or null for a removed line.
+    private IEnumerable<string> Names(string? code, int? line)
     {
         if (code == null || IsComment(code))
             return [];
@@ -236,9 +244,23 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
         var matches = rules.Timeouts.Matches(EnvironmentRead, code);
         if (matches.Count == 0)
             return [];
-        // A read inside a string literal is text, but only on a line that ends back in code with every string closed; on any other line every read counts.
-        var inString = SourceStringScan.StringMask(code, file);
+        // A read inside a string literal is text; on a line with no mask every read counts.
+        var inString = StringMask(code, line);
         return matches.Where(m => inString == null || !inString[m.Index]).Select(m => m.Groups["n"].Value).ToList();
+    }
+
+    // The mask from the string state of the file at head, when the line's starting state is known and its text is that line of the file; otherwise the
+    // mask of the line read on its own, which a line that uses a string form able to run over several lines never gets.
+    private bool[]? StringMask(string code, int? line) =>
+        (line is { } number ? HeadState()?.MaskAt(number - 1, code) : null) ?? SourceStringScan.StringMask(code, file);
+
+    private SourceStringScan.FileState? HeadState()
+    {
+        if (_headStateRead)
+            return _headState;
+        _headStateRead = true;
+        _headState = rules.HeadLines(file) is { } lines ? SourceStringScan.FileState.Of(lines, file) : null;
+        return _headState;
     }
 
     private static bool IsComment(string code)
@@ -268,7 +290,7 @@ internal sealed class CallerImpactFileScan(string file, CallerImpactFileKind kin
         if (AddedNames.Count + RemovedNames.Count == 0 || rules.HeadLines(file) is not { } lines)
             return null;
         var reads = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var name in lines.SelectMany(Names))
+        foreach (var name in lines.SelectMany((code, index) => Names(code, index + 1)))
             reads[name] = reads.GetValueOrDefault(name) + 1;
         return reads;
     }

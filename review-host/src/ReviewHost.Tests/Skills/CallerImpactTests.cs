@@ -470,6 +470,7 @@ public class CallerImpactTests : IDisposable
     [InlineData("src/a.py", "+print(f\"{{os.environ['ACME_TOKEN']}}\")")]
     [InlineData("src/A.cs", "+var help = \"set Environment.GetEnvironmentVariable(\\\"ACME_TOKEN\\\") first\";")]
     [InlineData("src/A.cs", "+var help = $\"value: {{Environment.GetEnvironmentVariable(\\\"X\\\")}}\".Replace(\"process.env.ACME_TOKEN\", \"\");")]
+    [InlineData("src/a.py", "+print(f\"{value:os.getenv('ACME_TOKEN')}\")")]
     public void VariableNameInsideAString_IsNoRead(string file, string line)
     {
         Assert.Empty(Build(Diff(file, 1, line)).Changes);
@@ -497,6 +498,8 @@ public class CallerImpactTests : IDisposable
     [InlineData("src/a.ts", "+const v = /* it's */ process.env.HOME;")]
     [InlineData("src/A.kt", "+val s = \"${System.getenv(\"HOME\")}\"")]
     [InlineData("src/a.groovy", "+def s = \"${System.getenv(\"HOME\")}\"")]
+    [InlineData("src/a.py", "+print(f\"{value:'{os.getenv('ACME_TOKEN')}'}\")")]
+    [InlineData("src/a.py", "+print(f\"{value:>{len(x)}} {os.environ['ACME_TOKEN']}\")")]
     public void RealRead_StillCounts_NextToStrings(string file, string line)
     {
         Assert.Equal(1, Count(Build(Diff(file, 1, line)), CallerImpactCodes.NewEnvironmentVariable));
@@ -515,6 +518,73 @@ public class CallerImpactTests : IDisposable
     public void StringFormThatCanSpanLines_IsNeverMasked(string file, string line)
     {
         Assert.Equal(1, Count(Build(Diff(file, 1, line)), CallerImpactCodes.NewEnvironmentVariable));
+    }
+
+    // Builds the change with every line added at line 1, with no checkout and with the same lines as the file at head: the new-variable count of each.
+    private (int WithoutCheckout, int WithHead) CountBoth(string file, params string[] lines)
+    {
+        var diff = Diff(file, 1, lines.Select(l => "+" + l).ToArray());
+        WriteHead(file, string.Join("\n", lines) + "\n");
+        return (Count(Build(diff), CallerImpactCodes.NewEnvironmentVariable), Count(Build(diff, repoRoot: _dir), CallerImpactCodes.NewEnvironmentVariable));
+    }
+
+    [Fact]
+    public void TemplateOverThreeLines_RealReadAfterItCounts_AndAReadInsideItIsText()
+    {
+        // A template opened on line 1 and closed on line 2 before a real read: the read counts with and without the file at head.
+        Assert.Equal((1, 1), CountBoth("src/a.ts", "const help = `start", "end`; const k = process.env.ACME_TOKEN;", "const z = 1;"));
+        // A read inside the template on line 2 is text once the string state of the file at head is known.
+        Assert.Equal((1, 0), CountBoth("src/b.ts", "const help = `start", "process.env.ACME_TOKEN is read`; const z = 1;", "const y = 2;"));
+    }
+
+    [Fact]
+    public void StringOverSeveralLines_IsMaskedFromTheFileAtHead()
+    {
+        // A C# verbatim string, a Python triple-quoted string and a Rust string that run over two lines, then a real read.
+        Assert.Equal((2, 1), CountBoth("src/A.cs", "var help = @\"first line", "set process.env.ACME_TOKEN first\";", "var real = Environment.GetEnvironmentVariable(\"ACME_REAL\");"));
+        Assert.Equal((2, 1), CountBoth("src/a.py", "help = \"\"\"first", "call os.getenv('ACME_TOKEN') first\"\"\"", "region = os.getenv('ACME_REAL')"));
+        Assert.Equal((2, 1), CountBoth("src/a.rs", "let help = \"first", "call env::var(\"ACME_TOKEN\") first\";", "let v = env::var(\"ACME_REAL\");"));
+        // A block comment over several lines leaves the string state as it was: the quote in it opens nothing.
+        Assert.Equal((1, 1), CountBoth("src/c.ts", "const a = 1; /* it's", "still a comment */ const k = process.env.ACME_TOKEN;"));
+    }
+
+    [Fact]
+    public void QuotedStringContinuedWithABackslash_KeepsTheRealReadBetweenTwoStrings()
+    {
+        // Read on its own, line 2 closes a string and opens another, so it ends balanced and the real read looks like text.
+        Assert.Equal((0, 1), CountBoth("src/a.ts", "const a = 'start\\", "end'; const k = process.env.ACME_TOKEN; const t = 'x\\", "y';"));
+    }
+
+    [Fact]
+    public void FileAtHeadThatDoesNotFit_FallsBackToTheLineOnItsOwn()
+    {
+        var lines = new[] { "+const help = `start", "+process.env.ACME_TOKEN is read`;" };
+        // The file at head has one more line at the top, so line 2 of the hunk is not line 2 of the file: the line is read on its own and its read counts.
+        WriteHead("src/a.ts", "const pad = 1;\nconst help = `start\nprocess.env.ACME_TOKEN is read`;\n");
+        Assert.Equal(1, Count(Build(Diff("src/a.ts", 1, lines), repoRoot: _dir), CallerImpactCodes.NewEnvironmentVariable));
+        // A line above the hunk is over the length limit, so the state below it is unknown.
+        WriteHead("src/b.ts", "const s = '" + new string('x', SafeFileReader.MaxLineLength) + "';\nconst help = `start\nprocess.env.ACME_TOKEN is read`;\n");
+        Assert.Equal(1, Count(Build(Diff("src/b.ts", 2, lines), repoRoot: _dir), CallerImpactCodes.NewEnvironmentVariable));
+        // A line that ends inside a plain string with no backslash leaves the state unknown from there on.
+        WriteHead("src/c.ts", "const r = /\"/;\nconst help = `start\nprocess.env.ACME_TOKEN is read`;\n");
+        Assert.Equal(1, Count(Build(Diff("src/c.ts", 2, lines), repoRoot: _dir), CallerImpactCodes.NewEnvironmentVariable));
+        // A removed line is not in the file at head, so it is read on its own.
+        WriteHead("src/d.ts", "const help = `start\nend`;\n");
+        var removed = Diff("src/d.ts", 1, "const help = `start", "-process.env.ACME_OLD is text", "end`;");
+        Assert.Equal(1, Count(Build(removed, repoRoot: _dir), CallerImpactCodes.RemovedEnvironmentVariable));
+    }
+
+    [Fact]
+    public void WholeFileState_OfALargeFile_StaysFast()
+    {
+        // About 100,000 characters: one template over 2,000 lines, each holding a read in its text, and a line of 100,000 characters at the end.
+        var lines = Enumerable.Range(0, 2_000).Select(i => $"process.env.ACME_{i % 50} is text in the template {i,6}").Prepend("const help = `start").Append("`;").ToList();
+        WriteHead("src/big.ts", string.Join("\n", lines) + "\n" + new string('`', 100_000) + "\n");
+        var diff = Diff("src/big.ts", 1, lines.Select(l => "+" + l).ToArray());
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var impact = Build(diff, repoRoot: _dir);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), watch.Elapsed.ToString());
+        Assert.DoesNotContain(impact.Changes, c => c.Code == CallerImpactCodes.NewEnvironmentVariable);
     }
 
     [Fact]
