@@ -10,7 +10,7 @@
 
 It also closes a weakness in the review workflow of 1.9.0, and extends the weekly repo health report. Every new check is off unless your policy turns it on; the exceptions are listed below.
 
-[Changelog](../CHANGELOG.md) | [Upgrade to 1.9](upgrade-to-1.9.md) | [Wiki home](wiki/Home.md) | [Cross-repo consumption](cross-repo-consumption.md)
+[Changelog](../CHANGELOG.md) | [Upgrade to 1.11](upgrade-to-1.11.md) | [Upgrade to 1.9](upgrade-to-1.9.md) | [Wiki home](wiki/Home.md) | [Cross-repo consumption](cross-repo-consumption.md)
 
 ## Who must act
 
