@@ -509,6 +509,52 @@ public class WalkthroughCodeGroupsTests
     }
 
     [Theory]
+    [InlineData(".", true)]
+    [InlineData(".", false)]
+    [InlineData("..", true)]
+    [InlineData("..", false)]
+    [InlineData(". ", true)]
+    [InlineData(". ", false)]
+    [InlineData(". More text.", true)]
+    [InlineData(". More text.", false)]
+    public void AJoinerJustPastTheLineCut_ThenOnlyFullStops_NamesTheSourceAsOnAShortLine(string rest, bool atTheCut)
+    {
+        // The kept text ends in Rules.cs and the first character past the cut is the joiner; the same words on a short line name Rules.cs too.
+        var files = new[] { "src/Orders/Rules.cs", "docs/rules.md" };
+        var pad = atTheCut ? new string(' ', WalkthroughCodeGroups.MaxLineLength - "Rules.cs".Length) : " ";
+        var line = $"+{pad}Rules.cs\u200D{rest}";
+        var diff = FileDiff(files[0], 1, 0) + FileDiff(files[1], 1, 0, "", line);
+
+        var walkthrough = ChangeWalkthroughBuilder.Build(files, diff)!;
+
+        Assert.Equal(files, Group(walkthrough, files[0]).Files.Select(f => f.Path));
+        if (atTheCut)
+            Assert.Equal($"{pad}Rules.cs", WalkthroughCodeGroups.ReadPart(line));
+    }
+
+    [Theory]
+    [InlineData("x", true)]
+    [InlineData("x", false)]
+    [InlineData("x.", true)]
+    [InlineData("x.", false)]
+    [InlineData(".x", true)]
+    [InlineData(".x", false)]
+    public void AJoinerJustPastTheLineCut_BeforeMoreOfAName_StillGoesOnTheName(string rest, bool atTheCut)
+    {
+        // A joiner between two name characters is part of the name, so Rules.cs is not named, at the cut or on a short line.
+        var files = new[] { "src/Orders/Rules.cs", "docs/rules.md" };
+        var pad = atTheCut ? new string(' ', WalkthroughCodeGroups.MaxLineLength - "Rules.cs".Length) : " ";
+        var line = $"+{pad}Rules.cs\u200D{rest}";
+        var diff = FileDiff(files[0], 1, 0) + FileDiff(files[1], 1, 0, "", line);
+
+        var walkthrough = ChangeWalkthroughBuilder.Build(files, diff)!;
+
+        Assert.DoesNotContain(walkthrough.Areas, a => a.IsCodeGroup);
+        if (atTheCut)
+            Assert.Equal(pad, WalkthroughCodeGroups.ReadPart(line));
+    }
+
+    [Theory]
     [InlineData("a")]
     [InlineData("e\u0301")]
     [InlineData("\u200D")]
