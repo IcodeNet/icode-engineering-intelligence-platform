@@ -175,6 +175,7 @@ public static class PrOverrides
         PreMergeCheckCodes.LinkedWorkItemId,
         PreMergeCheckCodes.LinkedIssueId,
         PreMergeCheckCodes.ScopeId,
+        PreMergeCheckCodes.DocstringsId,
     ];
 
     private static readonly TimeSpan MatchTimeout = TimeSpan.FromSeconds(1);
@@ -192,7 +193,7 @@ public static class PrOverrides
     /// <summary>
     /// The check id that <paramref name="text"/> names, or null. The text is compared as <see cref="PrHygieneScopeIds.Key"/> folds it (invisible characters removed, compatibility
     /// forms such as full-width letters folded, letters and digits only, lower case), so <c>Scope</c>, <c>SC&#8203;OPE</c> and <c>linked_work_item</c> are the ids they look like, and a
-    /// name that is not one of the five ids, however written, is null.
+    /// name that is not one of the six ids, however written, is null.
     /// </summary>
     public static string? CanonicalCheckId(string? text)
     {

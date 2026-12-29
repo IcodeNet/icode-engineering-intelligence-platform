@@ -20,9 +20,9 @@ SPEC.loader.exec_module(cr)
 REPO = "acme-co/acme-orders-web"
 SHA = "a" * 40
 OTHER_SHA = "b" * 40
-IDS = ["title", "description", "linked-work-item", "linked-issue", "scope"]
+IDS = ["title", "description", "linked-work-item", "linked-issue", "scope", "docstrings"]
 TITLES = {"title": "PR title", "description": "PR description", "linked-work-item": "Linked work item",
-          "linked-issue": "Linked issue state", "scope": "Changes in scope"}
+          "linked-issue": "Linked issue state", "scope": "Changes in scope", "docstrings": "Docstring coverage"}
 
 
 def entry(check_id, result="pass", mode="warning", reason="The title meets the policy minimum length."):
@@ -128,7 +128,7 @@ class MappingTests(Base):
     def test_an_older_summary_version_without_overrides_still_maps(self):
         self.assertEqual(self.conclusion_of("pass", version="1.9")["conclusion"], "success")
 
-    def test_all_five_checks_get_a_fixed_name_and_the_event_commit(self):
+    def test_all_six_checks_get_a_fixed_name_and_the_event_commit(self):
         self.put(record())
         code, gh = self.run_script()
         self.assertEqual(code, 0)
@@ -155,6 +155,20 @@ class MappingTests(Base):
         self.put(record([entry("title"), entry("title")]))
         _, gh = self.run_script()
         self.assertEqual([(c[2]["name"], c[2]["conclusion"]) for c in gh.writes()], [("EIP pre-merge", "failure")])
+
+    def test_the_docstring_check_gets_its_own_check_run(self):
+        self.put(record([entry("docstrings", "fail", mode="error", reason="Doc comments on 1 of 3 changed functions (33%).")]))
+        code, gh = self.run_script()
+        self.assertEqual(code, 0)
+        [(_, _, body)] = gh.writes()
+        self.assertEqual((body["name"], body["conclusion"]), ("EIP pre-merge: Docstring coverage", "failure"))
+        self.assertIn("doc comment", body["output"]["summary"])
+
+    def test_an_overridden_docstring_check_is_neutral(self):
+        override = [{"Check": "docstrings", "By": "rita-reviewer", "CommentId": 1, "CommentUrl": None, "HeadSha": SHA, "Status": "applied", "ReasonCode": None}]
+        body = self.conclusion_of("pass", check_id="docstrings", overrides=override,
+                                  reason="Overridden by rita-reviewer on commit aaaaaaaaaaaa: see the comment.")
+        self.assertEqual((body["name"], body["conclusion"], body["output"]["title"]), ("EIP pre-merge: Docstring coverage", "neutral", "Pass (overridden)"))
 
     def test_only_unknown_ids_give_the_failing_check_run(self):
         self.put(record([dict(entry("title"), Id="made-up")]))
@@ -340,7 +354,7 @@ class ForkTests(Base):
         gh = FakeGh(fail_status=403, fail_message="You have exceeded a secondary rate limit (HTTP 403) retry-after 60")
         code, _ = self.run_script(gh=gh)
         self.assertEqual(code, 1)
-        self.assertEqual(len(gh.writes()), 5)
+        self.assertEqual(len(gh.writes()), len(IDS))
 
     def test_error_text_is_one_line(self):
         self.put(record([entry("title")]))
@@ -352,7 +366,7 @@ class ForkTests(Base):
         self.put(record())
         code, gh = self.run_script(gh=FakeGh(fail_status=500))
         self.assertEqual(code, 1)
-        self.assertEqual(len(gh.writes()), 5)
+        self.assertEqual(len(gh.writes()), len(IDS))
 
 
 class UpdateTests(Base):
@@ -398,7 +412,7 @@ class StaleResultTests(Base):
         code, gh = self.run_script(gh=gh)
         self.assertEqual(code, 0)
         patched = {c[1]: c[2] for c in gh.writes() if c[0] == "PATCH"}
-        self.assertEqual(sorted(patched), sorted(f"repos/{REPO}/check-runs/{10 + n}" for n in range(5)))
+        self.assertEqual(sorted(patched), sorted(f"repos/{REPO}/check-runs/{10 + n}" for n in range(len(IDS))))
         for payload in patched.values():
             self.assertEqual(payload["conclusion"], "failure")
             self.assertIn("could not decide this check", payload["output"]["summary"])
@@ -410,12 +424,12 @@ class StaleResultTests(Base):
         gh = FakeGh(existing=self.earlier_successes())
         code, gh = self.run_script(gh=gh)
         self.assertEqual(code, 0)
-        self.assertEqual(len([c for c in gh.writes() if c[0] == "PATCH" and c[2]["conclusion"] == "failure"]), 5)
+        self.assertEqual(len([c for c in gh.writes() if c[0] == "PATCH" and c[2]["conclusion"] == "failure"]), len(IDS))
 
     def test_pass_then_forged_record_sets_owned_runs_to_failure(self):
         self.put(record(HeadSha=OTHER_SHA))
         _, gh = self.run_script(gh=FakeGh(existing=self.earlier_successes()))
-        self.assertEqual(len([c for c in gh.writes() if c[0] == "PATCH" and c[2]["conclusion"] == "failure"]), 5)
+        self.assertEqual(len([c for c in gh.writes() if c[0] == "PATCH" and c[2]["conclusion"] == "failure"]), len(IDS))
 
     def test_a_check_run_of_another_app_or_external_id_is_not_changed(self):
         other = dict(self.owned(40, "title"), app={"slug": "other-app"})
@@ -452,7 +466,7 @@ class RerunAndOrderTests(Base):
         self.put(record([entry(i) for i in IDS]))
         code, gh = self.run_script(gh=FakeGh(existing=self.earlier_successes()), EIP_REVIEW_WROTE_RECORD="false")
         self.assertEqual(code, 0)
-        self.assertEqual(len([c for c in gh.writes() if c[0] == "PATCH" and c[2]["conclusion"] == "failure"]), 5)
+        self.assertEqual(len([c for c in gh.writes() if c[0] == "PATCH" and c[2]["conclusion"] == "failure"]), len(IDS))
         posts = [c[2] for c in gh.writes() if c[0] == "POST"]
         self.assertEqual([(p["name"], p["conclusion"]) for p in posts], [("EIP pre-merge", "failure")])
         self.assertIn("wrote no run summary", posts[0]["output"]["summary"])
@@ -479,7 +493,7 @@ class RerunAndOrderTests(Base):
         self.put(record([entry("title")]))
         _, gh = self.run_script(gh=FakeGh(existing=self.earlier_successes()))
         failures = [c[1] for c in gh.writes() if c[0] == "PATCH" and c[2]["conclusion"] == "failure"]
-        self.assertEqual(len(failures), 4)
+        self.assertEqual(len(failures), len(IDS) - 1)
         self.assertNotIn(f"repos/{REPO}/check-runs/10", failures)
 
     def test_run_id_of_reads_only_a_run_link(self):

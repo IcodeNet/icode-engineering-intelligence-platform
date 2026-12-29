@@ -383,7 +383,8 @@ if (hygieneConfig.Overrides.Enabled)
                         (hygieneConfig.Description.Enabled, PreMergeCheckCodes.DescriptionId),
                         (hygieneConfig.LinkedWorkItem.Enabled, PreMergeCheckCodes.LinkedWorkItemId),
                         (hygieneConfig.LinkedIssue.Enabled, PreMergeCheckCodes.LinkedIssueId),
-                        (hygieneConfig.Scope.Enabled, PreMergeCheckCodes.ScopeId)
+                        (hygieneConfig.Scope.Enabled, PreMergeCheckCodes.ScopeId),
+                        (hygieneConfig.Docstrings.Enabled, PreMergeCheckCodes.DocstringsId)
                     }.Where(c => c.Item1).Select(c => c.Item2)),
                     HeadSha = overrideHead,
                     PullRequestNumber = overridePullRequest,

@@ -75,7 +75,7 @@ public class PrOverridesTests
     private static OverrideContext Context(PrOverridesRule? rule = null, string? codeowners = null, string? head = Head, IReadOnlyList<string>? changed = null) => new()
     {
         Config = rule ?? Rule("scope", "description"),
-        RunningChecks = new HashSet<string> { "title", "description", "linked-work-item", "linked-issue", "scope" },
+        RunningChecks = new HashSet<string> { "title", "description", "linked-work-item", "linked-issue", "scope", "docstrings" },
         HeadSha = head,
         PullRequestNumber = 7,
         Repository = Repo,
@@ -834,6 +834,8 @@ public class PrOverridesTests
     {
         Assert.Equal("scope", PrHygieneSkill.CheckIdOfFinding(PrFinding(PrHygieneSkill.ScopeRule, PrHygieneSkill.OutOfScopeId)));
         Assert.Equal("title", PrHygieneSkill.CheckIdOfFinding(PrFinding(PrHygieneSkill.TitleRule, PrHygieneSkill.TitleTooShortId)));
+        Assert.Equal("docstrings", PrHygieneSkill.CheckIdOfFinding(PrFinding(PrHygieneSkill.DocstringsRule, DocstringCoverageCheck.CoverageId)));
+        Assert.Null(PrHygieneSkill.CheckIdOfFinding(PrFinding(PrHygieneSkill.DocstringsRule, DocstringCoverageCheck.CoverageId, plugin: "Other")));
         Assert.Null(PrHygieneSkill.CheckIdOfFinding(PrFinding(PrHygieneSkill.ScopeRule, PrHygieneSkill.OutOfScopeId, plugin: "SecretScan")));
         Assert.Null(PrHygieneSkill.CheckIdOfFinding(PrFinding("EIP-Policy-Lock", "EIP-Policy-Lock", plugin: null)));
         Assert.Null(PrHygieneSkill.CheckIdOfFinding(PrFinding("SecretScan", "SecretScan-Key", plugin: "SecretScan")));
@@ -862,6 +864,54 @@ public class PrOverridesTests
         Assert.Equal("pass (overridden)", PreMergeChecksMarkdown.ResultText(row));
         Assert.Contains(Approver, row.Why);
         Assert.Contains("a1b2c3d4e5f6", row.Why);
+    }
+
+    [Fact]
+    public void CheckIds_ListTheSixPreMergeChecks_InTheOrderOfTheTable_AndDocstringsIsCanonical()
+    {
+        Assert.Equal(["title", "description", "linked-work-item", "linked-issue", "scope", "docstrings"], PrOverrides.CheckIds);
+        Assert.Equal("docstrings", PrOverrides.CanonicalCheckId("Docstrings"));
+        Assert.Equal("docstrings", PrOverrides.CanonicalCheckId("DOC_STRINGS"));
+        Assert.Null(PrOverrides.CanonicalCheckId("docstring"));
+        Assert.Null(PrOverrides.CanonicalCheckId(PrHygieneSkill.DocstringsRule));
+    }
+
+    [Fact]
+    public async Task AnOverrideOfTheDocstringCheck_IsApplied_WhenThePolicyListsItAndTheCheckRuns()
+    {
+        var api = Approved("docstrings");
+
+        var evaluation = await Evaluate(api, Context(Rule("docstrings")));
+
+        var entry = Assert.Single(evaluation.Entries);
+        Assert.Equal(("docstrings", OverrideCodes.StatusApplied), (entry.Check, entry.Status));
+        Assert.True(evaluation.AppliedByCheck.ContainsKey("docstrings"));
+    }
+
+    [Fact]
+    public void TheDocstringRow_OfAnOverriddenCheck_ReadsPassOverridden_AndItsFindingNoLongerBlocks()
+    {
+        var gate = new GateConfig { FailThreshold = Severity.Minor, AdvisoryOnly = false };
+        var config = new PrHygieneConfig
+        {
+            Docstrings = new PrDocstringsRule { Enabled = true, Mode = PrCheckMode.Error, MinCoverage = 80 },
+            Overrides = Rule("docstrings"),
+        };
+        var coverage = new DocstringCoverage(DocstringCoverageState.Measured, 4, 1, [new UndocumentedFunction("src/a.cs", "A", 1)]);
+        var docstrings = PrFinding(PrHygieneSkill.DocstringsRule, DocstringCoverageCheck.CoverageId, Severity.Major);
+
+        var before = PreMergeChecksBuilder.Build(config, [docstrings], "A title that is long enough", "success", gate, docstrings: coverage)!;
+        Assert.Equal(PreMergeCheckResult.Fail, Assert.Single(before.Checks).Result);
+
+        var (suppressed, applied) = PrOverrides.Apply([docstrings], AppliedFor("docstrings"), PrHygieneSkill.CheckIdOfFinding);
+        Assert.True(suppressed[0].IsSuppressed);
+        Assert.False(GateLogic.Blocks(suppressed[0], gate, null));
+        var row = Assert.Single(PreMergeChecksBuilder.Build(config, suppressed, "A title that is long enough", "success", gate, overrides: applied, docstrings: coverage)!.Checks);
+        Assert.Equal(PreMergeCheckResult.Pass, row.Result);
+        Assert.True(row.Overridden);
+        var entry = PreMergeChecksBuilder.BuildSummary(config, suppressed, "A title that is long enough", "success", gate, true, overrides: applied, docstrings: coverage).Checks[^1];
+        Assert.Equal(("docstrings", PreMergeCheckCodes.ResultPass), (entry.Id, entry.Result));
+        Assert.Contains(Approver, entry.Reason);
     }
 
     [Fact]

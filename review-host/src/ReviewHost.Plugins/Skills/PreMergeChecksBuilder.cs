@@ -71,13 +71,13 @@ public static class PreMergeChecksBuilder
         if (config.Scope.Enabled)
             checks.Add(WithOverride(ScopeRow(config.Scope, notRun, findings, gate, advisoryOnlyPluginNames, scopeState), PreMergeCheckCodes.ScopeId, PrHygieneSkill.ScopeRule, findings, overrides));
         if (config.Docstrings.Enabled)
-            checks.Add(DocstringsRow(config.Docstrings, notRun, findings, gate, advisoryOnlyPluginNames, docstrings));
+            checks.Add(WithOverride(DocstringsRow(config.Docstrings, notRun, findings, gate, advisoryOnlyPluginNames, docstrings), PreMergeCheckCodes.DocstringsId, PrHygieneSkill.DocstringsRule, findings, overrides));
         return new PreMergeCheckList(checks);
     }
 
     /// <summary>
     /// The row of the docstring check. A coverage that was not measured is <see cref="PreMergeCheckResult.NotRun"/>, and no changed function is a pass, each with a
-    /// fixed sentence; otherwise the row follows the finding like every other row, and its sentence gives the counts and the policy minimum. It is never overridden.
+    /// fixed sentence; otherwise the row follows the finding like every other row, and its sentence gives the counts and the policy minimum. A one-pull-request override is applied to it by <see cref="WithOverride"/>, as to every other row.
     /// When the file cap left changed files unread (<see cref="DocstringCoverage.Capped"/>), a row that would pass is not run with
     /// <see cref="DocstringCoverageCheck.CappedWhy"/>, as the linked issue row is when an issue was not read: the check did not see the whole change, so it must
     /// not say pass, and merge risk counts it as a check that did not run. A warning or a failure from the files it read stands.
@@ -179,7 +179,7 @@ public static class PreMergeChecksBuilder
         {
             if (!config.Docstrings.Enabled)
                 return new PreMergeCheckEntry(PreMergeCheckCodes.DocstringsId, DocstringsCheck, PreMergeCheckCodes.ModeOff, PreMergeCheckCodes.ResultOff, PreMergeCheckCodes.OffReason);
-            var row = DocstringsRow(config.Docstrings, notRun, findings, gate, advisoryOnlyPluginNames, docstrings);
+            var row = WithOverride(DocstringsRow(config.Docstrings, notRun, findings, gate, advisoryOnlyPluginNames, docstrings), PreMergeCheckCodes.DocstringsId, PrHygieneSkill.DocstringsRule, findings, overrides);
             return new PreMergeCheckEntry(PreMergeCheckCodes.DocstringsId, DocstringsCheck, PreMergeCheckCodes.Mode(config.Docstrings.Mode), PreMergeCheckCodes.Result(row.Result), row.Why);
         }
 

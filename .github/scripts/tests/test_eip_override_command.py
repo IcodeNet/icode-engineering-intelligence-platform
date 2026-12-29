@@ -1,7 +1,7 @@
 """Offline tests for `/eip override` and `/eip override-clear` in eip-baseline-command.py, with a fake GitHub client.
 
 Covered: the command parser (one line, the commit and the reason), the check name folding (case, invisible characters,
-full-width letters, names that are not one of the five checks), the commit rule (12 to 40 hexadecimal characters that start the
+full-width letters, names that are not one of the six checks), the commit rule (12 to 40 hexadecimal characters that start the
 head commit), the permission, bot, author, fork and closed pull request refusals, the reason rules, that the check job
 writes nothing, the confirmation reply with its hidden line (and that the line matches what the Review Host reads), and the
 rejection replies.
@@ -97,16 +97,18 @@ class CheckNameTests(unittest.TestCase):
                                 ("s‍c⁠o﻿pe", "scope"), ("ｓｃｏｐｅ", "scope"),
                                 ("linked-work-item", "linked-work-item"), ("linked_work_item", "linked-work-item"),
                                 ("LinkedWorkItem", "linked-work-item"), ("linked-ISSUE", "linked-issue"),
-                                ("Title", "title"), ("DESCRIPTION", "description")):
+                                ("Title", "title"), ("DESCRIPTION", "description"), ("docstrings", "docstrings"),
+                                ("Docstrings", "docstrings"), ("DOC_STRINGS", "docstrings")):
             self.assertEqual(cmd.override_check_id(token), expected, token)
 
-    def test_a_name_that_is_not_one_of_the_five_is_none_however_it_is_written(self):
+    def test_a_name_that_is_not_one_of_the_six_is_none_however_it_is_written(self):
         for token in ("", "secrets", "SecretScan", "secret-scan", "EIP-Policy-Lock", "policy-lock", "gate", "all", "*",
-                      "scopes", "​", "PrHygiene-Scope", "PrHygiene-OutOfScope"):
+                      "scopes", "​", "PrHygiene-Scope", "PrHygiene-OutOfScope", "docstring", "PrHygiene-Docstrings",
+                      "PrHygiene-DocstringCoverage"):
             self.assertIsNone(cmd.override_check_id(token), token)
 
     def test_the_check_ids_are_the_ones_of_the_review_host(self):
-        self.assertEqual(sorted(cmd.OVERRIDE_CHECKS.values()), ["description", "linked-issue", "linked-work-item", "scope", "title"])
+        self.assertEqual(sorted(cmd.OVERRIDE_CHECKS.values()), ["description", "docstrings", "linked-issue", "linked-work-item", "scope", "title"])
 
 
 class CheckTests(unittest.TestCase):
@@ -150,9 +152,18 @@ class CheckTests(unittest.TestCase):
     def test_a_commit_that_is_not_in_the_command_at_all_is_refused(self):
         self.assert_rejected("bad-commit", "/eip override scope " + REASON)
 
-    def test_names_that_are_not_one_of_the_five_checks_are_refused(self):
+    def test_names_that_are_not_one_of_the_six_checks_are_refused(self):
         for name in ("secrets", "SecretScan", "EIP-Policy-Lock", "policy-lock", "all", "*", "gate", "PrHygiene-OutOfScope"):
             self.assert_rejected("unknown-check", command(name))
+
+    def test_the_docstring_check_can_be_overridden(self):
+        _, result = self.accepted(command("Docstrings"))
+        self.assertEqual((result["outcome"], result["override-check"]), ("override", "docstrings"))
+
+    def test_the_unknown_check_message_names_all_six_checks(self):
+        text = cmd.REJECTIONS["unknown-check"]
+        for check_id in ("title", "description", "linked-work-item", "linked-issue", "scope", "docstrings"):
+            self.assertIn(f"`{check_id}`", text)
 
     def test_a_missing_or_short_or_unreadable_reason_is_refused(self):
         for body in ("/eip override scope@a1b2c3d4e5f6", command(reason="too short"), command(reason="@@@@@@@@@@@@"),

@@ -31,7 +31,7 @@ Modes (the first argument):
 `/eip override <check>@<commit> <reason>` and `/eip override-clear <check>` change nothing in the repository: the
 override belongs to one pull request and one commit, and the next review run decides it (docs/design/pre-merge-checks-wave-1.md,
 item 6). `check` only refuses what it can see without the policy (a bot, a person without write access, the pull request's
-author, a fork, a check name that is not one of the five pre-merge checks, a commit that is not the pull request's head, no
+author, a fork, a check name that is not one of the six pre-merge checks, a commit that is not the pull request's head, no
 reason); the review run checks the rest again and reads the policy.
 
 Trusted: the event fields that the workflow passes in the environment and this repository's REST answers. Untrusted: the
@@ -109,7 +109,7 @@ OVERRIDE_CLEAR = re.compile(r"/eip[ \t]+override-clear[ \t]+(\S+)")
 OVERRIDE_COMMIT = re.compile(r"[0-9a-fA-F]{12,40}")
 # The pre-merge check ids that can be overridden (PrOverrides.CheckIds in the Review Host), by their `id_key`.
 OVERRIDE_CHECKS = {"title": "title", "description": "description", "linkedworkitem": "linked-work-item",
-                   "linkedissue": "linked-issue", "scope": "scope"}
+                   "linkedissue": "linked-issue", "scope": "scope", "docstrings": "docstrings"}
 OVERRIDE_REASON_MIN = 10
 OVERRIDE_REASON_MAX = 300
 OVERRIDE_VERBS = ("override", "override-clear")
@@ -159,7 +159,7 @@ REJECTIONS = {
     "out-of-scope": "an out-of-scope finding (`PrHygiene-OutOfScope`) cannot be dismissed, because a dismissal would hide that a file is outside the declared scope; add the file's area to the pull request's Scope section, move the change to another pull request, or use a policy suppression with an expiry instead",
     "override-reason": "`/eip override` needs a reason of 10 to 300 characters after the commit, in plain words",
     "bad-commit": "write the command as `/eip override <check>@<commit> <reason>`, with 12 to 40 hexadecimal characters of the head commit you reviewed",
-    "unknown-check": "the check must be one of `title`, `description`, `linked-work-item`, `linked-issue` or `scope`; no other check, finding or lock can be overridden",
+    "unknown-check": "the check must be one of `title`, `description`, `linked-work-item`, `linked-issue`, `scope` or `docstrings`; no other check, finding or lock can be overridden",
     "not-head": "that commit is not the pull request's current head commit, so a push has probably happened since you looked; review the new changes, then comment again with the new head commit",
     "override-author": "the author of a pull request cannot override its checks",
     "not-dismissable": "a secret, Blocker or pull-request-level finding (one with no file) cannot be dismissed, because its finding id can match a different finding later; use a policy suppression with an expiry instead",
@@ -229,7 +229,7 @@ def parse_override(body):
 
 def override_check_id(token):
     """The canonical check id that `token` names, or None. Folded with `id_key`, so case, spacing, punctuation, invisible
-    characters and full-width forms cannot make a name that is not one of the five checks look like one, or the reverse."""
+    characters and full-width forms cannot make a name that is not one of the six checks look like one, or the reverse."""
     return OVERRIDE_CHECKS.get(id_key(token))
 
 
@@ -1102,7 +1102,7 @@ def override_marker(check_id, comment_id, head_sha):
 
 def run_confirm(gh, environ):
     """Reply that an override or an override clear was accepted. Every value is re-validated, and nothing from the comment
-    text reaches the reply: the check is one of five fixed ids, the numbers and the commit are matched to their forms."""
+    text reaches the reply: the check is one of six fixed ids, the numbers and the commit are matched to their forms."""
     repo = _need(environ, "EIP_REPOSITORY", _REPO)
     pr = _need(environ, "EIP_PR_NUMBER", r"[1-9][0-9]{0,9}")
     verb = _need(environ, "EIP_VERB", "override|override-clear")

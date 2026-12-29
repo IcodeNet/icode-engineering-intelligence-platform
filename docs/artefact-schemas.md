@@ -274,7 +274,7 @@ A reader of version 1.6 or earlier finds no `ReviewEffort` and treats it as abse
 
 | Property | Meaning |
 |----------|---------|
-| `CheckRunsEnabled` | `true` when the effective policy sets `report.checkRuns.enabled: true`, which asks for one GitHub check run per pre-merge check; `false` by default. It is written out because `run-summary.json` records only hashes of the policy (`Policy.Sha256`), not its values. The Review Host creates no check run itself; the opt-in workflow [`eip-check-runs.yml`](cross-repo-consumption.md#one-check-run-per-pre-merge-check-eip-check-runsyml) reads this object and makes them, one for each check it names. It makes **no check run for `docstrings`** (the `Docstring coverage` check), so a ruleset must not require one: a required check run that is never made waits for ever and blocks the merge. |
+| `CheckRunsEnabled` | `true` when the effective policy sets `report.checkRuns.enabled: true`, which asks for one GitHub check run per pre-merge check; `false` by default. It is written out because `run-summary.json` records only hashes of the policy (`Policy.Sha256`), not its values. The Review Host creates no check run itself; the opt-in workflow [`eip-check-runs.yml`](cross-repo-consumption.md#one-check-run-per-pre-merge-check-eip-check-runsyml) reads this object and makes them, one for each check it names. That includes `docstrings` (the `Docstring coverage` check, which counts the changed functions that have a doc comment), whose check run is **EIP pre-merge: Docstring coverage**. |
 | `Checks` | One entry per pre-merge check, in the order `title`, `description`, `linked-work-item`, `linked-issue`, `scope` (since 1.12), `docstrings` (since 1.15), including the checks that are off. |
 
 Each entry of `Checks` has five properties. None of them holds the pull request title, the description or a finding message.
@@ -421,7 +421,7 @@ A reader treats a code it does not know as unknown, so a later minor version can
 
 | Property | Meaning |
 |----------|---------|
-| `Check` | The check id the comment names (`title`, `description`, `linked-work-item`, `linked-issue` or `scope`), written in this canonical form whatever spelling the comment used. `unknown` when the comment names none of the five, for example a secret check or the organisation lock, which have no id and cannot be overridden. |
+| `Check` | The check id the comment names (`title`, `description`, `linked-work-item`, `linked-issue`, `scope` or `docstrings`), written in this canonical form whatever spelling the comment used. `unknown` when the comment names none of the six, for example a secret check or the organisation lock, which have no id and cannot be overridden. |
 | `By` | The GitHub login of the person who commented. |
 | `CommentId` | The number of the comment. |
 | `CommentUrl` | The link to the comment on the run's GitHub server, or `null` when the run does not know the repository. |
