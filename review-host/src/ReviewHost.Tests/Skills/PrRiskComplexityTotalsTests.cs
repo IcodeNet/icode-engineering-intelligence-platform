@@ -191,13 +191,16 @@ public class PrRiskComplexityTotalsTests : IDisposable
 
     /// <summary>
     /// A named function expression (<c>const f = function inner() {}</c>) has a name of its own, so inside another function it keeps its base of 1
-    /// in the PR total, like a nested function declaration. An unnamed function expression (<c>function () {}</c>) adds only its decisions, here 0.
+    /// in the PR total, like a nested function declaration, and so does a named generator expression (<c>function* gen() {}</c>). An unnamed one
+    /// (<c>function () {}</c>, <c>function* () {}</c>) adds only its decisions, here 0.
     /// </summary>
     [Theory]
     [InlineData("src/orders/orderIds.ts", "function inner() { return 1; }", 2)]
     [InlineData("src/orders/orderIds.js", "function inner() { return 1; }", 2)]
     [InlineData("src/orders/orderIds.ts", "function () { return 1; }", 1)]
     [InlineData("src/orders/orderIds.js", "function () { return 1; }", 1)]
+    [InlineData("src/orders/orderIds.ts", "function* gen() { yield 1; }", 2)]
+    [InlineData("src/orders/orderIds.js", "function* () { yield 1; }", 1)]
     public void ANestedFunctionExpression_KeepsItsBaseOnlyWhenNamed(string path, string expression, int prTotal)
     {
         var root = WriteRepo((path, $"export function outer() {{\n  const f = {expression};\n  return f();\n}}\n"));
@@ -205,6 +208,21 @@ public class PrRiskComplexityTotalsTests : IDisposable
         var (skill, _) = Run(root, path);
 
         Assert.StartsWith($"Cyclomatic complexity: PR total {prTotal} in source files", Dimension(skill, "CyclomaticComplexity").Summary);
+    }
+
+    /// <summary>
+    /// A C# property or accessor is not a function, so a lambda in a property initialiser (<c>{ get; } = x =&gt; ...</c>) and one returned from a
+    /// <c>get { ... }</c> body are not inside a function: each keeps its base of 1 in the PR total, which is 2 with no other function.
+    /// </summary>
+    [Fact]
+    public void LambdasInACSharpPropertyInitialiserAndGetBody_KeepTheirBaseInThePrTotal()
+    {
+        const string path = "src/orders/OrderRules.cs";
+        var root = WriteRepo((path, "public class OrderRules {\n  public Func<int, bool> IsLarge { get; } = x => x > 10;\n  public Func<int, bool> IsSmall { get { return x => x < 10; } }\n}\n"));
+
+        var (skill, _) = Run(root, path);
+
+        Assert.StartsWith("Cyclomatic complexity: PR total 2 in source files", Dimension(skill, "CyclomaticComplexity").Summary);
     }
 
     /// <summary>
@@ -257,31 +275,37 @@ public class PrRiskComplexityTotalsTests : IDisposable
     /// </summary>
     private static string LambdaFunction(string path, int lambdas, bool ternary)
     {
-        var code = new StringBuilder();
-        switch (Path.GetExtension(path))
-        {
-            case ".cs":
-                code.Append("public class OrderIds {\n  public void Collect(List<Order> orders) {\n");
-                for (var i = 1; i <= lambdas; i++)
-                    code.Append(ternary ? $"    var ids{i} = orders.Select(x => x.Id > {i} ? x.Id : 0);\n" : $"    var ids{i} = orders.Select(x => x.Id);\n");
-                return code.Append("  }\n}\n").ToString();
-            case ".java":
-                code.Append("public class OrderIds {\n  public void collect(List<Order> orders) {\n");
-                for (var i = 1; i <= lambdas; i++)
-                    code.Append(ternary ? $"    var ids{i} = orders.stream().map(x -> x.id > {i} ? x.id : 0);\n" : $"    var ids{i} = orders.stream().map(x -> x.id);\n");
-                return code.Append("  }\n}\n").ToString();
-            case ".py":
-                code.Append("def collect(orders):\n");
-                for (var i = 1; i <= lambdas; i++)
-                    code.Append(ternary ? $"    ids{i} = map(lambda x: x.id if x.id > {i} else 0, orders)\n" : $"    ids{i} = map(lambda x: x.id, orders)\n");
-                return code.Append("    return None\n").ToString();
-            default:
-                code.Append("export function collect(orders) {\n");
-                for (var i = 1; i <= lambdas; i++)
-                    code.Append(ternary ? $"  orders.map(x => x.id > {i} ? x.id : 0);\n" : $"  orders.map(x => x.id);\n");
-                return code.Append("}\n").ToString();
-        }
+        var shape = LambdaShapes.GetValueOrDefault(Path.GetExtension(path), ScriptLambdaShape);
+        return shape.Header + string.Concat(Enumerable.Range(1, lambdas).Select(i => shape.Line(i, ternary))) + shape.Footer;
     }
+
+    /// <summary>
+    /// How <see cref="LambdaFunction"/> writes its function in each language, by file extension: the text before the callbacks, one line per
+    /// callback (given its number and whether it holds a ternary), and the text after them.
+    /// </summary>
+    private sealed record LambdaShape(string Header, Func<int, bool, string> Line, string Footer);
+
+    /// <summary>The TypeScript and JavaScript shape, used for any extension not in <see cref="LambdaShapes"/>.</summary>
+    private static readonly LambdaShape ScriptLambdaShape = new(
+        "export function collect(orders) {\n",
+        (i, ternary) => ternary ? $"  orders.map(x => x.id > {i} ? x.id : 0);\n" : "  orders.map(x => x.id);\n",
+        "}\n");
+
+    private static readonly Dictionary<string, LambdaShape> LambdaShapes = new(StringComparer.Ordinal)
+    {
+        [".cs"] = new(
+            "public class OrderIds {\n  public void Collect(List<Order> orders) {\n",
+            (i, ternary) => ternary ? $"    var ids{i} = orders.Select(x => x.Id > {i} ? x.Id : 0);\n" : $"    var ids{i} = orders.Select(x => x.Id);\n",
+            "  }\n}\n"),
+        [".java"] = new(
+            "public class OrderIds {\n  public void collect(List<Order> orders) {\n",
+            (i, ternary) => ternary ? $"    var ids{i} = orders.stream().map(x -> x.id > {i} ? x.id : 0);\n" : $"    var ids{i} = orders.stream().map(x -> x.id);\n",
+            "  }\n}\n"),
+        [".py"] = new(
+            "def collect(orders):\n",
+            (i, ternary) => ternary ? $"    ids{i} = map(lambda x: x.id if x.id > {i} else 0, orders)\n" : $"    ids{i} = map(lambda x: x.id, orders)\n",
+            "    return None\n"),
+    };
 
     /// <summary>A function with <paramref name="ifs"/> flat ifs that each return, then a last return.</summary>
     private static string SourceFunction(int ifs, string name = "classifyOrder")
