@@ -307,6 +307,33 @@ public class CallerImpactTests : IDisposable
         Assert.Equal(1, Count(Build(diff, repoRoot: _dir), CallerImpactCodes.PolicyKey));
     }
 
+    [Theory]
+    [InlineData("  - - |", "      ")]
+    [InlineData("  - - &a >-", "      ")]
+    [InlineData("  - - - !!str |2+ # note", "        ")]
+    public void ValueOnlyEditInsideANestedListEntryBlockScalar_RemovesNoKey(string opening, string text)
+    {
+        // In "- - |" the inner list entry is the block scalar; its lines are text that only looks like keys, so changing one of them removes no key.
+        var diff = Diff("config/acme-policy.yml", 1, "notes:", opening, $"-{text}legacy: old", $"+{text}replacement: new", "other: true");
+        Assert.Equal(0, Count(Build(diff), CallerImpactCodes.PolicyKey));
+
+        WriteHead("config/acme-policy.yml", $"notes:\n{opening}\n{text}replacement: new\nother: true\n");
+        Assert.Equal(0, Count(Build(diff, repoRoot: _dir), CallerImpactCodes.PolicyKey));
+    }
+
+    [Theory]
+    [InlineData("-    - name: gone", "notes:\n  - - |\n      text: a\nother: true\n")]
+    [InlineData("-gone: true", "notes:\n  - - |\n      text: a\nother: true\n")]
+    public void RemovedKeyAfterANestedListEntryBlockScalar_StillCounts(string removed, string head)
+    {
+        // The block ends at a line indented no deeper than the innermost dash, so the keys after it are read again.
+        var diff = Diff("config/acme-policy.yml", 1, "notes:", "  - - |", "      text: a", removed, "other: true");
+        Assert.Equal(1, Count(Build(diff), CallerImpactCodes.PolicyKey));
+
+        WriteHead("config/acme-policy.yml", head);
+        Assert.Equal(1, Count(Build(diff, repoRoot: _dir), CallerImpactCodes.PolicyKey));
+    }
+
     [Fact]
     public void ListEntryMappingWithABlockValue_KeepsItsBlockAndTheKeysAfterIt()
     {

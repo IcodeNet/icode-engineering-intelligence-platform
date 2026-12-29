@@ -56,7 +56,7 @@ internal readonly record struct YamlKeyLine(string[] Parents, string Key, string
 /// <summary>
 /// Follows the keys of a YAML file line by line by their indentation, so a line of a hunk can be placed in its section (for example
 /// <c>on.workflow_call.inputs</c>). It reads key lines only, so a list item or a block of text does not move it; the lines inside a quoted value that runs
-/// over several lines, and those inside a block scalar (also after an anchor or a tag, and also one that is a list entry, as in <c>- |</c>), are no keys. A mapping that carries only an anchor (<c>gate: &amp;settings</c>) is a parent like any other. A flow mapping on one line
+/// over several lines, and those inside a block scalar (also after an anchor or a tag, and also one that is a list entry, as in <c>- |</c> or <c>- - |</c>), are no keys. A mapping that carries only an anchor (<c>gate: &amp;settings</c>) is a parent like any other. A flow mapping on one line
 /// (<c>{id: a, mode: error}</c>, as a value or as a list entry) gives the key paths of its keys through <see cref="ReadPaths"/>. Bounded: a regex with a match
 /// timeout per line.
 /// </summary>
@@ -71,8 +71,9 @@ internal sealed class YamlKeyTracker
         @"^(?<lead>[ ]*(?:-[ ]+)?)[""']?(?<key>[A-Za-z0-9_$][A-Za-z0-9_.$/-]*)[""']?[ ]*:(?:[ ]+(?<value>.*)|[ ]*)$",
         RegexOptions.CultureInvariant, MatchTimeout);
 
-    // A list entry that is no key line: its lead (indentation and dash) and the rest of the line.
-    private static readonly Regex ItemLine = new(@"^(?<lead>[ ]*-[ ]+)(?<rest>.*)$", RegexOptions.CultureInvariant, MatchTimeout);
+    // A list entry that is no key line: its lead (indentation and dash), the dashes of the list entries nested in it on the same line (as in - - |),
+    // and the rest of the line after them.
+    private static readonly Regex ItemLine = new(@"^(?<lead>[ ]*-[ ]+)(?<inner>(?:-[ ]+)*)(?<rest>.*)$", RegexOptions.CultureInvariant, MatchTimeout);
 
     // A key of a flow mapping, unquoted.
     private static readonly Regex FlowKey = new(@"^[A-Za-z0-9_$][A-Za-z0-9_.$/-]*$", RegexOptions.CultureInvariant, MatchTimeout);
@@ -84,7 +85,7 @@ internal sealed class YamlKeyTracker
     private static readonly Regex AnchorOnly = new(@"^&[^\s]+$", RegexOptions.CultureInvariant, MatchTimeout);
 
     // The mappings above the line, with Block true for a block scalar (also after an anchor or a tag), whose lines are text in which a quote opens nothing.
-    // A list entry that is a block scalar (- |) is held at the indentation of its dash, with no key of its own.
+    // A list entry that is a block scalar (- |, or - - | nested) is held at the indentation of its innermost dash, with no key of its own.
     private readonly List<(int Indent, string Key, bool Block)> _stack = [];
     private char _quote;
     private string[] _itemKeys = [];
@@ -157,18 +158,19 @@ internal sealed class YamlKeyTracker
         return _stack.Select(s => s.Key).ToArray();
     }
 
-    // A list entry that opens a quoted value or a block scalar, or a flow mapping entry, whose keys sit under the mappings above its dash.
+    // A list entry that opens a quoted value or a block scalar, or a flow mapping entry, whose keys sit under the mappings above its dash. A block scalar
+    // that is a nested list entry (- - |) is held at the indentation of the innermost dash.
     private void ReadItem(string code)
     {
         if (Match(ItemLine, code) is not { } match || InBlock(match.Groups["lead"].Length))
             return;
-        var rest = match.Groups["rest"].Value.Trim();
-        if (StartsBlock(Body(Value(rest))))
+        if (StartsBlock(Body(Value(match.Groups["rest"].Value.Trim()))))
         {
             ParentsAt(match.Groups["lead"].Length);
-            _stack.Add((Indentation(code), "", true));
+            _stack.Add((InnermostDash(code, match), "", true));
             return;
         }
+        var rest = (match.Groups["inner"].Value + match.Groups["rest"].Value).Trim();
         _quote = StartQuote(rest);
         var keys = FlowKeys(Value(rest));
         if (keys.Count == 0)
@@ -196,6 +198,13 @@ internal sealed class YamlKeyTracker
     }
 
     private static int Indentation(string code) => code.Length - code.TrimStart(' ').Length;
+
+    // The column of the last dash of a list entry line: its own dash, or that of the innermost list entry nested in it on the same line.
+    private static int InnermostDash(string code, Match item)
+    {
+        var inner = item.Groups["inner"].Value.TrimEnd(' ');
+        return inner.Length == 0 ? Indentation(code) : item.Groups["lead"].Length + inner.Length - 1;
+    }
 
     // The value after its anchors (&name) and tags (!!str).
     private static string Body(string value) => value[Math.Min(value.Length, Match(Properties, value + " ")?.Length ?? 0)..];
