@@ -280,6 +280,44 @@ public class CallerImpactTests : IDisposable
         Assert.Equal(0, Count(Build(diff, repoRoot: _dir), CallerImpactCodes.PolicyKey));
     }
 
+    [Theory]
+    [InlineData("  - |")]
+    [InlineData("  - &a >-")]
+    [InlineData("  - !!str |2+ # note")]
+    public void ValueOnlyEditInsideAListEntryBlockScalar_RemovesNoKey(string opening)
+    {
+        // A list entry can be a block scalar too; its lines are text that only looks like keys, so changing one of them removes no key.
+        var diff = Diff("config/acme-policy.yml", 1, "notes:", opening, "-    legacy: old", "+    replacement: new", "other: true");
+        Assert.Equal(0, Count(Build(diff), CallerImpactCodes.PolicyKey));
+
+        WriteHead("config/acme-policy.yml", $"notes:\n{opening}\n    replacement: new\nother: true\n");
+        Assert.Equal(0, Count(Build(diff, repoRoot: _dir), CallerImpactCodes.PolicyKey));
+    }
+
+    [Theory]
+    [InlineData("-  - name: gone", "notes:\n  - |\n    text: a\nother: true\n")]
+    [InlineData("-gone: true", "notes:\n  - |\n    text: a\nother: true\n")]
+    public void RemovedKeyAfterAListEntryBlockScalar_StillCounts(string removed, string head)
+    {
+        // The block ends at a line indented no deeper than its dash, so the keys after it are read again.
+        var diff = Diff("config/acme-policy.yml", 1, "notes:", "  - |", "    text: a", removed, "other: true");
+        Assert.Equal(1, Count(Build(diff), CallerImpactCodes.PolicyKey));
+
+        WriteHead("config/acme-policy.yml", head);
+        Assert.Equal(1, Count(Build(diff, repoRoot: _dir), CallerImpactCodes.PolicyKey));
+    }
+
+    [Fact]
+    public void ListEntryMappingWithABlockValue_KeepsItsBlockAndTheKeysAfterIt()
+    {
+        // In "- run: |" the entry is a mapping whose run value is a block scalar: its lines are text, and the next key of the entry is read again.
+        var edit = Diff("config/acme-policy.yml", 1, "steps:", "  - run: |", "-      legacy: old", "+      replacement: new", "    name: build");
+        Assert.Equal(0, Count(Build(edit), CallerImpactCodes.PolicyKey));
+
+        var removed = Diff("config/acme-policy.yml", 1, "steps:", "  - run: |", "      echo: hi", "-    name: build");
+        Assert.Equal(1, Count(Build(removed), CallerImpactCodes.PolicyKey));
+    }
+
     [Fact]
     public void HunkBelowAQuoteThatNeverCloses_IsPlacedFromTheHunk()
     {

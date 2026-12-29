@@ -56,7 +56,7 @@ internal readonly record struct YamlKeyLine(string[] Parents, string Key, string
 /// <summary>
 /// Follows the keys of a YAML file line by line by their indentation, so a line of a hunk can be placed in its section (for example
 /// <c>on.workflow_call.inputs</c>). It reads key lines only, so a list item or a block of text does not move it; the lines inside a quoted value that runs
-/// over several lines, and those inside a block scalar (also after an anchor or a tag), are no keys. A mapping that carries only an anchor (<c>gate: &amp;settings</c>) is a parent like any other. A flow mapping on one line
+/// over several lines, and those inside a block scalar (also after an anchor or a tag, and also one that is a list entry, as in <c>- |</c>), are no keys. A mapping that carries only an anchor (<c>gate: &amp;settings</c>) is a parent like any other. A flow mapping on one line
 /// (<c>{id: a, mode: error}</c>, as a value or as a list entry) gives the key paths of its keys through <see cref="ReadPaths"/>. Bounded: a regex with a match
 /// timeout per line.
 /// </summary>
@@ -84,6 +84,7 @@ internal sealed class YamlKeyTracker
     private static readonly Regex AnchorOnly = new(@"^&[^\s]+$", RegexOptions.CultureInvariant, MatchTimeout);
 
     // The mappings above the line, with Block true for a block scalar (also after an anchor or a tag), whose lines are text in which a quote opens nothing.
+    // A list entry that is a block scalar (- |) is held at the indentation of its dash, with no key of its own.
     private readonly List<(int Indent, string Key, bool Block)> _stack = [];
     private char _quote;
     private string[] _itemKeys = [];
@@ -116,6 +117,7 @@ internal sealed class YamlKeyTracker
             _quote = OpenQuote(code, 0, _quote);
             return null;
         }
+        CloseBlock(code);
         if (Match(KeyLine, code) is not { } match)
         {
             ReadItem(code);
@@ -132,8 +134,8 @@ internal sealed class YamlKeyTracker
         if (Match(AnchorOnly, value) != null)
             value = "";
         // The value after its anchors and tags: an empty one opens a mapping, and one that starts with | or > a block scalar.
-        var body = value[Math.Min(value.Length, Match(Properties, value + " ")?.Length ?? 0)..];
-        if (body.Length == 0 || body[0] is '|' or '>')
+        var body = Body(value);
+        if (body.Length == 0 || StartsBlock(body))
             _stack.Add((match.Groups["lead"].Length, key, body.Length > 0));
         return new YamlKeyLine(parents, key, value);
     }
@@ -155,12 +157,18 @@ internal sealed class YamlKeyTracker
         return _stack.Select(s => s.Key).ToArray();
     }
 
-    // A list entry that opens a quoted value, or a flow mapping entry, whose keys sit under the mappings above its dash.
+    // A list entry that opens a quoted value or a block scalar, or a flow mapping entry, whose keys sit under the mappings above its dash.
     private void ReadItem(string code)
     {
         if (Match(ItemLine, code) is not { } match || InBlock(match.Groups["lead"].Length))
             return;
         var rest = match.Groups["rest"].Value.Trim();
+        if (StartsBlock(Body(Value(rest))))
+        {
+            ParentsAt(match.Groups["lead"].Length);
+            _stack.Add((Indentation(code), "", true));
+            return;
+        }
         _quote = StartQuote(rest);
         var keys = FlowKeys(Value(rest));
         if (keys.Count == 0)
@@ -179,6 +187,21 @@ internal sealed class YamlKeyTracker
             .Where(key => key.Length > 0 && Match(FlowKey, key) != null)
             .ToList();
     }
+
+    // Ends the block scalar on top of the stack at a line that is not blank and is indented no deeper than the block's own line (its key or its dash).
+    private void CloseBlock(string code)
+    {
+        if (_stack.Count > 0 && _stack[^1].Block && code.Trim().Length > 0 && Indentation(code) <= _stack[^1].Indent)
+            _stack.RemoveAt(_stack.Count - 1);
+    }
+
+    private static int Indentation(string code) => code.Length - code.TrimStart(' ').Length;
+
+    // The value after its anchors (&name) and tags (!!str).
+    private static string Body(string value) => value[Math.Min(value.Length, Match(Properties, value + " ")?.Length ?? 0)..];
+
+    // True when the value (after its anchors and tags) starts a block scalar: | or >, with any chomping or indentation indicators after it.
+    private static bool StartsBlock(string body) => body.Length > 0 && body[0] is '|' or '>';
 
     // True when a block scalar above a line at the given indentation holds it, so the line is text.
     private bool InBlock(int indent) => _stack.Any(s => s.Block && s.Indent < indent);
