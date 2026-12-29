@@ -1,6 +1,6 @@
 # Upgrade to 1.11
 
-1.11.0 adds the dependency review, a check of the licences of packages that a pull request adds or changes. It is off by default, so it changes no run until you turn it on. This page covers one behaviour to know before you do: its licence check treats npm's `UNLICENSED` as not allowed. Other 1.11.0 changes do change existing runs, such as eight more secret patterns in the secret scan and the new wording of the merge risk line; read the [1.11.0 changelog entry](../CHANGELOG.md#1110) for all of them.
+1.11.0 adds the dependency review, a check of the licences of packages that a pull request adds or changes. It is off by default, so it changes no run until you turn it on. This page covers two behaviours to know: the dependency review's licence check treats npm's `UNLICENSED` as not allowed, and, whether or not you turn it on, a plain word in the list of component paths now matches only a folder of that name. Other 1.11.0 changes do change existing runs, such as eight more secret patterns in the secret scan and the new wording of the merge risk line; read the [1.11.0 changelog entry](../CHANGELOG.md#1110) for all of them.
 
 [Changelog](../CHANGELOG.md) | [Upgrade to 1.10](upgrade-to-1.10.md) | [Wiki home](wiki/Home.md) | [Cross-repo consumption](cross-repo-consumption.md)
 
@@ -27,6 +27,23 @@ The dependency review reads the lockfiles that a pull request changes and checks
 
 [Dependency review](wiki/Policy-cookbook.md#dependency-review) in the policy cookbook explains every key of the check.
 
+## Check: a plain word in the component paths matches only a folder
+
+The component complexity signal (`PrRisk-ComponentComplexity`, one of the PR risk signals) gives points to each changed UI component file and to the decision and exit keywords, such as `if` and `return`, in the lines a pull request adds to those files. `prRisk.componentPathIndicators` in your policy says which files are UI components.
+
+**Who it affects:** a repository whose policy sets `prRisk.componentPathIndicators` with a plain word, an entry with no leading dot such as `component`, and relies on that word matching anywhere in a path. A repository that keeps the default list, `[.tsx, .jsx, .vue, .svelte, components]`, or lists only extensions and whole folder names, sees no change from this.
+
+**What happens:** an entry that starts with a dot is a file extension, as before. Any other entry now matches only a front-end source file (such as a `.ts`, `.tsx`, `.js`, `.jsx`, `.vue` or `.svelte` file) under a folder whose whole name is that word, ignoring letter case. So `component` no longer matches `src/componentsLib/OrderCard.tsx` or a file named `OrderComponentFactory.cs`, and files that it matched before can stop counting as components. The component score of such a pull request can then be lower, and a `PrRisk-ComponentComplexity` finding that it raised before may not show.
+
+**What to do:** change the word to the name of the folder that holds your components, such as `components`, or to an extension, such as `.tsx`.
+
+```yaml
+prRisk:
+  componentPathIndicators: [.tsx, .vue, components]
+```
+
+[Risk thresholds and critical paths](wiki/Policy-cookbook.md#risk-thresholds-and-critical-paths) in the policy cookbook explains what counts as a component file.
+
 ## Pin the release
 
 Move every caller to the commit of the tag `v1.11.0`: `uses:` and `eip-ref`, and `eip-version` where you use the prebuilt Review Host. [Cross-repo consumption](cross-repo-consumption.md) shows how to look up the commit of a tag.
@@ -35,3 +52,4 @@ Move every caller to the commit of the tag `v1.11.0`: `uses:` and `eip-ref`, and
 
 - The next pull request review runs and posts its comment.
 - If your repository has private packages marked `UNLICENSED` and the dependency review on, a pull request that changes one of them shows no `DependencyReview-LicenceNotAllowed` finding for it. If you chose to block such packages, it shows `DependencyReview-DeniedLicence` instead.
+- If you changed a plain word in `prRisk.componentPathIndicators`, a pull request that changes one of your UI components shows it in the `ComponentComplexity` row of the collapsed Dimensions block of the comment: the row's summary counts at least one component file, such as "1 component file(s), complexity signal 7." (3 points for the file and 4 keywords in its added lines).
