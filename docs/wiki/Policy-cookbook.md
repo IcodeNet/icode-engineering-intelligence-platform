@@ -1471,7 +1471,7 @@ The override applies only when the run itself checks the comment again: its auth
 
 ## Change type
 
-The change type names the kind of change in a word or two, and for a bug fix how serious the issue was. `report.md` carries it as a folded line near the top, right after the merge risk line, and the pull request comment carries it with the rest of `report.md`. For example:
+The change type names the kind of change in a word or two, and for a bug fix how serious the issue was. `report.md` carries it as a folded line near the top, after the merge risk line and the [security surface](#security-surface) block (on by default). The pull request comment lifts it to just after its merge risk line, above the run link and the findings table; the security surface block stays further down with the rest of `report.md`. For example:
 
 > **Change type: Bug fix** · severity of the issue fixed: High
 
@@ -1506,7 +1506,7 @@ report:
 
 ### Related issues
 
-Right after the change type line, `report.md` and the pull request comment carry a folded "Related issues" list: the issues of this repository that the pull request names without closing them. For example, a pull request on the branch `refactor/split-order-reader` whose description says `Part of #41` lists issue 41 as named in the description.
+Right after the change type line, `report.md` carries a folded "Related issues" list, and the pull request comment shows it with the rest of `report.md`: the issues of this repository that the pull request names without closing them. For example, a pull request on the branch `refactor/split-order-reader` whose description says `Part of #41` lists issue 41 as named in the description.
 
 - **Description forms.** One of these words, in any case and with an optional colon, then `#12`, `<org>/<repo>#12` of this repository, or this repository's issue URL on the run's GitHub server: `Part of`, `Related to`, `Relates to`, `Related`, `See`, `See also`, `Ref`, `Refs`, `Reference`, `References`. A list item (a line that starts with `-`, `*`, `+` or `1.`) also counts every bare `#12` and `<org>/<repo>#12` of this repository in it.
 - **Branch name forms.** A number at the start of a segment after a type prefix (`fix/12-rounding`, `refactor/12`), at the very start of the name (`12-rounding`), or after `issue`, `issues` or `gh` (`issue-12`, `feature/issues/12`, `gh-12`). A date such as `release/2026-12` is not read, because `release` is not a type prefix.
@@ -1522,13 +1522,21 @@ The split with [related pull requests](#related-pull-requests): that section lis
 
 ## Merge risk
 
-The merge risk answers "how careful should the merge be?" in one word, for one commit. `report.md` and the sticky comment carry one line near the top: in `report.md` right after the header, above the pre-merge checks table; in the comment right after its first line (the risk badge, findings and gate). For example:
+The merge risk answers "how careful should the merge be?" in one word, for one commit. `report.md` and the sticky comment carry one line near the top: in `report.md` right after the header, above the pre-merge checks table; in the comment right after its first line (the review effort, findings, gate and EIP version). For example:
 
 > **Merge risk: Moderate (level 3 of 5)** (a normal review is needed), for commit [`1a2b3c4`](https://github.com/acme-co/acme-orders-web/commit/1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b). Why: 1. PR risk tier is Medium (score 64 of 100). 2. 2 active Major findings do not block the merge gate. 3. The PR description check gave a warning.
 
 "Level 3 of 5" is the place of the level on the scale of five in the table below, from level 1 (Minimal) to level 5 (Critical), so a reader can see how far it is from the top without the table. A level the line does not know shows as "unknown", with no place on the scale.
 
-`report.md` has one risk headline, this line: the [PR risk tier](#risk-thresholds-and-critical-paths) is in the collapsed Dimensions block, as one input to the merge risk. The first line of the comment still shows the PR risk tier badge ("Risk: Low") before it; that line is built by `.github/scripts/build-pr-comment.sh` and changes in a later pull request ([issue #425](https://github.com/IcodeNet/icode-engineering-intelligence-platform/issues/425)).
+`report.md` and the comment have one risk headline, this line. The [PR risk tier](#risk-thresholds-and-critical-paths) (the rating from the size and complexity signals of the change) is one input to the merge risk, so it is in the collapsed Dimensions block. In the comment that block shows the tier with its badge, for example "**PR risk tier:** ![eip-risk-medium](https://img.shields.io/badge/eip--risk-medium-fb8c00?style=flat-square) Medium, one input to the merge risk above.", on a line of its own. The badge shows once in the comment, or not at all when `report.md` has no Dimensions block (PR risk did not run) or its "**Risk tier:**" line names another tier than the badge, which is then left as it is. The top of the comment then reads:
+
+```text
+**Effort:** 2/5 (~15 min) · **Findings:** 2 Major · **Gate:** passed · EIP <version> (<short commit>)
+
+**Merge risk: Moderate (level 3 of 5)** (a normal review is needed), for commit …
+```
+
+With `report.mergeRisk.enabled: false` there is no merge risk line, so the PR risk tier badge starts the first line of the comment instead ("**Risk:** ![eip-risk-low](https://img.shields.io/badge/eip--risk-low-2ea043?style=flat-square) Low · **Findings:** …"), and the Dimensions block keeps its plain "**Risk tier:**" line. The `eip-risk-low`, `eip-risk-medium` or `eip-risk-high` label on the pull request and the `risk-tier` output are the same either way.
 
 The short commit SHA (the first 7 characters of the commit's 40-character hexadecimal id) links to the full commit, so nobody reads the level for a later push. It is the pull request head commit, or the merge group head commit in a merge queue run. The line shows at most 3 reasons; `run-summary.json` lists them all. The merge risk adds no finding and never changes the gate.
 

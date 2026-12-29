@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Build pr-comment.md from report.md: marker, title, one-line header (risk badge, review effort, active findings by
-# severity, gate result, EIP version and short commit), the merge risk line that report.md carries between its markers,
-# run link, the hidden marker of the last reviewed commit (from EIP_HEAD_SHA and GITHUB_RUN_ID), the "Since last review"
-# block that report.md carries between its markers, findings table (at most MAX_TABLE_ROWS rows), the walkthrough
+# Build pr-comment.md from report.md: marker, title, one-line header (review effort, active findings by severity, gate
+# result, EIP version and short commit), the merge risk line that report.md carries between its markers (the one risk
+# headline of the comment), the change type section that report.md carries between its markers, run link, the hidden
+# marker of the last reviewed commit (from EIP_HEAD_SHA and GITHUB_RUN_ID), the "Since last review" block that report.md
+# carries between its markers, findings table (at most MAX_TABLE_ROWS rows), the walkthrough
 # table that report.md carries between its markers, the collapsed risk rationale (a plain-English paragraph and the triggered
-# signals) and "What is EIP?", then the rest of report.md. A comment over the size budget has its Findings list cut (eip_comment_budget.py).
+# signals) and "What is EIP?", then the rest of report.md. The PR risk tier badge (the rating from size and complexity
+# signals) shows in the collapsed Dimensions block of report.md, as one input to the merge risk; when report.md has no merge
+# risk line (report.mergeRisk.enabled false), the badge stays at the start of the header line instead. A comment over the
+# size budget has its Findings list cut (eip_comment_budget.py).
 # Requires report.md to exist. Reads GITHUB_RUN_URL and GITHUB_RUN_ID from env. When EIP_CALLER_BANNER_PATH names a
 # regular file (written by caller-workflow-change.py outside the workspace), its text follows the marker.
 # EIP_COMMENT_KEY (optional) names the review in the marker, so two reviews of one pull request keep a sticky comment each:
@@ -31,6 +35,8 @@ since_start='<!-- eip-since-last-review:start -->'
 since_end='<!-- eip-since-last-review:end -->'
 merge_start='<!-- eip-merge-risk:start -->'
 merge_end='<!-- eip-merge-risk:end -->'
+change_start='<!-- eip-change-type:start -->'
+change_end='<!-- eip-change-type:end -->'
 report_part() {
   local source=report.md
   [[ $# -gt 1 && "$1" == rest ]] && source=-
@@ -410,9 +416,14 @@ PY
   echo "# iCode Engineering Intelligence Platform (EIP) Report"
   echo ""
   risk_badge="![${risk_label}](${risk_badge_url})"
+  # The merge risk line (report.mergeRisk.enabled) is the one risk headline at the top of the comment. When report.md has it, the
+  # PR risk tier badge leaves the header line and shows in the Dimensions block below; without it the badge starts the header line.
+  merge_md="$(report_part block "${merge_start}" "${merge_end}")"
+  merge_shown=""
+  [[ -n "${merge_md//[[:space:]]/}" ]] && merge_shown=1
   summary_md=""
   if [[ -n "$python_bin" ]]; then
-    summary_md="$(EIP_RISK_BADGE="$risk_badge" EIP_RISK_TIER="$risk_tier" EIP_MAX_TABLE_ROWS=20 py_run <<'PY'
+    summary_md="$(EIP_RISK_BADGE="$risk_badge" EIP_RISK_TIER="$risk_tier" EIP_MERGE_RISK_SHOWN="$merge_shown" EIP_MAX_TABLE_ROWS=20 py_run <<'PY'
 import re
 
 SEVERITIES = ["Blocker", "Major", "Minor", "Info"]
@@ -445,7 +456,8 @@ for f in active:
     counts[severity_of(f)] += 1
 by_severity = ", ".join(f"{counts[s]} {s}" for s in SEVERITIES if counts[s])
 
-parts = [f"**Risk:** {os.environ['EIP_RISK_BADGE']} {os.environ['EIP_RISK_TIER']}"]
+# The PR risk tier badge starts the line only when the comment has no merge risk line, so the top shows one risk headline.
+parts = [] if os.environ.get("EIP_MERGE_RISK_SHOWN") else [f"**Risk:** {os.environ['EIP_RISK_BADGE']} {os.environ['EIP_RISK_TIER']}"]
 # Review effort (run-summary.json 1.7): left out when the block is missing (an older summary, report.reviewEffort.enabled false) or not whole numbers in range.
 effort = run_summary.get("ReviewEffort")
 if isinstance(effort, dict):
@@ -495,15 +507,21 @@ PY
   fi
   if [[ -n "$summary_md" ]]; then
     printf '%s\n' "$summary_md" | sed -n '1p'
-  else
+    echo ""
+  elif [[ -z "${merge_shown}" ]]; then
     echo "**Risk:** ${risk_badge} ${risk_tier}"
+    echo ""
   fi
-  echo ""
   # The merge risk line (report.mergeRisk.enabled), written by the Review Host into report.md between its markers, goes right after the
   # header line, so the level and the commit it covers are the first thing a reviewer reads. The markers are not repeated in the comment.
-  merge_md="$(report_part block "${merge_start}" "${merge_end}")"
-  if [[ -n "${merge_md//[[:space:]]/}" ]]; then
+  if [[ -n "${merge_shown}" ]]; then
     printf '%s\n\n' "${merge_md}"
+  fi
+  # The change type section (report.changeType.enabled), written by the Review Host into report.md between its markers, goes right
+  # after the merge risk line, so the kind of change is read with the risk. The markers are not repeated in the comment.
+  change_md="$(report_part block "${change_start}" "${change_end}")"
+  if [[ -n "${change_md//[[:space:]]/}" ]]; then
+    printf '%s\n\n' "${change_md}"
   fi
   # Explicit run link so the comment clearly reflects this run (avoids stale display).
   if [[ -n "${GITHUB_RUN_URL:-}" ]]; then
@@ -577,8 +595,26 @@ PY
   if [[ -n "${since_md//[[:space:]]/}" ]]; then
     rest_md="$(printf '%s\n' "${rest_md}" | report_part rest "${since_start}" "${since_end}")"
   fi
-  if [[ -n "${merge_md//[[:space:]]/}" ]]; then
+  if [[ -n "${merge_shown}" ]]; then
     rest_md="$(printf '%s\n' "${rest_md}" | report_part rest "${merge_start}" "${merge_end}")"
+    # The PR risk tier is one input to the merge risk: the "**Risk tier:**" line of the first Dimensions block, when it names the same
+    # tier as the badge, becomes the badge and the tier with that note, ending in a full stop. A blank line follows it when the next
+    # line has text (the "**Risk score:**" line), so the two do not run into one line. Any other line, and a report without the
+    # block, stays as it is.
+    rest_md="$(printf '%s\n' "${rest_md}" | EIP_TIER_LINE="**PR risk tier:** ${risk_badge} ${risk_tier}, one input to the merge risk above." \
+      EIP_TIER="${risk_tier}" awk '
+      BEGIN { want = "**Risk tier:** " ENVIRON["EIP_TIER"] }
+      {
+        key = $0; sub(/\r$/, "", key)
+        if (gap) { if (key != "") print ""; gap = 0 }
+        if (!done && key == "<summary><strong>Dimensions</strong></summary>") inside = 1
+        else if (inside && key == "</details>") { inside = 0; done = 1 }
+        else if (inside && !done && tolower(key) == tolower(want)) { print ENVIRON["EIP_TIER_LINE"]; inside = 0; done = 1; gap = 1; next }
+        print
+      }')"
+  fi
+  if [[ -n "${change_md//[[:space:]]/}" ]]; then
+    rest_md="$(printf '%s\n' "${rest_md}" | report_part rest "${change_start}" "${change_end}")"
   fi
   printf '%s\n' "${rest_md}"
   echo ""

@@ -152,7 +152,7 @@ The **EIP Review** check starts within a minute. Its log names the EIP ref and c
 
 | Where | What you see |
 |-------|--------------|
-| The pull request conversation | One sticky EIP comment, updated in place on each push: the risk tier, the findings by severity and a link to the run. An `eip-risk-low`, `eip-risk-medium` or `eip-risk-high` label sits beside it. |
+| The pull request conversation | One sticky EIP comment, updated in place on each push: the merge risk (EIP's overall verdict for the commit, which combines the PR risk tier with the findings), the findings by severity and a link to the run. An `eip-risk-low`, `eip-risk-medium` or `eip-risk-high` label sits beside it. |
 | **Security → Code scanning**, and annotations in the diff | Findings from `results.sarif`, when Code Scanning is on for the repository. |
 | The run's **Artifacts** | `eip-findings` (`findings.json`), `eip-report` (`report.md`), `eip-routing` (`routing.json`), `eip-run-summary` (`run-summary.json`), `eip-dashboard-record` (`dashboard-record.json`), `eip-sarif` (`results.sarif`) and `eip-setup-status` (`setup-status.json` and `setup-status.md`). The prefix is your `artifact-prefix`. |
 
